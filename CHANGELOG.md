@@ -21,6 +21,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Shop **Setup keys** action for `search-skills`: password prompts for Exa,
   Tavily, Grok, and MinerU; writes `~/.openclaw/credentials/search.json` and
   `mineru-extract/.env` with mode 600; shows only which key names are set.
+- Shop **Setup models** action for `mechanus`: quick-pick per agent from
+  `opencode models` with current defaults preselected; writes model fields to
+  `opencode.jsonc` with backup and shows models on the card.
 
 ### Changed
 

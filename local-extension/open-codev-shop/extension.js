@@ -288,6 +288,8 @@ class ShopProvider {
           await this.removeSkill(message.id);
         } else if (message.type === 'setupSearchSkills') {
           await this.setupSearchSkills(message.id);
+        } else if (message.type === 'setupMechanusModels') {
+          await this.setupMechanusModels(message.id);
         }
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error);
@@ -507,19 +509,41 @@ class ShopProvider {
     });
   }
 
+  async mechanusStatus() {
+    const root = findRepo();
+    if (!root) {
+      return {};
+    }
+    try {
+      const { stdout } = await runExec(
+        'python3',
+        [path.join(root, 'scripts', 'mechanus_setup.py'), '--status', '--json'],
+        { cwd: root, timeout: 20000 }
+      );
+      return JSON.parse(stdout);
+    } catch {
+      return {};
+    }
+  }
+
   async postData() {
     if (!this.view) {
       return;
     }
     try {
       this.catalogs = readCatalogs(this.extensionUri);
-      const [languages, mcp] = await Promise.all([
+      const [languages, mcp, mechanusModels] = await Promise.all([
         Promise.all(
           this.catalogs.languages.languages.map((item) => this.languageStatus(item))
         ),
         this.mcpStatus(),
+        this.mechanusStatus(),
       ]);
-      const skills = this.skillsStatus();
+      const skills = this.skillsStatus().map((item) =>
+        item.id === 'mechanus'
+          ? { ...item, models: mechanusModels }
+          : item
+      );
       this.post({
         type: 'data',
         data: {
@@ -805,6 +829,84 @@ class ShopProvider {
     this.post({
       type: 'notice',
       message: `Search-skills keys saved. Configured: ${configured.join(', ') || 'none'}.`,
+    });
+    await this.postData();
+  }
+
+  async setupMechanusModels(id) {
+    const root = findRepo();
+    const item = this.skillEntry(id);
+    if (!root || !item) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    let models = [];
+    try {
+      const { stdout } = await runExec('opencode', ['models'], { timeout: 20000 });
+      models = stdout
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+    } catch {
+      models = [];
+    }
+    const current = await this.mechanusStatus();
+    const agents = [
+      ['MONOLITH-00', 'Orchestrator (primary)'],
+      ['ASU-001', 'Builder (subagent)'],
+      ['ARBITER', 'Arbiter (subagent)'],
+      ['RECON', 'Vision (subagent)'],
+    ];
+    const updates = {};
+    for (const [name, role] of agents) {
+      const chosen = current[name] || '';
+      if (models.length) {
+        const items = [
+          ...(chosen && models.includes(chosen) ? [chosen] : []),
+          ...models.filter((model) => model !== chosen),
+        ].map((model) => ({
+          label: model,
+          description: model === chosen ? 'current' : '',
+        }));
+        const selected = await vscode.window.showQuickPick(items, {
+          title: `Mechanus model for ${name} — ${role}`,
+          placeHolder: chosen ? `current: ${chosen}` : 'select a model',
+        });
+        if (!selected) {
+          this.post({ type: 'actionCancelled' });
+          return;
+        }
+        updates[name] = selected.label;
+      } else {
+        const value = await vscode.window.showInputBox({
+          prompt: `Model for ${name} — ${role}`,
+          value: chosen,
+          ignoreFocusOut: true,
+        });
+        if (value === undefined) {
+          this.post({ type: 'actionCancelled' });
+          return;
+        }
+        if (value.trim()) {
+          updates[name] = value.trim();
+        }
+      }
+    }
+    const script = path.join(root, 'scripts', 'mechanus_setup.py');
+    const { stdout, stderr } = await runWithInput(
+      'python3',
+      [script],
+      JSON.stringify(updates),
+      { cwd: root }
+    );
+    if (stdout) {
+      this.output.appendLine(stdout.trim());
+    }
+    if (stderr) {
+      this.output.appendLine(stderr.trim());
+    }
+    this.post({
+      type: 'notice',
+      message: 'Mechanus models updated. Reload/restart the chat server if the old models stay selected.',
     });
     await this.postData();
   }

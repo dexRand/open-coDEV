@@ -108,6 +108,8 @@ Actions:
 Cards show the pinned commit, license, installed skill count, `Auto-invoke: off`
 when set, and catalog notes (audit/telemetry warnings for external entries).
 Plugins also install and remove agent definitions; see [Plugins](PLUGINS.md).
+For `mechanus`, **Setup models** picks a model for each of the four agents from
+`opencode models`, with the current/default model preselected.
 
 ## Catalogs
 

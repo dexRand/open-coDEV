@@ -145,7 +145,9 @@ contenuti anonimizzati per la pubblicazione).
 - Plugin bundle: `mechanus` in `skills/catalog.json` (`kind: plugin`) installa la
   skill, copia `agents/*.md` in `~/.config/opencode/agents/mechanus/` e unisce
   `MONOLITH-00`/`ASU-001`/`ARBITER`/`RECON` in `opencode.jsonc`; rimozione
-  ripristina gli agenti precedenti.
+  ripristina gli agenti precedenti. **Setup models** nello Shop sceglie il modello
+  per agente da `opencode models` (default attuali preselezionati) via
+  `scripts/mechanus_setup.py`.
 - CLI entries: `modern-web` (`kind: cli`) usa `npx modern-web-guidance install`
   in HOME temporaneo con telemetria disattivata su tre livelli; la skill viene
   copiata in `~/.config/opencode/skills/modern-web-guidance`.

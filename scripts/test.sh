@@ -281,7 +281,9 @@ assert "setSecret" in source
 assert "installSkill" in source
 assert "removeSkill" in source
 assert "setupSearchSkills" in source
+assert "setupMechanusModels" in source
 assert "search_skills_setup.py" in source
+assert "mechanus_setup.py" in source
 assert "skills.lock.json" in source
 assert "install_mcp.py" in source
 for asset in (
@@ -302,6 +304,7 @@ assert "setSecret" in webview
 assert "installSkill" in webview
 assert "removeSkill" in webview
 assert "setupSearchSkills" in webview
+assert "setupMechanusModels" in webview
 print("    webview contract OK")
 PY
 
@@ -480,6 +483,36 @@ import sys
 
 state = json.load(open(sys.argv[1], encoding="utf-8"))
 assert state == {"exa": True, "tavily": True, "grok": True, "mineru": True}
+PY
+
+echo "==> mechanus models"
+MECH_SETUP="$TMP_HOME/mechanus-setup"
+mkdir -p "$MECH_SETUP"
+cat > "$MECH_SETUP/config.jsonc" <<'JSON'
+{"agents":{"auto":{"mode":"primary"},"MONOLITH-00":{"model":"deepseek/deepseek-v4-pro"},"ASU-001":{"model":"deepseek/deepseek-flash"},"ARBITER":{"model":"deepseek/deepseek-v4-pro"},"RECON":{"model":"deepseek/deepseek-flash"}}}
+JSON
+python3 scripts/mechanus_setup.py --config "$MECH_SETUP/config.jsonc" --status --json \
+  >"$MECH_SETUP/status.json"
+python3 - "$MECH_SETUP/status.json" <<'PY'
+import json
+import sys
+
+models = json.load(open(sys.argv[1], encoding="utf-8"))
+assert models["MONOLITH-00"] == "deepseek/deepseek-v4-pro"
+assert models["RECON"] == "deepseek/deepseek-flash"
+PY
+printf '{"ASU-001":"opencode/deepseek-v4.1-flash-free","RECON":"opencode/flint-v1.1-free"}' |
+  python3 scripts/mechanus_setup.py --config "$MECH_SETUP/config.jsonc" >/dev/null
+python3 scripts/mechanus_setup.py --config "$MECH_SETUP/config.jsonc" --status --json \
+  >"$MECH_SETUP/status2.json"
+python3 - "$MECH_SETUP/status2.json" <<'PY'
+import json
+import sys
+
+models = json.load(open(sys.argv[1], encoding="utf-8"))
+assert models["ASU-001"] == "opencode/deepseek-v4.1-flash-free"
+assert models["RECON"] == "opencode/flint-v1.1-free"
+assert models["MONOLITH-00"] == "deepseek/deepseek-v4-pro"
 PY
 
 echo "==> shop catalogs"

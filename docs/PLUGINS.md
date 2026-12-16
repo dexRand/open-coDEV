@@ -43,9 +43,11 @@ The install copies:
    defaults to `build`, which overrides `default_agent` for new sessions.
 3. Ask for the method, for example: *"usa mechanus per lavorare l'issue #42"*.
    The skill can also be invoked explicitly as `@mechanus` / `mechanus`.
-4. The agents use `deepseek/deepseek-v4-pro` (orchestrator/arbiter) and
-   `deepseek/deepseek-flash` (builder/RECON). Change the `model` fields in
-   `~/.config/opencode/opencode.jsonc` if you use other providers.
+4. The agents default to `deepseek/deepseek-v4-pro` (MONOLITH-00 and ARBITER) and
+   `deepseek/deepseek-flash` (ASU-001 and RECON). In Shop → Skills → mechanus use
+   **Setup models** to pick a model per agent from `opencode models`; the current
+   model is preselected. Changes are written to `~/.config/opencode/opencode.jsonc`
+   with a backup. You can also edit the `model` fields manually.
 
 ### Remove
 

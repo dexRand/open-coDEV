@@ -193,6 +193,14 @@ function card(item, tab) {
           : 'API keys: none'
       );
     }
+    if (item.models && Object.keys(item.models).length) {
+      meta.push(
+        'Models: ' +
+          Object.entries(item.models)
+            .map(([name, model]) => `${name}=${model}`)
+            .join(' · ')
+      );
+    }
     if (item.lockError) {
       meta.push(`Lock error: ${item.lockError}`);
     }
@@ -272,6 +280,11 @@ function card(item, tab) {
     if (item.id === 'search-skills' && item.status !== 'missing') {
       actions.appendChild(
         actionButton('Setup keys', 'setupSearchSkills', item.id, false, busy)
+      );
+    }
+    if (item.id === 'mechanus' && item.status !== 'missing') {
+      actions.appendChild(
+        actionButton('Setup models', 'setupMechanusModels', item.id, false, busy)
       );
     }
     node.appendChild(actions);
@@ -392,6 +405,7 @@ content.addEventListener('click', (event) => {
     installSkill: 'installSkill',
     removeSkill: 'removeSkill',
     setupSearchSkills: 'setupSearchSkills',
+    setupMechanusModels: 'setupMechanusModels',
   }[action];
   if (type) {
     const message = { type, id };
