@@ -161,6 +161,13 @@ function card(item, tab) {
     if (item.note) {
       meta.push(item.note);
     }
+    if (item.id === 'proxmox' && item.setup) {
+      meta.push(
+        item.setup.configured
+          ? `Proxmox config: ${item.setup.host} · ${item.setup.user}`
+          : `Proxmox config missing: ${(item.setup.missing || []).join(', ')}`
+      );
+    }
     if (item.runtimeError) {
       meta.push(`Status unavailable: ${item.runtimeError}`);
     }
@@ -255,6 +262,16 @@ function card(item, tab) {
         actionButton(secret.label, 'setSecret', item.id, false, busy, {
           secret: secret.name,
         })
+      );
+    }
+    if (item.id === 'proxmox') {
+      actions.appendChild(
+        actionButton('Setup Proxmox', 'setupProxmox', item.id, false, busy)
+      );
+    }
+    if (item.id === 'kubernetes') {
+      actions.appendChild(
+        actionButton('Setup kubeconfig', 'setupKubernetes', item.id, false, busy)
       );
     }
     node.appendChild(actions);
@@ -406,6 +423,8 @@ content.addEventListener('click', (event) => {
     removeSkill: 'removeSkill',
     setupSearchSkills: 'setupSearchSkills',
     setupMechanusModels: 'setupMechanusModels',
+    setupProxmox: 'setupProxmox',
+    setupKubernetes: 'setupKubernetes',
   }[action];
   if (type) {
     const message = { type, id };

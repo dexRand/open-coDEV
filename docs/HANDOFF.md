@@ -148,6 +148,10 @@ contenuti anonimizzati per la pubblicazione).
   ripristina gli agenti precedenti. **Setup models** nello Shop sceglie il modello
   per agente da `opencode models` (default attuali preselezionati) via
   `scripts/mechanus_setup.py`.
+- Setup MCP dalla Shop: **Setup Proxmox** (`scripts/proxmox_setup.py`: host,
+  porta, utente, token name/value -> `config.json` 600) e **Setup kubeconfig**
+  (file picker -> `KUBECONFIG` in `secrets.env` 600). `kubeconfig_ready()` ora
+  legge anche il valore da `secrets.env`.
 - CLI entries: `modern-web` (`kind: cli`) usa `npx modern-web-guidance install`
   in HOME temporaneo con telemetria disattivata su tre livelli; la skill viene
   copiata in `~/.config/opencode/skills/modern-web-guidance`.

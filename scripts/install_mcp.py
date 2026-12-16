@@ -188,8 +188,11 @@ def docker_ready() -> bool:
     return result.returncode == 0
 
 
-def kubeconfig_ready() -> bool:
-    configured = os.environ.get("KUBECONFIG", "").split(os.pathsep)
+def kubeconfig_ready(secrets: dict[str, str] | None = None) -> bool:
+    configured = []
+    if secrets:
+        configured.append(secrets.get("KUBECONFIG", ""))
+    configured += os.environ.get("KUBECONFIG", "").split(os.pathsep)
     if any(path and os.path.exists(path) for path in configured):
         return True
     return os.path.exists(os.path.expanduser("~/.kube/config"))
@@ -210,7 +213,7 @@ def missing_prereqs(
             missing.append("Docker daemon")
         elif requirement == "kubectl" and not kubectl_path():
             missing.append("kubectl")
-        elif requirement == "kubeconfig" and not kubeconfig_ready():
+        elif requirement == "kubeconfig" and not kubeconfig_ready(secrets):
             missing.append("kubeconfig")
         elif requirement == "playwright-browser" and not install_deps.playwright_browser_available(browser):
             missing.append(f"Playwright {browser}")

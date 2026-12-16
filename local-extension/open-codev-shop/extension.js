@@ -290,6 +290,10 @@ class ShopProvider {
           await this.setupSearchSkills(message.id);
         } else if (message.type === 'setupMechanusModels') {
           await this.setupMechanusModels(message.id);
+        } else if (message.type === 'setupProxmox') {
+          await this.setupProxmox(message.id);
+        } else if (message.type === 'setupKubernetes') {
+          await this.setupKubernetes(message.id);
         }
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error);
@@ -526,19 +530,40 @@ class ShopProvider {
     }
   }
 
+  async proxmoxStatus() {
+    const root = findRepo();
+    if (!root) {
+      return {};
+    }
+    try {
+      const { stdout } = await runExec(
+        'python3',
+        [path.join(root, 'scripts', 'proxmox_setup.py'), '--status', '--json'],
+        { cwd: root, timeout: 20000 }
+      );
+      return JSON.parse(stdout);
+    } catch {
+      return {};
+    }
+  }
+
   async postData() {
     if (!this.view) {
       return;
     }
     try {
       this.catalogs = readCatalogs(this.extensionUri);
-      const [languages, mcp, mechanusModels] = await Promise.all([
+      const [languages, mcp, mechanusModels, proxmox] = await Promise.all([
         Promise.all(
           this.catalogs.languages.languages.map((item) => this.languageStatus(item))
         ),
         this.mcpStatus(),
         this.mechanusStatus(),
+        this.proxmoxStatus(),
       ]);
+      const mcpWithSetup = mcp.map((item) =>
+        item.id === 'proxmox' ? { ...item, setup: proxmox } : item
+      );
       const skills = this.skillsStatus().map((item) =>
         item.id === 'mechanus'
           ? { ...item, models: mechanusModels }
@@ -549,7 +574,7 @@ class ShopProvider {
         data: {
           ...this.catalogs,
           languages: { ...this.catalogs.languages, languages },
-          mcp: { ...this.catalogs.mcp, servers: mcp },
+          mcp: { ...this.catalogs.mcp, servers: mcpWithSetup },
           skills: { ...this.catalogs.skills, skills },
         },
         repo: findRepo() || null,
@@ -912,6 +937,137 @@ class ShopProvider {
     this.post({
       type: 'notice',
       message: 'Mechanus models updated. Reload/restart the chat server if the old models stay selected.',
+    });
+    await this.postData();
+  }
+
+  async promptOptional(prompt, value, password = false) {
+    const result = await vscode.window.showInputBox({
+      prompt,
+      value: value || '',
+      password,
+      ignoreFocusOut: true,
+    });
+    if (result === undefined) {
+      this.post({ type: 'actionCancelled' });
+      return null;
+    }
+    return result.trim();
+  }
+
+  async setupProxmox(id) {
+    const root = findRepo();
+    const item = this.mcpEntry(id);
+    if (!root || !item) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    const status = await this.proxmoxStatus();
+    const port = await vscode.window.showInputBox({
+      prompt: 'Proxmox port',
+      value: String(status.port || 8006),
+      ignoreFocusOut: true,
+      validateInput: (value) => {
+        const parsed = Number(value);
+        return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535
+          ? undefined
+          : 'Enter a port between 1 and 65535';
+      },
+    });
+    if (port === undefined) {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    const host = await this.promptOptional('Proxmox host (IP or hostname)', status.host);
+    if (host === null) {
+      return;
+    }
+    const user = await this.promptOptional('Proxmox user (e.g. root@pam)', status.user);
+    if (user === null) {
+      return;
+    }
+    const tokenName = await this.promptOptional('API token name', status.token_name);
+    if (tokenName === null) {
+      return;
+    }
+    const tokenValue = await this.promptOptional(
+      status.configured ? 'API token value — empty to keep current' : 'API token value',
+      '',
+      true
+    );
+    if (tokenValue === null) {
+      return;
+    }
+    const updates = { port: port.trim() };
+    if (host) {
+      updates.host = host;
+    }
+    if (user) {
+      updates.user = user;
+    }
+    if (tokenName) {
+      updates.token_name = tokenName;
+    }
+    if (tokenValue) {
+      updates.token_value = tokenValue;
+    }
+    const script = path.join(root, 'scripts', 'proxmox_setup.py');
+    const { stdout, stderr } = await runWithInput(
+      'python3',
+      [script],
+      JSON.stringify(updates),
+      { cwd: root }
+    );
+    if (stdout) {
+      this.output.appendLine(stdout.trim());
+    }
+    if (stderr) {
+      this.output.appendLine(stderr.trim());
+    }
+    this.post({
+      type: 'notice',
+      message: 'Proxmox config saved (mode 600). Enable/Repair or restart the chat server to apply it.',
+    });
+    await this.postData();
+  }
+
+  async setupKubernetes(id) {
+    const root = findRepo();
+    const item = this.mcpEntry(id);
+    if (!root || !item) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    const defaultPath = path.join(os.homedir(), '.kube', 'config');
+    const defaultUri = fs.existsSync(defaultPath)
+      ? vscode.Uri.file(defaultPath)
+      : vscode.Uri.file(os.homedir());
+    const chosen = await vscode.window.showOpenDialog({
+      canSelectFiles: true,
+      canSelectFolders: false,
+      canSelectMany: false,
+      defaultUri,
+      openLabel: 'Use kubeconfig',
+    });
+    if (!chosen || !chosen.length) {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    const kubeconfig = chosen[0].fsPath;
+    const script = path.join(root, 'scripts', 'secrets.py');
+    const { stdout, stderr } = await runWithInput(
+      'python3',
+      [script, 'set', 'KUBECONFIG', '--stdin'],
+      `${kubeconfig}\n`,
+      { cwd: root }
+    );
+    if (stdout) {
+      this.output.appendLine(stdout.trim());
+    }
+    if (stderr) {
+      this.output.appendLine(stderr.trim());
+    }
+    this.post({
+      type: 'notice',
+      message: 'KUBECONFIG saved in secrets.env (mode 600). Enable/Repair Kubernetes after providing a node.',
     });
     await this.postData();
   }

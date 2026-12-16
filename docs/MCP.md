@@ -195,6 +195,9 @@ Server-specific details:
   the token.
 - `proxmox` may need the configured target to be reachable; a timeout is
   reported as a failure without printing credentials.
+- Shop → MCP can configure Proxmox (`Setup Proxmox`: host, port, user, API token
+  name/value) and pick a kubeconfig (`Setup kubeconfig`, saved as `KUBECONFIG`
+  in `secrets.env`); both files are mode `600` and values are never printed.
 
 ## Version history
 

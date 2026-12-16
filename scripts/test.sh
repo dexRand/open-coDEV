@@ -282,7 +282,10 @@ assert "installSkill" in source
 assert "removeSkill" in source
 assert "setupSearchSkills" in source
 assert "setupMechanusModels" in source
+assert "setupProxmox" in source
+assert "setupKubernetes" in source
 assert "search_skills_setup.py" in source
+assert "proxmox_setup.py" in source
 assert "mechanus_setup.py" in source
 assert "skills.lock.json" in source
 assert "install_mcp.py" in source
@@ -305,6 +308,8 @@ assert "installSkill" in webview
 assert "removeSkill" in webview
 assert "setupSearchSkills" in webview
 assert "setupMechanusModels" in webview
+assert "setupProxmox" in webview
+assert "setupKubernetes" in webview
 print("    webview contract OK")
 PY
 
@@ -483,6 +488,58 @@ import sys
 
 state = json.load(open(sys.argv[1], encoding="utf-8"))
 assert state == {"exa": True, "tavily": True, "grok": True, "mineru": True}
+PY
+
+echo "==> proxmox setup"
+PX_SETUP="$TMP_HOME/proxmox-setup"
+mkdir -p "$PX_SETUP"
+printf '{"host":"pve.example","port":"8006","user":"root@pam","token_name":"opencode","token_value":"px_secret_token"}' |
+  python3 scripts/proxmox_setup.py --config "$PX_SETUP/config.json" >"$PX_SETUP/out.txt"
+if grep -q 'px_secret_token' "$PX_SETUP/out.txt"; then
+  echo "    proxmox setup leaked a secret"
+  exit 1
+fi
+python3 - "$PX_SETUP" <<'PY'
+import json
+import os
+import stat
+import sys
+
+root = sys.argv[1]
+path = os.path.join(root, "config.json")
+data = json.load(open(path, encoding="utf-8"))
+assert data["proxmox"]["host"] == "pve.example"
+assert data["auth"]["token_name"] == "opencode"
+assert data["auth"]["token_value"] == "px_secret_token"
+assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+PY
+printf '{"token_name":"rotated"}' |
+  python3 scripts/proxmox_setup.py --config "$PX_SETUP/config.json" >/dev/null
+python3 scripts/proxmox_setup.py --config "$PX_SETUP/config.json" --status --json \
+  >"$PX_SETUP/status.json"
+python3 - "$PX_SETUP/status.json" "$PX_SETUP/config.json" <<'PY'
+import json
+import sys
+
+state = json.load(open(sys.argv[1], encoding="utf-8"))
+config = json.load(open(sys.argv[2], encoding="utf-8"))
+assert state["configured"] is True
+assert config["auth"]["token_name"] == "rotated"
+assert config["auth"]["token_value"] == "px_secret_token"
+PY
+KUBE_TEST="$TMP_HOME/kube-test"
+mkdir -p "$KUBE_TEST"
+touch "$KUBE_TEST/config"
+printf 'KUBECONFIG=%s\n' "$KUBE_TEST/config" > "$KUBE_TEST/secrets.env"
+HOME="$KUBE_TEST" python3 scripts/install_mcp.py list --secrets "$KUBE_TEST/secrets.env" --json \
+  >"$KUBE_TEST/list.json"
+python3 - "$KUBE_TEST/list.json" <<'PY'
+import json
+import sys
+
+rows = json.load(open(sys.argv[1], encoding="utf-8"))
+kube = next(item for item in rows if item["id"] == "kubernetes")
+assert "kubeconfig" not in kube["missing"], kube
 PY
 
 echo "==> mechanus models"

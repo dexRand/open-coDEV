@@ -65,6 +65,14 @@ Actions:
 - **Set token / Set API key** — updates a required token or optional Context7
   key through the secrets helper. Values are never printed or sent to the
   webview.
+- **Setup Proxmox** — asks for host, port, user, API token name, and token value
+  (password input; empty keeps the current value). Writes
+  `~/.config/proxmox-mcp-plus/config.json` with mode `600` and a backup;
+  existing unrelated fields are preserved. The card shows host/user and which
+  required fields are missing, never the token.
+- **Setup kubeconfig** — file picker for the kubeconfig; saves its path as
+  `KUBECONFIG` in `secrets.env` (mode `600`). Use the default `~/.kube/config`
+  if you prefer not to set it here.
 
 MCP config changes require a chat server restart (`Srv off`, then `↻`) to be
 loaded by the running server.

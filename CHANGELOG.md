@@ -24,6 +24,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Shop **Setup models** action for `mechanus`: quick-pick per agent from
   `opencode models` with current defaults preselected; writes model fields to
   `opencode.jsonc` with backup and shows models on the card.
+- Shop MCP setup: **Setup Proxmox** (host, port, user, token name/value ->
+  `config.json` mode 600 with backup) and **Setup kubeconfig** (file picker ->
+  `KUBECONFIG` in `secrets.env`). `install_mcp` now also reads `KUBECONFIG`
+  from `secrets.env` when checking prerequisites.
 
 ### Changed
 
