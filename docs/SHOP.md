@@ -95,8 +95,12 @@ Actions:
   `modern-web` are installed with their official CLI in a temporary HOME, with
   `--telemetry=false`, `DISABLE_TELEMETRY=1`, and `~/.mwgrc` `"telemetry": false`.
   `search-skills` copies its three skills with scripts and creates
-  `~/.local/share/open-codev/search-skills-venv`; Exa/Tavily/Grok credentials
-  and `MINERU_TOKEN` remain user-supplied.
+  `~/.local/share/open-codev/search-skills-venv`.
+- **Setup keys** (search-skills) — asks for Exa, Tavily, Grok, and MinerU values
+  with password inputs (empty skips/keeps existing). It writes
+  `~/.openclaw/credentials/search.json` and
+  `~/.config/opencode/skills/mineru-extract/.env` with mode `600`, and never
+  prints values. The card shows which keys are configured (names only).
 - **Remove** — runs `scripts/install_skills.py remove --ids <id>`; only skill
   directories listed in the lock for that catalog entry are removed. User-added
   skills are untouched. For `modern-web` the `~/.mwgrc` opt-out is left in place.

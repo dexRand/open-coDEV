@@ -166,6 +166,39 @@ function readSkillsLock() {
   }
 }
 
+function readSearchSetupKeys() {
+  const keys = [];
+  try {
+    const cred = JSON.parse(
+      fs.readFileSync(path.join(os.homedir(), '.openclaw', 'credentials', 'search.json'), 'utf8')
+    );
+    if (cred && cred.exa) {
+      keys.push('exa');
+    }
+    if (cred && cred.tavily) {
+      keys.push('tavily');
+    }
+    if (cred && cred.grok && cred.grok.apiKey) {
+      keys.push('grok');
+    }
+  } catch {
+    // missing or invalid credentials file: no keys
+  }
+  try {
+    const env = fs.readFileSync(
+      path.join(os.homedir(), '.config', 'opencode', 'skills', 'mineru-extract', '.env'),
+      'utf8'
+    );
+    const match = env.match(/^MINERU_TOKEN=(.+)$/m);
+    if (match && match[1].trim()) {
+      keys.push('mineru');
+    }
+  } catch {
+    // missing .env: no MinerU token
+  }
+  return keys;
+}
+
 function readManagedMcp() {
   try {
     const file = path.join(os.homedir(), '.config', 'opencode', 'mcp-managed.json');
@@ -253,6 +286,8 @@ class ShopProvider {
           await this.installSkill(message.id);
         } else if (message.type === 'removeSkill') {
           await this.removeSkill(message.id);
+        } else if (message.type === 'setupSearchSkills') {
+          await this.setupSearchSkills(message.id);
         }
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error);
@@ -458,6 +493,7 @@ class ShopProvider {
       } else if (entries.length > 0) {
         status = missingDirs.length || pluginMissing ? 'partial' : 'installed';
       }
+      const setupKeys = item.id === 'search-skills' ? readSearchSetupKeys() : undefined;
       return {
         ...item,
         managed,
@@ -466,6 +502,7 @@ class ShopProvider {
         status,
         lockError: lock.error,
         repo: hasRepo,
+        setupKeys,
       };
     });
   }
@@ -716,6 +753,58 @@ class ShopProvider {
     this.post({
       type: 'notice',
       message: `${item.name}: installed from the pinned catalog.`,
+    });
+    await this.postData();
+  }
+
+  async setupSearchSkills(id) {
+    const root = findRepo();
+    const item = this.skillEntry(id);
+    if (!root || !item) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    const fields = [
+      ['exa', 'Exa API key'],
+      ['tavily', 'Tavily API key'],
+      ['grok', 'Grok API key (optional)'],
+      ['mineru', 'MinerU token (optional)'],
+    ];
+    const updates = {};
+    for (const [key, label] of fields) {
+      const value = await vscode.window.showInputBox({
+        prompt: `${label} — empty to keep/skip`,
+        password: true,
+        ignoreFocusOut: true,
+      });
+      if (value === undefined) {
+        this.post({ type: 'actionCancelled' });
+        return;
+      }
+      if (value.trim()) {
+        updates[key] = value.trim();
+      }
+    }
+    if (!Object.keys(updates).length) {
+      this.post({ type: 'notice', message: 'Search-skills: no keys changed.' });
+      return;
+    }
+    const script = path.join(root, 'scripts', 'search_skills_setup.py');
+    const { stdout, stderr } = await runWithInput(
+      'python3',
+      [script],
+      JSON.stringify(updates),
+      { cwd: root }
+    );
+    if (stdout) {
+      this.output.appendLine(stdout.trim());
+    }
+    if (stderr) {
+      this.output.appendLine(stderr.trim());
+    }
+    const configured = readSearchSetupKeys();
+    this.post({
+      type: 'notice',
+      message: `Search-skills keys saved. Configured: ${configured.join(', ') || 'none'}.`,
     });
     await this.postData();
   }

@@ -186,6 +186,13 @@ function card(item, tab) {
     if (item.note) {
       meta.push(item.note);
     }
+    if (item.setupKeys) {
+      meta.push(
+        item.setupKeys.length
+          ? `API keys: ${item.setupKeys.join(', ')}`
+          : 'API keys: none'
+      );
+    }
     if (item.lockError) {
       meta.push(`Lock error: ${item.lockError}`);
     }
@@ -261,6 +268,11 @@ function card(item, tab) {
     }
     if (item.status !== 'missing') {
       actions.appendChild(actionButton('Remove', 'removeSkill', item.id, false, busy));
+    }
+    if (item.id === 'search-skills' && item.status !== 'missing') {
+      actions.appendChild(
+        actionButton('Setup keys', 'setupSearchSkills', item.id, false, busy)
+      );
     }
     node.appendChild(actions);
   }
@@ -379,6 +391,7 @@ content.addEventListener('click', (event) => {
     setSecret: 'setSecret',
     installSkill: 'installSkill',
     removeSkill: 'removeSkill',
+    setupSearchSkills: 'setupSearchSkills',
   }[action];
   if (type) {
     const message = { type, id };

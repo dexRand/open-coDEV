@@ -17,8 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `search-skills` is installable from Shop → Skills as a Python pack:
   `search-layer`, `content-extract`, and `mineru-extract` with scripts plus a
   dedicated venv (`requests`, `trafilatura`, `beautifulsoup4`, `lxml`). OpenClaw
-  paths are rewritten to the open-coDEV skills directory; API keys remain
-  user-supplied.
+  paths are rewritten to the open-coDEV skills directory.
+- Shop **Setup keys** action for `search-skills`: password prompts for Exa,
+  Tavily, Grok, and MinerU; writes `~/.openclaw/credentials/search.json` and
+  `mineru-extract/.env` with mode 600; shows only which key names are set.
 
 ### Changed
 

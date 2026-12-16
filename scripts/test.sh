@@ -280,6 +280,8 @@ assert "disableMcp" in source
 assert "setSecret" in source
 assert "installSkill" in source
 assert "removeSkill" in source
+assert "setupSearchSkills" in source
+assert "search_skills_setup.py" in source
 assert "skills.lock.json" in source
 assert "install_mcp.py" in source
 for asset in (
@@ -299,6 +301,7 @@ assert "disableMcp" in webview
 assert "setSecret" in webview
 assert "installSkill" in webview
 assert "removeSkill" in webview
+assert "setupSearchSkills" in webview
 print("    webview contract OK")
 PY
 
@@ -440,6 +443,43 @@ merged = json.load(open(config, encoding="utf-8"))
 assert "AG1" not in merged["agents"]
 assert "default_agent" not in merged
 assert not os.path.exists(os.path.join(agents, "demo"))
+PY
+
+echo "==> search-skills setup"
+SETUP_HOME="$TMP_HOME/search-setup"
+printf '{"exa":"exa_test_value","tavily":"tavily_test_value","grok":"grok_test_value","mineru":"mineru_test_value"}' |
+  HOME="$SETUP_HOME" python3 scripts/search_skills_setup.py >"$TMP_HOME/search-setup.out"
+if grep -q 'test_value' "$TMP_HOME/search-setup.out"; then
+  echo "    search-skills setup leaked a secret"
+  exit 1
+fi
+python3 - "$SETUP_HOME" "$TMP_HOME/search-setup.out" <<'PY'
+import json
+import os
+import stat
+import sys
+
+root = sys.argv[1]
+cred_path = os.path.join(root, ".openclaw", "credentials", "search.json")
+env_path = os.path.join(root, ".config", "opencode", "skills", "mineru-extract", ".env")
+cred = json.load(open(cred_path, encoding="utf-8"))
+assert cred["exa"] == "exa_test_value"
+assert cred["tavily"] == "tavily_test_value"
+assert cred["grok"]["apiKey"] == "grok_test_value"
+assert stat.S_IMODE(os.stat(cred_path).st_mode) == 0o600
+assert "MINERU_TOKEN=mineru_test_value" in open(env_path, encoding="utf-8").read()
+assert stat.S_IMODE(os.stat(env_path).st_mode) == 0o600
+assert "mineru_test_value" not in open(sys.argv[2], encoding="utf-8").read()
+PY
+printf '{"mineru":"mineru_new_value"}' |
+  HOME="$SETUP_HOME" python3 scripts/search_skills_setup.py >/dev/null
+HOME="$SETUP_HOME" python3 scripts/search_skills_setup.py --status --json >"$TMP_HOME/search-status.json"
+python3 - "$TMP_HOME/search-status.json" <<'PY'
+import json
+import sys
+
+state = json.load(open(sys.argv[1], encoding="utf-8"))
+assert state == {"exa": True, "tavily": True, "grok": True, "mineru": True}
 PY
 
 echo "==> shop catalogs"

@@ -154,7 +154,9 @@ contenuti anonimizzati per la pubblicazione).
   `~/.local/share/open-codev/search-skills-venv` (`requests`, `trafilatura`,
   `beautifulsoup4`, `lxml`). Riscrive i path OpenClaw a
   `~/.config/opencode/skills` e aggiunge una nota con il python del venv.
-  Credenziali Exa/Tavily/Grok e `MINERU_TOKEN` restano all'utente.
+  Credenziali Exa/Tavily/Grok e `MINERU_TOKEN` si impostano dallo Shop con
+  **Setup keys** (input password, file 600, nessun valore stampato) o tramite
+  `scripts/search_skills_setup.py`.
 - `scripts/shop_catalog.py`: genera i cataloghi Shop da `languages/*/language.json`,
   `mcp/catalog.json` e `skills/catalog.json`; `--check` rileva drift.
 - `scripts/wsl_launcher.py`: genera `open-coDEV.cmd`, `install-shortcut.ps1` e
