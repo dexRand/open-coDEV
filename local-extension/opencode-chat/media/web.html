@@ -8,6 +8,7 @@
       content="default-src 'none'; frame-src http://127.0.0.1:* http://localhost:* https:; style-src {{cspSource}} 'unsafe-inline'; script-src 'nonce-{{nonce}}';"
     />
     <link rel="stylesheet" href="{{cssUri}}" />
+    <link rel="stylesheet" href="{{mcpCssUri}}" />
     <title>OpenCode</title>
   </head>
   <body>
@@ -15,7 +16,7 @@
       <span class="dot" id="dot"></span>
       <span class="title">OpenCode</span>
       <span class="status" id="status">starting…</span>
-      <button id="mcp" class="mcp off" title="Turn all MCPs on/off">MCP: off</button>
+      <button id="mcp" class="mcp off" title="Choose MCP servers">MCP 0/0</button>
       <button id="server" class="server" title="Stop the OpenCode server (free everything)">Srv off</button>
       <button id="reload" title="Ricarica UI">↻</button>
       <button id="tab" title="Apri in una scheda editor">⧉</button>
@@ -29,6 +30,7 @@
       <div>OpenCode server stopped</div>
       <div class="hint">Press ↻ to restart it.</div>
     </div>
+    <script nonce="{{nonce}}" src="{{mcpJsUri}}"></script>
     <script nonce="{{nonce}}" src="{{jsUri}}"></script>
   </body>
 </html>

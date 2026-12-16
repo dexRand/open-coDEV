@@ -22,9 +22,14 @@ dependencies, extensions, skills) without printing secret values.
 - **Server already running** → set `opencodeChat.server.url` and, if needed,
   `opencodeChat.server.password`.
 - **Logs** → Output (`Ctrl+Shift+U`) → **OpenCode Chat** channel.
-- **Stop everything** → `Srv off` in the chat toolbar, or
-  `OpenCode: Stop Server`; `↻` restarts it.
-- **MCPs stay off after restart** → `MCP: on/off` or `ocmcp status`.
+- **Stop everything** → `Srv off` in the chat toolbar, then *Stop chat +
+  background service*; or `OpenCode: Stop Server` and `opencode service stop`.
+  `↻` restarts the chat.
+- **An MCP stays off after restart** → the chat remembers servers you switched
+  off in this workspace: switch it on in the `MCP` panel or with `Ctrl+Alt+M`.
+  For the terminal service: `ocmcp status`.
+- **MCP list empty right after start** → OpenCode starts MCPs lazily; open the
+  `MCP` panel again after a few seconds.
 
 ## Python debug
 

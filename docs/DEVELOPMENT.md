@@ -37,6 +37,9 @@ make test
   Windows editor under `/mnt/<drive>` is refused (only where `/mnt` is
   writable, so not in CI). Tests export `OPEN_CODEV_WSL=0`; WSL cases set it to
   `1`
+- chat extension: `scripts/test_chat_extension.js` with Node (or the editor's
+  Electron via `ELECTRON_RUN_AS_NODE=1`): MCP switches, remembered choice,
+  `Ctrl+Alt+M` checklist, `Srv off` + background service
 - `--with-system-deps --dry-run` with `gcc` hidden; no `sudo`, no writes
 - `--mcp-only --dry-run` writes no config; `install_mcp.py list --json`;
   `secrets.py set --stdin`
@@ -105,13 +108,14 @@ open-coDEV/
 │   ├── shop_catalog.py         # Shop catalog generator
 │   ├── apply_lang.py           # single-pack settings/snippets apply/remove
 │   ├── mcp-toggle.sh           # MCP on/off at runtime
+│   ├── test_chat_extension.js  # chat extension test (stub vscode + fake server)
 │   └── test.sh                 # static + dry-run checks
 ├── mcp/
 │   ├── catalog.json            # MCP catalog
 │   └── bin/                    # wrappers + deps-env.sh
 ├── skills/catalog.json         # pinned skills, plugins, and licenses
 ├── local-extension/
-│   ├── opencode-chat/          # web UI, MCP on/off, stop server
+│   ├── opencode-chat/          # web UI, per-server MCP switches, stop server
 │   ├── opencode-add-to-chat/   # selection → chat + CodeLens
 │   ├── opencode-python-debug/  # open-codev-python debug adapter
 │   └── open-codev-shop/        # catalog webview + generated catalogs

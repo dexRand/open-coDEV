@@ -180,8 +180,13 @@ contenuti anonimizzati per la pubblicazione).
 - `Makefile`: `deps-status`, `deps-check`, `deps-update`, `deps-audit`.
 - `ocmcp`, `ocdeps`, `ocsecrets` e `ocdoctor` alias/function nei loader
   bash/zsh/fish.
-- Estensione chat: pulsanti `MCP: on/off` e `Srv off` nella toolbar,
-  `Ctrl+Alt+M`, comandi Connect/Disconnect/Status MCP + Stop Server.
+- Estensione chat (0.3.0): pulsante `MCP n/m` con pannello a interruttori per
+  server (`media/mcp.js`), `Ctrl+Alt+M` = QuickPick multipla; MCP spenti
+  ricordati per workspace (`opencodeChat.mcpOff`) e rispenti a ogni avvio del
+  server; `Srv off` offre anche lo stop del servizio background
+  (`opencode service stop`). OpenCode avvia gli MCP in modo pigro: la prima
+  `/api/mcp` dopo l'avvio può essere vuota (la chat riprova). Test:
+  `scripts/test_chat_extension.js` (stub `vscode` + server finto).
 - README bilingue **snelli**: `README.md` (English) + `README.it.md`
   (Italiano), con banner, badge, quickstart e link alla documentazione.
 - Documentazione in `docs/`: indice `docs/README.md`, `INSTALL`, `ARCHITECTURE`,

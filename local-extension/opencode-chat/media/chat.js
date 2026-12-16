@@ -272,7 +272,7 @@ function setStatus(state, detail) {
     serverStopped = false;
     statusEl.textContent = detail || "connected";
     retryBtn.hidden = true;
-    mcpBtn.disabled = false;
+    mcp.setDisabled(false);
     serverBtn.disabled = false;
   } else if (state === "starting") {
     statusEl.textContent = detail || "starting server…";
@@ -284,24 +284,14 @@ function setStatus(state, detail) {
     serverStopped = true;
     statusEl.textContent = detail || "server stopped";
     retryBtn.hidden = false;
-    mcpBtn.disabled = true;
+    mcp.setDisabled(true);
     serverBtn.disabled = true;
   } else {
     statusEl.textContent = detail || state || "";
   }
 }
 
-function renderMcp(data) {
-  const total = Number(data.total || 0);
-  const connected = Number(data.connected || 0);
-  const on = connected > 0;
-  mcpBtn.textContent = on ? "MCP: on" : "MCP: off";
-  mcpBtn.classList.toggle("on", on);
-  mcpBtn.classList.toggle("off", !on);
-  mcpBtn.title = on
-    ? `Stop ${connected}/${total} connected MCPs`
-    : `Start configured MCPs (${total})`;
-}
+const mcp = window.OcMcp.create({ button: mcpBtn, vscode });
 
 function setRunning(value) {
   running = Boolean(value);
@@ -420,7 +410,7 @@ window.addEventListener("message", (event) => {
       setStatus(data.state, data.detail);
       break;
     case "mcpState":
-      renderMcp(data);
+      mcp.render(data);
       break;
     case "serverStopped":
       addSystem("OpenCode server stopped. Use ↻ to restart it.");
@@ -468,13 +458,6 @@ newBtn.addEventListener("click", () => {
   renderQueue();
   renderPermissions();
   vscode.postMessage({ type: "newSession" });
-});
-mcpBtn.addEventListener("click", () => {
-  mcpBtn.disabled = true;
-  vscode.postMessage({ type: "mcpToggle" });
-  setTimeout(() => {
-    if (!serverStopped) mcpBtn.disabled = false;
-  }, 1500);
 });
 serverBtn.addEventListener("click", () => {
   serverBtn.disabled = true;

@@ -1,8 +1,8 @@
 {
   "name": "opencode-chat",
   "displayName": "OpenCode Chat (local)",
-  "description": "Local OpenCode chat: sidebar, stop, queue/steer, selection, MCP on/off, stop server.",
-  "version": "0.2.3",
+  "description": "Local OpenCode chat: sidebar, stop, queue/steer, selection, per-server MCP switches, stop server.",
+  "version": "0.3.0",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -75,17 +75,17 @@
       },
       {
         "command": "opencodeChat.mcpToggle",
-        "title": "OpenCode: Toggle MCPs",
-        "icon": "$(debug-disconnect)"
+        "title": "OpenCode: Choose MCP Servers…",
+        "icon": "$(plug)"
       },
       {
         "command": "opencodeChat.mcpOff",
-        "title": "OpenCode: Disconnect MCPs",
+        "title": "OpenCode: Disconnect All MCPs",
         "icon": "$(circle-slash)"
       },
       {
         "command": "opencodeChat.mcpOn",
-        "title": "OpenCode: Connect MCPs",
+        "title": "OpenCode: Connect All MCPs",
         "icon": "$(plug)"
       },
       {

@@ -1,0 +1,219 @@
+"use strict";
+/*
+ * Functional test for local-extension/opencode-chat: loads the real
+ * extension.js with a stub `vscode` module against a fake OpenCode server.
+ * Run: node scripts/test_chat_extension.js
+ */
+
+const assert = require("assert");
+const fs = require("fs");
+const http = require("http");
+const Module = require("module");
+const os = require("os");
+const path = require("path");
+
+const root = path.resolve(__dirname, "..");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oc-chat-test-"));
+
+// ---------- fake OpenCode server ----------
+const mcp = {
+  alpha: "connected",
+  beta: "connected",
+  gamma: "disabled",
+  broken: "failed",
+};
+const calls = [];
+let mcpReads = 0;
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, "http://x");
+  const send = (code, body) => {
+    res.writeHead(code, { "Content-Type": "application/json" });
+    res.end(body === undefined ? "" : JSON.stringify(body));
+  };
+  if (url.pathname === "/api/info") return send(200, { version: "2.5.1" });
+  if (url.pathname === "/api/mcp") {
+    mcpReads += 1;
+    // OpenCode boots MCP lazily: the first read after start is empty.
+    if (mcpReads === 1) return send(200, { data: [] });
+    return send(200, {
+      data: Object.entries(mcp).map(([name, status]) => ({
+        name,
+        status: status === "failed" ? { status, error: "refused" } : { status },
+      })),
+    });
+  }
+  const match = url.pathname.match(/^\/api\/experimental\/mcp\/([^/]+)\/(connect|disconnect)$/);
+  if (match && req.method === "POST") {
+    const [, name, action] = match;
+    calls.push(`${action} ${name}`);
+    if (name === "broken" && action === "connect") return send(500, { error: "refused" });
+    mcp[name] = action === "connect" ? "connected" : "disabled";
+    return send(204);
+  }
+  send(404, { error: "not found" });
+});
+
+// ---------- fake `opencode` for `service status|stop` ----------
+const fakeOpencode = path.join(tmp, "opencode");
+const serviceLog = path.join(tmp, "service.log");
+fs.writeFileSync(
+  fakeOpencode,
+  `#!/bin/sh\nprintf '%s\\n' "$*" >> '${serviceLog}'\n` +
+    `[ "$2" = status ] && echo http://127.0.0.1:49999\nexit 0\n`,
+  { mode: 0o755 }
+);
+
+// ---------- stub vscode ----------
+const commands = {};
+const state = {};
+let provider = null;
+let quickPick = null;
+let warningAnswer = null;
+const messages = [];
+const posted = [];
+let settings = {};
+
+const vscode = {
+  workspace: {
+    getConfiguration: () => ({ get: (key) => settings[key] }),
+    workspaceFolders: [{ uri: { fsPath: tmp } }],
+    onDidChangeConfiguration: () => ({ dispose() {} }),
+  },
+  window: {
+    createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
+    registerWebviewViewProvider: (_id, value) => {
+      provider = value;
+      return { dispose() {} };
+    },
+    showInformationMessage: async (text) => messages.push(["info", text]),
+    showWarningMessage: async (text, ...rest) => {
+      messages.push(["warn", text, rest]);
+      return typeof warningAnswer === "function" ? warningAnswer(rest) : undefined;
+    },
+    showErrorMessage: async (text) => messages.push(["error", text]),
+    showQuickPick: async (items, options) => {
+      assert.ok(options.canPickMany, "quick pick must allow many");
+      return quickPick ? quickPick(items) : undefined;
+    },
+  },
+  commands: {
+    registerCommand: (id, fn) => {
+      commands[id] = fn;
+      return { dispose() {} };
+    },
+    executeCommand: async () => {},
+  },
+  env: { openExternal: async () => {} },
+  Uri: {
+    joinPath: (base, ...parts) => ({ fsPath: path.join(base.fsPath, ...parts) }),
+    parse: (value) => value,
+  },
+};
+
+const originalLoad = Module._load;
+Module._load = function (request, ...rest) {
+  if (request === "vscode") return vscode;
+  return originalLoad.call(this, request, ...rest);
+};
+
+async function main() {
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  settings = {
+    "server.url": url,
+    "server.command": fakeOpencode,
+    ui: "web",
+  };
+
+  const extension = require(path.join(root, "local-extension/opencode-chat/extension.js"));
+  const context = {
+    subscriptions: [],
+    extensionUri: { fsPath: path.join(root, "local-extension/opencode-chat") },
+    workspaceState: {
+      get: (key) => state[key],
+      update: async (key, value) => {
+        state[key] = value;
+      },
+    },
+  };
+  extension.activate(context);
+  assert.ok(provider, "provider registered");
+  provider.post = (type, payload = {}) => posted.push({ type, ...payload });
+  const lastState = () => posted.filter((item) => item.type === "mcpState").pop();
+
+  // 1. A choice saved earlier is re-applied once the server is up, even if
+  //    the first /api/mcp read is empty (lazy MCP boot).
+  state["opencodeChat.mcpOff"] = ["beta"];
+  await provider.server.ensure();
+  await provider.afterServerReady();
+  assert.deepStrictEqual(calls, ["disconnect beta"], "saved off-list re-applied");
+  assert.strictEqual(lastState().connected, 1);
+  assert.strictEqual(lastState().total, 4);
+  assert.ok(lastState().rows.find((row) => row.name === "broken").error);
+
+  // Same server generation: no second re-apply.
+  calls.length = 0;
+  mcp.beta = "connected";
+  await provider.afterServerReady();
+  assert.deepStrictEqual(calls, [], "prefs applied once per server start");
+
+  // 2. One switch from the panel touches only that server.
+  await provider.onMessage({ type: "mcpSet", name: "alpha", on: false });
+  assert.deepStrictEqual(calls, ["disconnect alpha"]);
+  assert.deepStrictEqual(state["opencodeChat.mcpOff"], ["alpha", "beta"]);
+  await provider.onMessage({ type: "mcpSet", name: "beta", on: true });
+  assert.deepStrictEqual(state["opencodeChat.mcpOff"], ["alpha"]);
+
+  // 3. "All off" / "All on".
+  calls.length = 0;
+  await provider.onMessage({ type: "mcpAll", action: "disconnect" });
+  assert.deepStrictEqual(calls.sort(), ["disconnect beta"]);
+  assert.deepStrictEqual(state["opencodeChat.mcpOff"], ["alpha", "beta", "broken", "gamma"]);
+  calls.length = 0;
+  await provider.onMessage({ type: "mcpAll", action: "connect" });
+  assert.deepStrictEqual(calls.sort(), [
+    "connect alpha",
+    "connect beta",
+    "connect broken",
+    "connect gamma",
+  ]);
+  assert.deepStrictEqual(state["opencodeChat.mcpOff"], []);
+  assert.ok(messages.some(([kind]) => kind === "warn"), "failed connect is reported");
+
+  // 4. Ctrl+Alt+M: quick pick with the connected ones pre-checked.
+  calls.length = 0;
+  quickPick = (items) => {
+    const picked = items.filter((item) => item.picked).map((item) => item.name);
+    assert.deepStrictEqual(picked.sort(), ["alpha", "beta", "gamma"]);
+    return items.filter((item) => item.name === "gamma");
+  };
+  await commands["opencodeChat.mcpToggle"]();
+  assert.deepStrictEqual(calls.sort(), ["disconnect alpha", "disconnect beta"]);
+  assert.deepStrictEqual(state["opencodeChat.mcpOff"], ["alpha", "beta", "broken"]);
+
+  // 5. Srv off offers to stop the background service too.
+  let offered = [];
+  warningAnswer = (rest) => {
+    offered = rest.slice(1);
+    return "Stop chat + background service";
+  };
+  await provider.stopServer();
+  assert.deepStrictEqual(offered, ["Stop chat server", "Stop chat + background service"]);
+  assert.ok(provider.serverStopped, "chat server marked stopped");
+  const log = fs.readFileSync(serviceLog, "utf8").trim().split("\n");
+  assert.deepStrictEqual(log, ["service status", "service stop"]);
+  assert.ok(posted.some((item) => item.type === "serverStopped"));
+
+  console.log("    chat extension MCP picker / stop server OK");
+}
+
+main()
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    server.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });

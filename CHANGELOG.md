@@ -37,6 +37,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Chat MCP control: the toolbar button (`MCP 1/3`) opens a panel with one
+  switch per MCP server plus *All on* / *All off*, and `Ctrl+Alt+M` opens a
+  checklist instead of turning every MCP off. Servers switched off are
+  remembered per workspace and turned off again after each chat server
+  restart. `Srv off` can also stop the OpenCode background service.
 - Editor theme defaults to dark (`Default Dark Modern`) through the new
   `settings.defaults.json`, applied only when the user has not set a theme.
 - The installer picks the first Linux editor among `code-oss`, `codium`, and

@@ -1,7 +1,7 @@
 "use strict";
 
 const vscode = require("vscode");
-const { spawn } = require("child_process");
+const { execFile, spawn } = require("child_process");
 const crypto = require("crypto");
 const fs = require("fs");
 const net = require("net");
@@ -10,6 +10,7 @@ const path = require("path");
 
 const VIEW_ID = "opencodeChat.view";
 const SESSION_KEY = "opencodeChat.sessionID";
+const MCP_OFF_KEY = "opencodeChat.mcpOff";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const enc = (value) => encodeURIComponent(value);
@@ -71,6 +72,20 @@ function loadSecrets() {
   return secrets;
 }
 
+function runCommand(command, args, timeoutMs) {
+  return new Promise((resolve) => {
+    execFile(
+      command,
+      args,
+      { timeout: timeoutMs, env: { ...process.env, NO_COLOR: "1" } },
+      (error, stdout, stderr) => {
+        const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
+        resolve({ code, output: String(stdout || "") + String(stderr || "") });
+      }
+    );
+  });
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -95,6 +110,7 @@ class ServerManager {
     this.starting = null;
     this.onExit = null;
     this.stopping = false;
+    this.generation = 0;
   }
 
   log(message) {
@@ -113,9 +129,19 @@ class ServerManager {
     this.stopping = false;
     const configuredUrl = String(config().get("server.url") || "").trim();
     if (configuredUrl) {
-      this.url = configuredUrl.replace(/\/+$/, "");
+      // ensure() passes here on every request: count a new "start" only when
+      // the server changed (or after stop() cleared the URL).
+      const url = configuredUrl.replace(/\/+$/, "");
+      const changed = this.url !== url;
+      this.url = url;
       this.password = String(config().get("server.password") || "");
-      await this.waitForHealth(8000);
+      try {
+        await this.waitForHealth(8000);
+      } catch (error) {
+        this.url = "";
+        throw error;
+      }
+      if (changed) this.generation += 1;
       return this;
     }
 
@@ -184,6 +210,7 @@ class ServerManager {
     });
 
     await this.waitForHealth(45000);
+    this.generation += 1;
     this.log(`pronto: ${this.url} (OpenCode ${this.version || "?"})`);
     return this;
   }
@@ -342,6 +369,7 @@ class ChatProvider {
     this.webUrl = "";
     this.webSentUrl = "";
     this.serverStopped = false;
+    this.mcpGeneration = -1;
   }
 
   mode() {
@@ -387,6 +415,8 @@ class ChatProvider {
     const base = mode === "web" ? "web" : "chat";
     const css = webview.asWebviewUri(vscode.Uri.joinPath(media, `${base}.css`));
     const js = webview.asWebviewUri(vscode.Uri.joinPath(media, `${base}.js`));
+    const mcpCss = webview.asWebviewUri(vscode.Uri.joinPath(media, "mcp.css"));
+    const mcpJs = webview.asWebviewUri(vscode.Uri.joinPath(media, "mcp.js"));
     const template = fs.readFileSync(
       vscode.Uri.joinPath(media, `${base}.html`).fsPath,
       "utf8"
@@ -395,7 +425,9 @@ class ChatProvider {
       .replaceAll("{{cspSource}}", webview.cspSource)
       .replaceAll("{{nonce}}", nonce)
       .replaceAll("{{cssUri}}", css.toString())
-      .replaceAll("{{jsUri}}", js.toString());
+      .replaceAll("{{jsUri}}", js.toString())
+      .replaceAll("{{mcpCssUri}}", mcpCss.toString())
+      .replaceAll("{{mcpJsUri}}", mcpJs.toString());
   }
 
   post(type, payload = {}) {
@@ -440,7 +472,9 @@ class ChatProvider {
       await this.loadHistory();
       await this.refreshInbox();
       await this.refreshPermissions();
-      await this.refreshMcpState();
+      this.afterServerReady().catch((error) =>
+        this.output.appendLine(`[mcp] ${error.message}`)
+      );
       this.startPermissionPolling();
       this.postStatus("connected");
     } catch (error) {
@@ -498,7 +532,9 @@ class ChatProvider {
       this.serverStopped = false;
       this.postStatus("starting", "starting server…");
       await this.server.ensure();
-      await this.refreshMcpState();
+      this.afterServerReady().catch((error) =>
+        this.output.appendLine(`[mcp] ${error.message}`)
+      );
       let target;
       if (!force && this.webUrl) {
         target = this.webUrl;
@@ -775,7 +811,16 @@ class ChatProvider {
           }
           break;
         case "mcpToggle":
-          await this.mcpToggle();
+          await this.mcpPick();
+          break;
+        case "mcpRefresh":
+          await this.refreshMcpState();
+          break;
+        case "mcpSet":
+          await this.mcpSetOne(String(message.name || ""), Boolean(message.on));
+          break;
+        case "mcpAll":
+          await this.mcpAll(message.action === "disconnect" ? "disconnect" : "connect");
           break;
         case "stopServer":
           await this.stopServer();
@@ -1001,16 +1046,84 @@ class ChatProvider {
     return Array.isArray(response?.data) ? response.data : [];
   }
 
-  async refreshMcpState() {
+  /* OpenCode starts MCP servers lazily: right after the server boots,
+     /api/mcp can be empty or still "pending". Poll briefly until it settles. */
+  async mcpRowsSettled(attempts = 8) {
+    let rows = [];
+    for (let i = 0; i < attempts; i += 1) {
+      rows = await this.mcpRows();
+      const pending = rows.some((row) =>
+        ["pending", "connecting", "starting"].includes(row?.status?.status)
+      );
+      if (rows.length && !pending) return rows;
+      await sleep(750);
+    }
+    return rows;
+  }
+
+  mcpView(rows) {
+    return rows.map((row) => ({
+      name: String(row?.name || ""),
+      status: String(row?.status?.status || ""),
+      error: row?.status?.error ? String(row.status.error).slice(0, 300) : "",
+    }));
+  }
+
+  postMcpRows(rows) {
+    const view = this.mcpView(rows);
+    this.post("mcpState", {
+      rows: view,
+      total: view.length,
+      connected: view.filter((row) => row.status === "connected").length,
+    });
+  }
+
+  async refreshMcpState(settle = false) {
     try {
-      const rows = await this.mcpRows();
-      const connected = rows.filter(
-        (row) => row?.status?.status === "connected"
-      ).length;
-      this.post("mcpState", { total: rows.length, connected });
+      const rows = settle ? await this.mcpRowsSettled() : await this.mcpRows();
+      this.postMcpRows(rows);
+      return rows;
     } catch (error) {
       this.output.appendLine(`[mcp] state: ${error.message}`);
+      return [];
     }
+  }
+
+  /* Names the user switched off in this workspace; re-applied after every
+     server start so the choice survives restarts. */
+  mcpOffList() {
+    const value = this.context.workspaceState.get(MCP_OFF_KEY);
+    return Array.isArray(value) ? value.map(String) : [];
+  }
+
+  async saveMcpOff(names) {
+    await this.context.workspaceState.update(
+      MCP_OFF_KEY,
+      [...new Set(names)].filter(Boolean).sort()
+    );
+  }
+
+  async afterServerReady() {
+    if (this.mcpGeneration === this.server.generation) {
+      await this.refreshMcpState();
+      return;
+    }
+    this.mcpGeneration = this.server.generation;
+    const rows = await this.refreshMcpState(true);
+    const off = new Set(this.mcpOffList());
+    const targets = rows.filter(
+      (row) => off.has(String(row?.name || "")) && row?.status?.status === "connected"
+    );
+    if (!targets.length) return;
+    for (const row of targets) {
+      try {
+        await this.mcpSet(String(row.name), "disconnect");
+        this.output.appendLine(`[mcp] kept off: ${row.name}`);
+      } catch (error) {
+        this.output.appendLine(`[mcp] disconnect ${row.name}: ${error.message}`);
+      }
+    }
+    await this.refreshMcpState();
   }
 
   async mcpSet(name, action) {
@@ -1020,26 +1133,46 @@ class ChatProvider {
     );
   }
 
+  async mcpSetOne(name, on) {
+    if (!name) return;
+    try {
+      await this.mcpSet(name, on ? "connect" : "disconnect");
+    } catch (error) {
+      this.output.appendLine(
+        `[mcp] ${on ? "connect" : "disconnect"} ${name}: ${error.message}`
+      );
+      vscode.window.showWarningMessage(
+        `OpenCode: could not ${on ? "connect" : "disconnect"} ${name}. Details in Output → OpenCode Chat.`
+      );
+    }
+    const off = new Set(this.mcpOffList());
+    if (on) off.delete(name);
+    else off.add(name);
+    await this.saveMcpOff([...off]);
+    await this.refreshMcpState();
+  }
+
   async mcpAll(action) {
     const rows = await this.mcpRows();
     const targets =
       action === "disconnect"
         ? rows.filter((row) => row?.status?.status === "connected")
         : rows.filter((row) => row?.status?.status !== "connected");
+    const off = new Set(this.mcpOffList());
+    for (const row of rows) {
+      const name = String(row?.name || "");
+      if (action === "disconnect") off.add(name);
+      else off.delete(name);
+    }
+    await this.saveMcpOff([...off]);
     if (!targets.length) {
-      vscode.window.showInformationMessage(
-        action === "disconnect"
-          ? "OpenCode: no MCP connected."
-          : "OpenCode: no MCPs to connect."
-      );
+      await this.refreshMcpState();
       return;
     }
-    let ok = 0;
     let failed = 0;
     for (const row of targets) {
       try {
         await this.mcpSet(String(row.name || ""), action);
-        ok += 1;
       } catch (error) {
         failed += 1;
         this.output.appendLine(
@@ -1047,27 +1180,64 @@ class ChatProvider {
         );
       }
     }
-    const label = action === "disconnect" ? "disconnessi" : "connessi";
-    const message = `OpenCode: ${ok} MCP ${label}${
-      failed ? `, ${failed} falliti` : ""
-    }.`;
-    if (failed) vscode.window.showWarningMessage(message);
-    else vscode.window.showInformationMessage(message);
+    if (failed) {
+      vscode.window.showWarningMessage(
+        `OpenCode: ${failed} MCP could not ${action}. Details in Output → OpenCode Chat.`
+      );
+    }
     await this.refreshMcpState();
   }
 
-  async mcpToggle() {
+  /* Ctrl+Alt+M: pick which MCPs stay connected (instead of all on/off). */
+  async mcpPick() {
     if (this.serverStopped) {
       vscode.window.showInformationMessage(
         "OpenCode: server stopped. Reopen the chat or press ↻ to restart it."
       );
       return;
     }
-    const rows = await this.mcpRows();
-    const connected = rows.some(
-      (row) => row?.status?.status === "connected"
-    );
-    await this.mcpAll(connected ? "disconnect" : "connect");
+    await this.server.ensure();
+    const rows = await this.mcpRowsSettled(4);
+    this.postMcpRows(rows);
+    if (!rows.length) {
+      vscode.window.showInformationMessage(
+        "OpenCode: no MCP configured. Add them from the open-coDEV Shop."
+      );
+      return;
+    }
+    const items = this.mcpView(rows).map((row) => ({
+      label: row.name,
+      name: row.name,
+      description: row.status === "connected" ? "connected" : row.status || "?",
+      detail: row.error || undefined,
+      picked: row.status === "connected",
+    }));
+    const picked = await vscode.window.showQuickPick(items, {
+      canPickMany: true,
+      title: "OpenCode MCP servers",
+      placeHolder: "Checked servers stay connected; the choice is kept for this workspace",
+    });
+    if (!picked) return;
+    const want = new Set(picked.map((item) => item.name));
+    let failed = 0;
+    for (const item of items) {
+      const connected = item.description === "connected";
+      const keep = want.has(item.name);
+      if (keep === connected) continue;
+      try {
+        await this.mcpSet(item.name, keep ? "connect" : "disconnect");
+      } catch (error) {
+        failed += 1;
+        this.output.appendLine(`[mcp] ${item.name}: ${error.message}`);
+      }
+    }
+    await this.saveMcpOff(items.filter((item) => !want.has(item.name)).map((item) => item.name));
+    if (failed) {
+      vscode.window.showWarningMessage(
+        `OpenCode: ${failed} MCP could not change state. Details in Output → OpenCode Chat.`
+      );
+    }
+    await this.refreshMcpState();
   }
 
   async mcpStatus() {
@@ -1094,17 +1264,37 @@ class ChatProvider {
       (row) => row?.status?.status === "connected"
     ).length;
     vscode.window.showInformationMessage(
-      `OpenCode MCP: ${connected}/${rows.length} connessi. Dettagli in Output → OpenCode Chat.`
+      `OpenCode MCP: ${connected}/${rows.length} connected. Details in Output → OpenCode Chat.`
     );
   }
 
+  /* OpenCode 2 also runs a background service (`opencode serve --service`),
+     started by CLI commands such as `opencode mcp list`. It is separate from
+     the server this extension spawns. */
+  async backgroundServiceUrl() {
+    const command = String(config().get("server.command") || "opencode");
+    const result = await runCommand(command, ["service", "status"], 8000);
+    const match = result.output.match(/https?:\/\/\S+/);
+    return result.code === 0 && match ? match[0] : "";
+  }
+
   async stopServer() {
+    let serviceUrl = "";
+    try {
+      serviceUrl = await this.backgroundServiceUrl();
+    } catch {}
+    const stopChat = "Stop chat server";
+    const stopBoth = "Stop chat + background service";
+    const buttons = serviceUrl ? [stopChat, stopBoth] : [stopChat];
+    const detail = serviceUrl
+      ? `The chat will disconnect until you restart it. The OpenCode background service (${serviceUrl}, used by terminal commands like \`opencode mcp list\`) is also running, with its own MCP servers.`
+      : "The chat will disconnect until you restart it.";
     const choice = await vscode.window.showWarningMessage(
-      "Stop the OpenCode server? The chat will disconnect until you restart it.",
-      { modal: true },
-      "Stop server"
+      "Stop the OpenCode server?",
+      { modal: true, detail },
+      ...buttons
     );
-    if (choice !== "Stop server") return;
+    if (choice !== stopChat && choice !== stopBoth) return;
     this.output.appendLine("[server] stop requested");
     this.events?.stop();
     this.events = null;
@@ -1125,6 +1315,18 @@ class ChatProvider {
     this.post("mcpState", { total: 0, connected: 0 });
     this.post("serverStopped", {});
     this.postStatus("stopped", "server stopped");
+    if (choice === stopBoth) {
+      const command = String(config().get("server.command") || "opencode");
+      const result = await runCommand(command, ["service", "stop"], 15000);
+      this.output.appendLine(
+        `[server] background service stop: exit ${result.code} ${result.output.trim()}`
+      );
+      if (result.code !== 0) {
+        vscode.window.showWarningMessage(
+          "OpenCode: could not stop the background service. Try `opencode service stop` in a terminal."
+        );
+      }
+    }
   }
 }
 
@@ -1158,7 +1360,7 @@ function activate(context) {
       })
     ),
     vscode.commands.registerCommand("opencodeChat.mcpToggle", () =>
-      provider.mcpToggle().catch((error) => {
+      provider.mcpPick().catch((error) => {
         vscode.window.showErrorMessage("OpenCode: " + error.message);
       })
     ),

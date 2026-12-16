@@ -125,15 +125,24 @@ This does not edit the config; it only connects/disconnects a running server.
 | Where | Command |
 |---|---|
 | Web UI | `/mcps` for individual servers |
-| Web/native chat toolbar | `MCP: on/off` |
-| VS Code keyboard | `Ctrl+Alt+M` |
-| Command palette | `OpenCode: Connect/Disconnect MCPs`, `MCP Status` |
-| Chat toolbar | `Srv off` stops the whole chat server |
+| Web/native chat toolbar | `MCP 1/3`: a panel with one switch per server, plus *All on* / *All off* |
+| VS Code keyboard | `Ctrl+Alt+M`: pick the servers to keep connected |
+| Command palette | `OpenCode: Choose MCP Servers…`, `Connect/Disconnect All MCPs`, `MCP Status` |
+| Chat toolbar | `Srv off` stops the chat server (and, if you choose, the background service) |
 | Terminal / background service | `ocmcp off`, `on`, `status`, `toggle` |
 
+The chat remembers, per workspace, which servers you switched off and turns
+them off again after every chat server restart. To disable a server for good,
+use the Shop (it writes `disabled: true` in the config).
+
+OpenCode starts MCP servers lazily: right after a server starts, the list can
+be empty for a moment. The chat retries for a few seconds before showing it.
+
 The chat and terminal use separate servers. Use `ocmcp` for the background
-service, the toolbar for the chat. `Srv off` frees every MCP and browser process
-started by the chat; `↻` restarts it.
+service (`opencode serve --service`, started by terminal commands such as
+`opencode mcp list`), the toolbar for the chat. `Srv off` frees every MCP and
+browser process started by the chat; when the background service is running,
+its dialog also offers *Stop chat + background service*. `↻` restarts the chat.
 
 The runtime toggle uses OpenCode's experimental
 `/api/experimental/mcp/<name>/connect|disconnect` API. If upstream changes it,

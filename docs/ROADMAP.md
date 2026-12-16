@@ -9,8 +9,9 @@
 - [x] **Project generator** — C and Python (`uv init` defaults)
 - [x] **MCP catalog** — Proxmox, Context7, jCodeMunch, GitHub, filesystem,
   Kubernetes, browser
-- [x] **MCP runtime toggle** — `/mcps`, `MCP: on/off`, `Ctrl+Alt+M`, `ocmcp`,
-  `Srv off` to stop the chat server
+- [x] **MCP runtime toggle** — `/mcps`, per-server switches in the chat
+  (`MCP` panel, `Ctrl+Alt+M`, remembered per workspace), `ocmcp`, `Srv off` to
+  stop the chat server and optionally the background service
 - [x] **Dependency management** — Node/kubectl/Playwright user-space install,
   checksum verification, `ocdeps check/update/audit`
 - [x] **Bilingual README + docs**

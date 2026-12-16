@@ -260,7 +260,7 @@ layout/webview changes.
 | `Ctrl+Alt+O` | Open/focus the OpenCode chat |
 | `Ctrl+Alt+S` | Send selection to chat |
 | `Ctrl+Alt+X` | Stop active session |
-| `Ctrl+Alt+M` | Toggle all MCPs of the chat server |
+| `Ctrl+Alt+M` | Choose which MCPs of the chat server stay connected |
 | `F6` | Run (C compile+run, Python) |
 | `F5` | Debug (C LLDB, Python debugpy) |
 | `Ctrl+Shift+B` | Build / `uv sync` |

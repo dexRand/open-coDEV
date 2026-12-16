@@ -255,9 +255,20 @@ NODE_BIN="$(command -v node 2>/dev/null || true)"
 if [[ -z "$NODE_BIN" && -x "$HOME/.local/share/open-codev/node/current/bin/node" ]]; then
   NODE_BIN="$HOME/.local/share/open-codev/node/current/bin/node"
 fi
+# No Node: the Electron of an installed editor can run plain Node scripts.
+NODE_ENV_PREFIX=()
+if [[ -z "$NODE_BIN" ]]; then
+  for editor in /usr/share/codium/codium /usr/share/code/code /usr/lib/code/code.js; do
+    if [[ -x "$editor" ]]; then
+      NODE_BIN="$editor"
+      NODE_ENV_PREFIX=(env ELECTRON_RUN_AS_NODE=1)
+      break
+    fi
+  done
+fi
 if [[ -n "$NODE_BIN" ]]; then
-  "$NODE_BIN" --check local-extension/open-codev-shop/extension.js
-  "$NODE_BIN" --check local-extension/open-codev-shop/media/shop.js
+  "${NODE_ENV_PREFIX[@]}" "$NODE_BIN" --check local-extension/open-codev-shop/extension.js
+  "${NODE_ENV_PREFIX[@]}" "$NODE_BIN" --check local-extension/open-codev-shop/media/shop.js
 else
   echo "    node not installed, skipping JS syntax"
 fi
@@ -903,6 +914,26 @@ else
 fi
 OPEN_CODEV_WSL=0 python3 scripts/doctor.py --no-network --json >"$TMP_HOME/nowsl.json" || true
 python3 -c 'import json,sys; assert "wsl" not in {c["name"] for c in json.load(open(sys.argv[1]))["checks"]}' "$TMP_HOME/nowsl.json"
+
+echo "==> chat extension"
+if [[ -n "$NODE_BIN" ]]; then
+  for file in local-extension/opencode-chat/extension.js local-extension/opencode-chat/media/*.js; do
+    "${NODE_ENV_PREFIX[@]}" "$NODE_BIN" --check "$file"
+  done
+  "${NODE_ENV_PREFIX[@]}" "$NODE_BIN" scripts/test_chat_extension.js
+else
+  echo "    node not installed, skipping the chat extension test"
+fi
+python3 - <<'PY'
+import re
+
+for name in ("web", "chat"):
+    html = open(f"local-extension/opencode-chat/media/{name}.html", encoding="utf-8").read()
+    assert "{{mcpJsUri}}" in html and "{{mcpCssUri}}" in html, name
+    scripts = re.findall(r"<script[^>]*>", html)
+    assert all('nonce="{{nonce}}"' in tag for tag in scripts), scripts
+print("    chat webview templates OK")
+PY
 
 echo "==> settings defaults"
 SET_DIR="$TMP_HOME/settings-defaults"

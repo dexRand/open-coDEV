@@ -16,24 +16,14 @@ function setStatus(state, detail) {
   statusEl.textContent = detail || "";
 }
 
-function renderMcp(data) {
-  const total = Number(data.total || 0);
-  const connected = Number(data.connected || 0);
-  const on = connected > 0;
-  mcpBtn.textContent = on ? "MCP: on" : "MCP: off";
-  mcpBtn.classList.toggle("on", on);
-  mcpBtn.classList.toggle("off", !on);
-  mcpBtn.title = on
-    ? `Stop ${connected}/${total} connected MCPs`
-    : `Start configured MCPs (${total})`;
-}
+const mcp = window.OcMcp.create({ button: mcpBtn, vscode });
 
 window.addEventListener("message", (event) => {
   const data = event.data || {};
   if (data.type === "webUrl" && data.url) {
     stoppedEl.hidden = true;
     frame.hidden = false;
-    mcpBtn.disabled = false;
+    mcp.setDisabled(false);
     serverBtn.disabled = false;
     setStatus("starting", "loading UI…");
     frame.src = data.url;
@@ -41,14 +31,14 @@ window.addEventListener("message", (event) => {
     stoppedEl.hidden = false;
     frame.hidden = true;
     frame.removeAttribute("src");
-    mcpBtn.disabled = true;
+    mcp.setDisabled(true);
     serverBtn.disabled = true;
-    renderMcp({ total: 0, connected: 0 });
+    mcp.render({ rows: [] });
     setStatus("stopped", "server stopped");
   } else if (data.type === "status") {
     setStatus(data.state, data.detail);
   } else if (data.type === "mcpState") {
-    renderMcp(data);
+    mcp.render(data);
   }
 });
 
@@ -69,14 +59,6 @@ serverBtn.addEventListener("click", () => {
   vscode.postMessage({ type: "stopServer" });
   setTimeout(() => {
     if (stoppedEl.hidden) serverBtn.disabled = false;
-  }, 1500);
-});
-
-mcpBtn.addEventListener("click", () => {
-  mcpBtn.disabled = true;
-  vscode.postMessage({ type: "mcpToggle" });
-  setTimeout(() => {
-    mcpBtn.disabled = false;
   }, 1500);
 });
 

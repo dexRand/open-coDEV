@@ -46,18 +46,22 @@ The web and native toolbars expose:
 
 | Control | Action |
 |---|---|
-| `MCP: on/off` | disconnect/connect all MCPs of the chat server |
-| `Srv off` | stop the chat's whole `opencode serve` process and free MCPs/browser |
+| `MCP 1/3` | open the MCP panel: one switch per server, *All on* / *All off* |
+| `Srv off` | stop the chat's `opencode serve` process (optionally the background service too) |
 | `↻` | restart/reload the chat server |
 | `⧉` | open the web UI in an editor tab |
 
-Keyboard: `Ctrl+Alt+M` toggles all MCPs. `Srv off` asks for confirmation and
-shows a “server stopped” panel until you press `↻`.
+Keyboard: `Ctrl+Alt+M` opens a checklist of MCP servers; checked ones stay
+connected. The choice is remembered for the workspace and re-applied when the
+chat server restarts. `Srv off` asks for confirmation and shows a “server
+stopped” panel until you press `↻`; if the OpenCode background service is
+running, the dialog can stop it too.
 
 Command palette:
 
-- `OpenCode: Connect MCPs`
-- `OpenCode: Disconnect MCPs`
+- `OpenCode: Choose MCP Servers…`
+- `OpenCode: Connect All MCPs`
+- `OpenCode: Disconnect All MCPs`
 - `OpenCode: MCP Status`
 - `OpenCode: Stop Server`
 - `OpenCode: Restart Server`
