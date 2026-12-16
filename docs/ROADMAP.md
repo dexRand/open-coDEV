@@ -24,7 +24,8 @@
 
 ## Next
 
-- [x] **WSL launcher** — generated `.cmd` + PowerShell shortcut (static-tested)
+- [x] **WSL launcher** — `.cmd` + shortcuts installed on Windows from WSL, Linux
+  editor detection, `ocdoctor` WSL checks (tested on Windows 11 + WSLg)
 - [x] **open-coDEV Shop** — catalogs, webview, Languages, MCP, and Skills actions
   (+ tests and docs; epic #1)
 - [x] **Runtime MCP smoke tests** — `ocsmoke` for filesystem, GitHub, Context7,

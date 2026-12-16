@@ -364,14 +364,69 @@ def check_deps(report: Report, context: dict) -> None:
         report.add("deps", "ok", ", ".join(parts))
 
 
+def in_wsl() -> bool:
+    override = os.environ.get("OPEN_CODEV_WSL")
+    if override in ("0", "1"):
+        return override == "1"
+    if os.environ.get("WSL_DISTRO_NAME"):
+        return True
+    try:
+        with open("/proc/sys/kernel/osrelease", encoding="utf-8") as handle:
+            return "microsoft" in handle.read().lower()
+    except OSError:
+        return False
+
+
+def windows_shim(path: str) -> bool:
+    """Inside WSL, /mnt/<drive>/ binaries are Windows programs (e.g. VS Code)."""
+    return path.startswith("/mnt/")
+
+
+def check_wsl(report: Report, context: dict) -> None:
+    if not in_wsl():
+        return
+    context["wsl"] = True
+    distro = os.environ.get("WSL_DISTRO_NAME") or "unknown distro"
+    gui = os.path.isdir("/mnt/wslg") or bool(
+        os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")
+    )
+    interop = bool(glob("/proc/sys/fs/binfmt_misc/WSLInterop*"))
+    systemd = os.path.isdir("/run/systemd/system")
+    parts = [
+        distro,
+        f"WSLg {'yes' if gui else 'no'}",
+        f"interop {'yes' if interop else 'no'}",
+        f"systemd {'yes' if systemd else 'no'}",
+    ]
+    if not gui:
+        report.add("wsl", "warn", "; ".join(parts) + " (Linux GUI editors cannot open)")
+    elif not interop:
+        report.add("wsl", "info", "; ".join(parts) + " (Windows launcher cannot be installed)")
+    else:
+        report.add("wsl", "ok", "; ".join(parts))
+
+
 def check_extensions(report: Report, context: dict) -> None:
     binary = None
+    shims: list[str] = []
+    wsl = in_wsl()
     for candidate in ("code-oss", "code", "codium"):
-        binary = shutil.which(candidate)
-        if binary:
+        found = shutil.which(candidate)
+        if found and wsl and windows_shim(found):
+            shims.append(found)
+            continue
+        if found:
+            binary = found
             break
     if not binary:
-        report.add("extensions", "info", "no Code CLI in PATH")
+        if shims:
+            report.add(
+                "extensions",
+                "warn",
+                f"only the Windows editor is in PATH ({shims[0]}); install VSCodium inside WSL",
+            )
+        else:
+            report.add("extensions", "info", "no Code CLI in PATH")
         return
     code, output = run([binary, "--list-extensions"], timeout=30)
     if code != 0:
@@ -492,6 +547,7 @@ def collect(report: Report, no_network: bool) -> None:
         ("extensions", check_extensions),
         ("skills", check_skills),
         ("toolchain", check_toolchain),
+        ("wsl", check_wsl),
         ("backups", check_backups),
     )
     for label, check in steps:

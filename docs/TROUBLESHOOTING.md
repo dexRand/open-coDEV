@@ -85,6 +85,21 @@ dependencies, extensions, skills) without printing secret values.
 
 - **Editor command not found** → `EDITOR_CLI=code ./install.sh` or
   `EDITOR_CLI=codium ./install.sh`.
+
+## WSL
+
+- **"'code' is the Windows editor"** → inside WSL, `code` is often the Windows
+  VS Code. Install VSCodium in the distro ([Install → WSL](INSTALL.md#wsl)) and
+  run `./install.sh` without `EDITOR_CLI`.
+- **`WSL_E_DISTRO_NOT_FOUND` when opening the shortcut** → the launcher has an
+  old or wrong distro name. Re-run `./install.sh --with-wsl-launcher` inside the
+  distro, or pass `--wsl-distro NAME` with a name from `wsl.exe -l -q`.
+- **Shortcut does nothing** → check `ocdoctor`: `wsl` needs `WSLg yes`, and the
+  editor must start from a WSL terminal (`codium .`).
+- **Windows launcher not installed** → `interop no` in `ocdoctor`: enable
+  `[interop]` in `/etc/wsl.conf`, or copy
+  `~/.local/share/open-codev/wsl-launcher` to Windows and run
+  `install-shortcut.ps1`.
 - **Python too old** → installer requires Python 3.10+.
 - **`install.sh` dry-run** → `./install.sh --dry-run`; it must not write config.
 - **Conflicting flags** → `--only-*` cannot be combined with `--with-*`/`--without-*`.

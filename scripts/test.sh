@@ -6,6 +6,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 export PYTHONDONTWRITEBYTECODE=1
+# Run the same checks on WSL and plain Linux; WSL cases set it to 1 explicitly.
+export OPEN_CODEV_WSL=0
 TMP_HOME="$(mktemp -d)"
 trap 'if [[ -n "${TMP_HOME:-}" ]]; then rm -rf "$TMP_HOME"; fi' EXIT
 
@@ -750,7 +752,7 @@ if [[ -e "$WSL_HOME/.local/share/open-codev/wsl-launcher" ]]; then
   echo "    WSL dry-run wrote files"
   exit 1
 fi
-HOME="$WSL_HOME" ./install.sh --with-wsl-launcher --wsl-distro TestDistro \
+HOME="$WSL_HOME" EDITOR_CLI=code-oss ./install.sh --with-wsl-launcher --wsl-distro TestDistro \
   --non-interactive --skip-extensions --skip-skills --skip-shell >/dev/null
 python3 - "$WSL_HOME/.local/share/open-codev/wsl-launcher" <<'PY'
 import pathlib
@@ -759,16 +761,19 @@ import sys
 root = pathlib.Path(sys.argv[1])
 cmd = root / "open-coDEV.cmd"
 ps1 = root / "install-shortcut.ps1"
+unps1 = root / "uninstall-shortcut.ps1"
 readme = root / "README.txt"
-for path in (cmd, ps1, readme):
+for path in (cmd, ps1, unps1, readme):
     assert path.is_file(), path
-raw = cmd.read_bytes()
-assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
-text = raw.decode("utf-8")
+    raw = path.read_bytes()
+    assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), path
+text = cmd.read_text(encoding="utf-8")
 assert 'set "DISTRO=TestDistro"' in text
 assert 'set "EDITOR=code-oss"' in text
-assert "wsl.exe" in text and "wslpath" in text
+assert "wslg.exe" in text and "wsl.exe" in text
+assert '--cd "%TARGET%"' in text and "wslpath" not in text
 assert "WScript.Shell" in ps1.read_text(encoding="utf-8")
+assert "Remove-Item" in unps1.read_text(encoding="utf-8")
 assert r"\\wsl$\TestDistro" in readme.read_text(encoding="utf-8")
 print("    WSL launcher output OK")
 PY
@@ -777,6 +782,122 @@ if ./install.sh --wsl-distro TestDistro --dry-run --skip-extensions \
   echo "    expected --wsl-distro without --with-wsl-launcher to fail"
   exit 1
 fi
+if python3 scripts/wsl_launcher.py generate --dest "$TMP_HOME/bad" \
+  --distro 'bad name' >/dev/null 2>&1; then
+  echo "    expected an invalid distro name to fail"
+  exit 1
+fi
+
+echo "==> WSL install on Windows (fake interop)"
+WIN_ROOT="$TMP_HOME/win"
+WIN_BIN="$TMP_HOME/winbin"
+mkdir -p "$WIN_ROOT/LocalAppData" "$WIN_BIN"
+cat > "$WIN_BIN/powershell.exe" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *-Command*) printf 'C:\\\\Users\\\\Test\\\\AppData\\\\Local\\r\\n' ;;
+  *-File*) printf '%s\n' "\${@: -1}" >> "$WIN_ROOT/ps.log"; printf 'Created shortcut\\r\\n' ;;
+esac
+SH
+cat > "$WIN_BIN/wslpath" <<SH
+#!/usr/bin/env bash
+case "\$2" in
+  'C:\\Users\\Test\\AppData\\Local\\open-coDEV') printf '%s\n' "$WIN_ROOT/LocalAppData/open-coDEV" ;;
+  *) exit 1 ;;
+esac
+SH
+# wsl.exe -l -q prints UTF-16LE with a BOM.
+printf '#!/usr/bin/env bash\nprintf "\\xff\\xfeT\\0e\\0s\\0t\\0D\\0i\\0s\\0t\\0r\\0o\\0\\r\\0\\n\\0"\n' \
+  > "$WIN_BIN/wsl.exe"
+chmod +x "$WIN_BIN/powershell.exe" "$WIN_BIN/wslpath" "$WIN_BIN/wsl.exe"
+if PATH="$WIN_BIN:$PATH" python3 scripts/wsl_launcher.py install-windows \
+  --distro Missing >"$TMP_HOME/wsl-missing.log" 2>&1; then
+  echo "    expected an unknown WSL distro to fail"
+  exit 1
+fi
+grep -q "available: TestDistro" "$TMP_HOME/wsl-missing.log"
+[[ ! -e "$WIN_ROOT/LocalAppData/open-coDEV" ]]
+WIN_HOME="$TMP_HOME/wsl-win"
+PATH="$WIN_BIN:$PATH" HOME="$WIN_HOME" OPEN_CODEV_WSL=1 WSL_DISTRO_NAME=TestDistro \
+  EDITOR_CLI=codium ./install.sh --with-wsl-launcher --non-interactive \
+  --skip-extensions --skip-skills --skip-shell >"$TMP_HOME/wsl-win.log" 2>&1
+grep -q 'set "DISTRO=TestDistro"' "$WIN_ROOT/LocalAppData/open-coDEV/open-coDEV.cmd"
+grep -q 'set "EDITOR=codium"' "$WIN_ROOT/LocalAppData/open-coDEV/open-coDEV.cmd"
+grep -qx 'C:\\Users\\Test\\AppData\\Local\\open-coDEV\\install-shortcut.ps1' "$WIN_ROOT/ps.log"
+grep -q 'Created shortcut' "$TMP_HOME/wsl-win.log"
+touch "$WIN_ROOT/LocalAppData/open-coDEV/user-file.txt"
+PATH="$WIN_BIN:$PATH" HOME="$WIN_HOME" OPEN_CODEV_WSL=1 EDITOR_CLI=codium \
+  ./install.sh --uninstall >"$TMP_HOME/wsl-un.log" 2>&1
+grep -qx 'C:\\Users\\Test\\AppData\\Local\\open-coDEV\\uninstall-shortcut.ps1' "$WIN_ROOT/ps.log"
+[[ ! -e "$WIN_ROOT/LocalAppData/open-coDEV/open-coDEV.cmd" ]]
+[[ -f "$WIN_ROOT/LocalAppData/open-coDEV/user-file.txt" ]]
+rm "$WIN_ROOT/LocalAppData/open-coDEV/user-file.txt"
+PATH="$WIN_BIN:$PATH" HOME="$WIN_HOME" OPEN_CODEV_WSL=1 EDITOR_CLI=codium \
+  ./install.sh --uninstall >/dev/null 2>&1
+[[ ! -e "$WIN_ROOT/LocalAppData/open-coDEV" ]]
+echo "    Windows install/uninstall OK"
+
+echo "==> editor detection"
+EDIT_BIN="$TMP_HOME/editbin"
+mkdir -p "$EDIT_BIN"
+for file in /usr/bin/* /bin/*; do
+  name="$(basename "$file")"
+  case "$name" in
+    code|code-oss|codium|code-insiders) continue ;;
+  esac
+  if [[ -x "$file" && ! -d "$file" && ! -e "$EDIT_BIN/$name" ]]; then
+    ln -sf "$file" "$EDIT_BIN/$name" 2>/dev/null || true
+  fi
+done
+ln -sf "$(command -v python3)" "$EDIT_BIN/python3"
+printf '#!/bin/sh\nexit 0\n' > "$EDIT_BIN/codium"
+chmod +x "$EDIT_BIN/codium"
+PATH="$EDIT_BIN" HOME="$TMP_HOME/edit" ./install.sh --dry-run --skip-extensions \
+  --skip-skills --skip-shell >"$TMP_HOME/edit.log" 2>&1
+grep -q '/.config/VSCodium/User/settings.json' "$TMP_HOME/edit.log"
+# A Windows editor under /mnt/<drive> must be refused inside WSL. Needs a
+# writable /mnt (true on WSL), so CI skips it.
+SHIM_DIR=""
+for mount in /mnt/*/; do
+  if [[ -w "$mount" ]]; then
+    SHIM_DIR="$(mktemp -d "${mount}open-codev-test.XXXXXX" 2>/dev/null)" || SHIM_DIR=""
+    [[ -n "$SHIM_DIR" ]] && break
+  fi
+done
+if [[ -n "$SHIM_DIR" ]]; then
+  printf '#!/bin/sh\nexit 0\n' > "$SHIM_DIR/code"
+  chmod +x "$SHIM_DIR/code"
+  rm -f "$EDIT_BIN/codium"
+  if PATH="$EDIT_BIN:$SHIM_DIR" HOME="$TMP_HOME/shim" OPEN_CODEV_WSL=1 EDITOR_CLI=code \
+    ./install.sh --dry-run --skip-extensions --skip-skills --skip-shell \
+    >"$TMP_HOME/shim.log" 2>&1; then
+    rm -rf "$SHIM_DIR"
+    echo "    expected the Windows editor to be refused inside WSL"
+    exit 1
+  fi
+  grep -q 'is the Windows editor' "$TMP_HOME/shim.log"
+  PATH="$EDIT_BIN:$SHIM_DIR" HOME="$TMP_HOME/shim" OPEN_CODEV_WSL=1 \
+    ./install.sh --dry-run --skip-extensions --skip-skills --skip-shell \
+    >"$TMP_HOME/shim-auto.log" 2>&1
+  grep -q '/.config/Code - OSS/User/settings.json' "$TMP_HOME/shim-auto.log"
+  PATH="$EDIT_BIN:$SHIM_DIR" HOME="$TMP_HOME/shim" OPEN_CODEV_WSL=1 \
+    python3 scripts/doctor.py --no-network --json >"$TMP_HOME/shim-doctor.json" || true
+  rm -rf "$SHIM_DIR"
+  python3 - "$TMP_HOME/shim-doctor.json" <<'PY'
+import json
+import sys
+
+checks = {item["name"]: item for item in json.load(open(sys.argv[1], encoding="utf-8"))["checks"]}
+assert checks["extensions"]["status"] == "warn", checks["extensions"]
+assert "Windows editor" in checks["extensions"]["message"], checks["extensions"]
+assert "wsl" in checks, checks
+print("    Windows editor shim refused OK")
+PY
+else
+  echo "    no writable /mnt, skipping the Windows shim check"
+fi
+OPEN_CODEV_WSL=0 python3 scripts/doctor.py --no-network --json >"$TMP_HOME/nowsl.json" || true
+python3 -c 'import json,sys; assert "wsl" not in {c["name"] for c in json.load(open(sys.argv[1]))["checks"]}' "$TMP_HOME/nowsl.json"
 
 echo "==> system dependencies dry-run"
 FAKE_BIN="$TMP_HOME/fakebin"

@@ -31,7 +31,12 @@ make test
 - uninstall cleanup in a temporary `HOME` (shell block, MCP, skills, extensions,
   secrets kept, `--purge`)
 - WSL launcher generation in a temporary `HOME` (CRLF, distro/editor, shortcut
-  script)
+  scripts); install/uninstall on Windows with fake `powershell.exe`, `wslpath`,
+  and `wsl.exe`; unknown distro refused
+- editor detection (`codium` picked when `code-oss` is missing); inside WSL a
+  Windows editor under `/mnt/<drive>` is refused (only where `/mnt` is
+  writable, so not in CI). Tests export `OPEN_CODEV_WSL=0`; WSL cases set it to
+  `1`
 - `--with-system-deps --dry-run` with `gcc` hidden; no `sudo`, no writes
 - `--mcp-only --dry-run` writes no config; `install_mcp.py list --json`;
   `secrets.py set --stdin`
@@ -95,7 +100,7 @@ open-coDEV/
 │   ├── ocsmoke                 # smoke-test wrapper
 │   ├── update.py               # ocupdate implementation
 │   ├── ocupdate                # self-update wrapper
-│   ├── wsl_launcher.py         # Windows .cmd + shortcut generator
+│   ├── wsl_launcher.py         # Windows launcher: generate, install/uninstall via interop
 │   ├── shop_catalog.py         # Shop catalog generator
 │   ├── apply_lang.py           # single-pack settings/snippets apply/remove
 │   ├── mcp-toggle.sh           # MCP on/off at runtime

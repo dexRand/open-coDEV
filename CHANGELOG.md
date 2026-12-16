@@ -28,15 +28,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `config.json` mode 600 with backup) and **Setup kubeconfig** (file picker ->
   `KUBECONFIG` in `secrets.env`). `install_mcp` now also reads `KUBECONFIG`
   from `secrets.env` when checking prerequisites.
+- `--with-wsl-launcher` inside WSL installs the launcher in
+  `%LOCALAPPDATA%\open-coDEV` and creates Desktop/Start Menu shortcuts through
+  Windows interop; `--uninstall` removes them. The distro is checked against
+  `wsl.exe -l -q`. Tested on Windows 11 + WSLg (shortcut, drag-and-drop of a
+  folder with spaces, `&`, `'`, parentheses, `^`, and accents).
+- `ocdoctor` reports a `wsl` line (WSLg, interop, systemd) inside WSL.
 
 ### Changed
+
+- The installer picks the first Linux editor among `code-oss`, `codium`, and
+  `code` when `EDITOR_CLI` is not set (was always `code-oss`).
+- WSL launcher: `wslg.exe` (no console window, `wsl.exe` fallback), folder
+  passed with `--cd` instead of shell quoting, editor started from an
+  interactive login shell so `PATH` matches a terminal; new
+  `uninstall-shortcut.ps1`.
 
 - CI now runs a container matrix for Debian (`debian:bookworm`) and Fedora
   (`fedora:latest`) in addition to Ubuntu.
 
-### Planned
+### Fixed
 
-- WSL Windows smoke test (launcher generation is implemented; Windows is out of current scope)
+- Inside WSL the installer no longer uses the Windows VS Code shim
+  (`/mnt/c/.../code`): it wrote settings and local extensions where that editor
+  never reads them. Forcing it with `EDITOR_CLI` now stops with an error, and
+  `ocdoctor` no longer lists extensions from the Windows editor.
 
 ## [0.3.0] - 2026-12-16
 

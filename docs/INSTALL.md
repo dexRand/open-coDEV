@@ -71,7 +71,8 @@ cd ~/open-coDEV
 
 Default: **C + Python**, curated skills, no MCPs.
 
-If the editor command is different:
+The installer uses the first editor it finds among `code-oss`, `codium`, and
+`code`. To pick one explicitly:
 
 ```bash
 EDITOR_CLI=code ./install.sh     # VS Code
@@ -122,7 +123,7 @@ EDITOR_CLI=codium ./install.sh   # VSCodium
 | `--skip-shell` | Do not touch shell files |
 | `--skip-extensions` | Skip marketplace and local extensions |
 | `--with-system-deps` | Offer to install gcc/clang/gdb/make/uv with `sudo` |
-| `--with-wsl-launcher` | Generate the Windows `.cmd` + shortcut script |
+| `--with-wsl-launcher` | Generate the Windows `.cmd` launcher; inside WSL also install it with Desktop/Start Menu shortcuts |
 | `--wsl-distro <name>` | WSL distro name (default: `$WSL_DISTRO_NAME` or `Ubuntu`) |
 | `--dry-run` | Show what it would do, without writing |
 | `-h`, `--help` | Show help |
@@ -176,8 +177,10 @@ distro package is not used.
 - `secrets.env` loader for bash/zsh/fish
 - curated OpenCode skills
 
-Optional with `--with-wsl-launcher`: a Windows `.cmd` + PowerShell shortcut
-script under `~/.local/share/open-codev/wsl-launcher/`.
+Optional with `--with-wsl-launcher`: a Windows `.cmd` launcher and PowerShell
+shortcut scripts under `~/.local/share/open-codev/wsl-launcher/`; inside WSL
+also `%LOCALAPPDATA%\open-coDEV` and an `open-coDEV` shortcut on the Desktop and
+in the Start Menu (see [WSL](#wsl)).
 
 ### C pack
 
@@ -358,33 +361,52 @@ EDITOR_CLI=codium ./install.sh
 
 ## WSL
 
-Run the installer **inside the WSL distro**, with Code - OSS or VSCodium
-installed there. Then generate a Windows launcher:
+open-coDEV runs **inside the WSL distro**, with a Linux editor shown on the
+Windows desktop through WSLg. There is no native Windows installer.
+
+Requirements: Windows 11 (or Windows 10 with WSL from the Microsoft Store) with
+WSLg, and a Linux editor inside the distro. On Ubuntu/Debian install VSCodium
+from its apt repository (see <https://vscodium.com/#install>):
 
 ```bash
-./install.sh --with-wsl-launcher --wsl-distro Ubuntu
+wget -qO - https://gitlab.com/paulcarroll/vscodium-deb-rpm-repo/raw/master/pub.gpg \
+  | gpg --dearmor | sudo dd of=/usr/share/keyrings/vscodium-archive-keyring.gpg
+printf 'Types: deb\nURIs: https://download.vscodium.com/debs\nSuites: vscodium\nComponents: main\nArchitectures: amd64 arm64\nSigned-by: /usr/share/keyrings/vscodium-archive-keyring.gpg\n' \
+  | sudo tee /etc/apt/sources.list.d/vscodium.sources
+sudo apt update && sudo apt install codium
 ```
 
-`--wsl-distro` is optional inside WSL: it defaults to `$WSL_DISTRO_NAME`.
-Outside WSL it defaults to `Ubuntu`; use the real name from `wsl.exe -l -q`.
+Then, inside WSL:
 
-The generator writes:
-
-```text
-~/.local/share/open-codev/wsl-launcher/
-  open-coDEV.cmd
-  install-shortcut.ps1
-  README.txt
+```bash
+./install.sh --with-wsl-launcher
 ```
 
-Copy the folder to Windows (for example to the Desktop), double-click
-`open-coDEV.cmd`, then run `install-shortcut.ps1` to create Desktop and Start
-Menu shortcuts. Drag a Windows folder onto the shortcut to open it in WSL. The
-folder lives at `~/.local/share/open-codev/wsl-launcher` inside WSL.
+The installer picks the Linux editor (`code-oss`, `codium`, or `code`). It
+ignores the Windows VS Code that WSL puts in `PATH` (`/mnt/c/.../code`), which
+cannot read the Linux settings and extensions. If you force it with
+`EDITOR_CLI=code`, the installer stops with an error. `ocdoctor` shows a `wsl`
+line (WSLg, interop, systemd) and warns when only the Windows editor is found.
 
-Requirements: Windows 11 with WSLg (or Windows 10 with an X server), the distro
-name must match `wsl.exe -l -q`, and `code-oss`/`codium` must exist inside WSL.
-There is no native Windows installer.
+With `--with-wsl-launcher`, inside WSL the installer:
+
+- checks the distro against `wsl.exe -l -q` (default: `$WSL_DISTRO_NAME`;
+  override with `--wsl-distro NAME`)
+- writes `open-coDEV.cmd`, `install-shortcut.ps1`, `uninstall-shortcut.ps1`,
+  and `README.txt` to `%LOCALAPPDATA%\open-coDEV`
+- creates an `open-coDEV` shortcut on the Desktop and in the Start Menu
+
+Open the shortcut to start the editor in the WSL home. Drag a Windows folder
+onto it to open that folder. The launcher uses `wslg.exe` (no console window),
+or `wsl.exe` when `wslg.exe` is missing. It passes the folder with
+`--cd`, and starts the editor from an interactive login shell, so `PATH`
+(`opencode`, `uv`, …) matches a WSL terminal. Windows cannot pass folder names
+that contain `%` to a `.cmd` file.
+
+A copy is always generated in `~/.local/share/open-codev/wsl-launcher/`. Outside
+WSL (or without interop) copy that folder to Windows yourself and run
+`install-shortcut.ps1`. `./install.sh --uninstall` inside WSL removes the
+shortcuts that point to the launcher and the `%LOCALAPPDATA%\open-coDEV` folder.
 
 ## Next
 

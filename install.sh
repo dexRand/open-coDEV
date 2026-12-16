@@ -9,14 +9,14 @@
 #   ./install.sh --list-langs --list-skills
 #   ./install.sh --mcp-only --with-mcp context7
 #   ./install.sh --uninstall [--remove-extensions] [--purge]
-#   EDITOR_CLI=code ./install.sh
+#   EDITOR_CLI=code ./install.sh          # default: first Linux code-oss/codium/code
 #
 # MCPs: off by default; use --list-mcp / --with-mcp / --only-mcp.
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-EDITOR_CLI="${EDITOR_CLI:-code-oss}"
+EDITOR_CLI="${EDITOR_CLI:-}"
 INSTALL_ARGS=("$@")
 
 # ---------- arguments ----------
@@ -84,7 +84,8 @@ Shell / secrets:
   --skip-shell                 Do not touch shell files
 
 WSL:
-  --with-wsl-launcher         Generate a Windows .cmd + shortcut script
+  --with-wsl-launcher         Generate a Windows .cmd launcher; inside WSL also
+                              install it with Desktop/Start Menu shortcuts
   --wsl-distro <name>         WSL distro name (default: $WSL_DISTRO_NAME or Ubuntu)
 
 System packages:
@@ -202,6 +203,47 @@ command -v python3 >/dev/null 2>&1 || die "python3 is required"
 python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' \
   || die "python3 >= 3.10 is required"
 
+# ---------- WSL + editor detection ----------
+# OPEN_CODEV_WSL=0|1 overrides the detection (used by the tests).
+is_wsl() {
+  case "${OPEN_CODEV_WSL:-}" in
+    1) return 0 ;;
+    0) return 1 ;;
+  esac
+  [[ -n "${WSL_DISTRO_NAME:-}" ]] && return 0
+  grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null
+}
+
+# Inside WSL, Windows PATH entries expose the Windows VS Code as `code` under
+# /mnt/<drive>/. It cannot read the Linux settings/extensions written here.
+windows_shim() {
+  local path
+  path="$(command -v "$1" 2>/dev/null)" || return 1
+  is_wsl && [[ "$path" == /mnt/* ]]
+}
+
+IN_WSL=0
+is_wsl && IN_WSL=1
+if [[ -z "$EDITOR_CLI" ]]; then
+  EDITOR_CLI="code-oss"
+  for candidate in code-oss codium code; do
+    if command -v "$candidate" >/dev/null 2>&1 && ! windows_shim "$candidate"; then
+      EDITOR_CLI="$candidate"
+      break
+    fi
+  done
+fi
+EDITOR_IS_SHIM=0
+windows_shim "$EDITOR_CLI" && EDITOR_IS_SHIM=1
+
+editor_hint() {
+  if ((IN_WSL)); then
+    printf '%s' "Inside WSL open-coDEV needs a Linux editor run through WSLg; install VSCodium in WSL (docs/INSTALL.md, section WSL) or use --skip-extensions"
+  else
+    printf '%s' "Use EDITOR_CLI=<command> ./install.sh or --skip-extensions"
+  fi
+}
+
 # ---------- editor paths ----------
 CLI_NAME="$(basename "$EDITOR_CLI")"
 case "$CLI_NAME" in
@@ -316,7 +358,7 @@ uninstall_extension() {
     info "    ~ would remove extension: $ext"
     return
   fi
-  if command -v "$EDITOR_CLI" >/dev/null 2>&1; then
+  if ((EDITOR_IS_SHIM == 0)) && command -v "$EDITOR_CLI" >/dev/null 2>&1; then
     if grep -qix "$ext" < <("$EDITOR_CLI" --list-extensions 2>/dev/null); then
       "$EDITOR_CLI" --uninstall-extension "$ext" >/dev/null 2>&1 || warn "could not remove $ext"
       info "    removed extension: $ext"
@@ -414,6 +456,12 @@ PY
 
   uninstall_remove_tree "$OPENCODE_DIR/mcp"
   uninstall_remove_tree "$HOME/.local/share/open-codev/wsl-launcher"
+  if ((IN_WSL)); then
+    local -a wsl_args=()
+    ((DRY_RUN)) && wsl_args+=(--dry-run)
+    python3 "$SCRIPT_DIR/scripts/wsl_launcher.py" uninstall-windows "${wsl_args[@]}" || \
+      warn "could not remove the Windows launcher; delete %LOCALAPPDATA%\\open-coDEV and the open-coDEV shortcuts by hand"
+  fi
   uninstall_remove_file "$OPENCODE_DIR/mcp-managed.json"
   local name
   for name in mcp-toggle.sh ocdeps open-codev-deps.py install_deps.py \
@@ -524,6 +572,10 @@ if ((LIST_LANGS || LIST_SKILLS || LIST_MCP)); then
     python3 "$SCRIPT_DIR/scripts/install_mcp.py" list --browser "$MCP_BROWSER"
   fi
   exit 0
+fi
+
+if ((EDITOR_IS_SHIM)); then
+  die "'$EDITOR_CLI' is the Windows editor ($(command -v "$EDITOR_CLI")): it does not read the Linux settings and extensions written here. $(editor_hint)"
 fi
 
 # ---------- language / skill selection ----------
@@ -750,7 +802,7 @@ if ((DO_EXTENSIONS)); then
     info "    (dry-run: skipping extension installation)"
   else
     command -v "$EDITOR_CLI" &>/dev/null || \
-      die "command '$EDITOR_CLI' not found. Use EDITOR_CLI=<command> ./install.sh or --skip-extensions"
+      die "command '$EDITOR_CLI' not found. $(editor_hint)"
     for ext in "${SELECTED_EXTENSIONS[@]}"; do
       "$EDITOR_CLI" --install-extension "$ext" --force >/dev/null 2>&1 || \
         warn "installation of $ext failed"
@@ -1143,15 +1195,25 @@ if ((WITH_WSL_LAUNCHER)); then
   step "WSL launcher (optional)"
   WSL_DEST="$HOME/.local/share/open-codev/wsl-launcher"
   if ((DRY_RUN)); then
-    info "    ~ would write $WSL_DEST/open-coDEV.cmd"
-    info "    ~ would write $WSL_DEST/install-shortcut.ps1"
-    info "    ~ would write $WSL_DEST/README.txt"
+    for name in open-coDEV.cmd install-shortcut.ps1 uninstall-shortcut.ps1 README.txt; do
+      info "    ~ would write $WSL_DEST/$name"
+    done
+    if ((IN_WSL)); then
+      info "    ~ would copy them to %LOCALAPPDATA%\\open-coDEV and create Desktop/Start Menu shortcuts"
+    fi
   else
-    python3 "$SCRIPT_DIR/scripts/wsl_launcher.py" \
+    python3 "$SCRIPT_DIR/scripts/wsl_launcher.py" generate \
       --dest "$WSL_DEST" \
       --distro "$WSL_DISTRO" \
       --editor "$(basename "$EDITOR_CLI")"
-    info "    copy the folder to Windows and run install-shortcut.ps1"
+    if ((IN_WSL)); then
+      python3 "$SCRIPT_DIR/scripts/wsl_launcher.py" install-windows \
+        --distro "$WSL_DISTRO" \
+        --editor "$(basename "$EDITOR_CLI")" || \
+        warn "could not install on Windows; copy $WSL_DEST to Windows and run install-shortcut.ps1"
+    else
+      info "    copy the folder to Windows and run install-shortcut.ps1"
+    fi
   fi
 fi
 
@@ -1174,6 +1236,9 @@ info "    Skills:     $OPENCODE_DIR/skills"
 info "    Secrets:   $OPENCODE_DIR/secrets.env (600)"
 if ((WITH_WSL_LAUNCHER)); then
   info "    WSL:       $HOME/.local/share/open-codev/wsl-launcher"
+  if ((IN_WSL)); then
+    info "               + %LOCALAPPDATA%\\open-coDEV, open-coDEV shortcut on Desktop/Start Menu"
+  fi
 fi
 info "    Commands:  /permissions, /permissions/auto, /permissions/guarded"
 echo

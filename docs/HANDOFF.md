@@ -33,8 +33,9 @@ contenuti anonimizzati per la pubblicazione).
   `opencode service restart`.
 - Node v26.14.0, kubectl v1.37.3, Playwright Chromium sono installati in
   user-space; `ocdeps status` li mostra.
-- Windows: **solo WSL**; `--with-wsl-launcher` genera `.cmd` + shortcut
-  PowerShell. Non testato su Windows reale (nessun PC disponibile).
+- Windows: **solo WSL**; `--with-wsl-launcher` dentro WSL installa il launcher
+  in `%LOCALAPPDATA%\open-coDEV` e crea gli shortcut Desktop/Start Menu via
+  interop. Testato su Windows 11 + WSLg (WSL 2.2.4).
 
 ## Decisioni bloccate (aggiornate)
 
@@ -269,12 +270,16 @@ contenuti anonimizzati per la pubblicazione).
 - Lo smoke test manuale è in `docs/SHOP.md#manual-smoke-test`.
 - **Non** gestisce la modalità permessi: restano `/permissions/auto|guarded`.
 
-## Fuori scope (Windows/WSL)
+## Windows/WSL
 
-- Test reale del launcher su Windows 11/WSLg: `.cmd`, shortcut, drag-and-drop.
-- Icona personalizzata `.ico` (ora il shortcut usa l'icona di `wsl.exe`).
-- Niente installer nativo Windows: si resta su WSL.
-- WSL/Windows è stato escluso su richiesta; il launcher resta generabile.
+- Fatto: rilevamento WSL (`OPEN_CODEV_WSL=0|1` per i test), scelta editor Linux
+  (`code-oss`/`codium`/`code`) ignorando lo shim di VS Code Windows sotto
+  `/mnt/`, check `wsl` in `ocdoctor`, launcher con `wslg.exe --cd` e shell
+  login interattiva, install/uninstall su Windows da WSL.
+- `wslg.exe` tiene le virgolette attorno a `-d`: il nome distro resta senza
+  virgolette nel `.cmd` (è validato).
+- Fuori scope: icona `.ico` personalizzata; installer nativo Windows; VS Code
+  Windows + Remote-WSL (estensione proprietaria Microsoft).
 
 ## GitHub issues (2026-12-04)
 
@@ -286,8 +291,7 @@ Il lavoro residuo è tracciato su GitHub. Chiuse: **#1** (epic Shop),
 - **#13** Kubernetes, bloccata finché non esiste un nodo/kubeconfig.
 
 Release corrente: **v0.3.0** (2026-12-16), vedi `docs/RELEASE.md`.
-- WSL/Windows: escluso su richiesta; il launcher resta generabile ma non è in
-  roadmap attiva.
+- WSL/Windows: launcher installabile da WSL; vedi sezione Windows/WSL.
 
 ## Come ripartire
 
