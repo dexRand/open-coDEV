@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/dexRand/open-coDEV/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/dexRand/open-coDEV/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3fb950">
-  <img alt="Platform: Linux" src="https://img.shields.io/badge/platform-Linux-1793d1?logo=linux&logoColor=white">
+  <img alt="Platform: Linux, Windows (WSL)" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20(WSL)-1793d1?logo=linux&logoColor=white">
   <img alt="Editor: Code-OSS / VSCodium" src="https://img.shields.io/badge/editor-Code--OSS%20%2F%20VSCodium-007ACC">
   <img alt="OpenCode 2" src="https://img.shields.io/badge/OpenCode-2-0ea5e9">
   <img alt="Python 3.13+" src="https://img.shields.io/badge/python-3.13%2B-3776AB?logo=python&logoColor=white">
@@ -49,6 +49,39 @@ open-coDEV installs the same development stack on every machine:
 > cd ~/open-coDEV
 > ./install.sh
 > ```
+
+> **TL;DR — Windows (WSL)**
+>
+> 1. In PowerShell as administrator, install WSL with Ubuntu, then restart
+>    and create the Linux user:
+>
+>    ```powershell
+>    wsl --install -d Ubuntu
+>    ```
+>
+> 2. In the Ubuntu terminal, install the toolchain, VSCodium, and OpenCode 2:
+>
+>    ```bash
+>    sudo apt update && sudo apt install -y build-essential clang clangd gdb make git curl python3
+>    curl -LsSf https://astral.sh/uv/install.sh | sh
+>    wget -qO - https://gitlab.com/paulcarroty/vscodium-deb-rpm-repo/raw/master/pub.gpg | gpg --dearmor | sudo dd of=/usr/share/keyrings/vscodium-archive-keyring.gpg
+>    printf 'Types: deb\nURIs: https://download.vscodium.com/debs\nSuites: vscodium\nComponents: main\nArchitectures: amd64 arm64\nSigned-by: /usr/share/keyrings/vscodium-archive-keyring.gpg\n' | sudo tee /etc/apt/sources.list.d/vscodium.sources
+>    sudo apt update && sudo apt install -y codium
+>    curl -fsSL https://opencode.ai/v2/install | bash
+>    ```
+>
+> 3. Open a new Ubuntu terminal, then:
+>
+>    ```bash
+>    opencode auth login
+>    git clone https://github.com/dexRand/open-coDEV.git ~/open-coDEV
+>    cd ~/open-coDEV
+>    ./install.sh --with-wsl-launcher
+>    ```
+>
+> Open VSCodium from the **open-coDEV** shortcut on the Windows Desktop or
+> Start Menu; drag a folder onto it to open that folder. Details:
+> **[Install → WSL](docs/INSTALL.md#wsl)**.
 
 Other distros, flags, and requirements: **[Install](docs/INSTALL.md)**.
 

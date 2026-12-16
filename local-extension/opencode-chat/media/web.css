@@ -131,3 +131,16 @@ iframe {
   border: 0;
   background: var(--vscode-editor-background);
 }
+
+/* The OpenCode web UI follows prefers-color-scheme, which inside an iframe
+   comes from the iframe's color-scheme, otherwise from the OS (light under
+   WSLg). Match the editor theme: VS Code sets these classes on the body. */
+body.vscode-dark iframe,
+body.vscode-high-contrast:not(.vscode-high-contrast-light) iframe {
+  color-scheme: dark;
+}
+
+body.vscode-light iframe,
+body.vscode-high-contrast-light iframe {
+  color-scheme: light;
+}

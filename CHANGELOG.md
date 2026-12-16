@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- README (EN/IT): Windows (WSL) quick start.
 - `mechanus` plugin bundle (AGPL-3.0): installs the Mechanus skill plus the
   `MONOLITH-00`, `ASU-001`, `ARBITER`, and `RECON` OpenCode agents, with config
   merge/backup and clean removal. Available from Shop → Skills or
@@ -55,6 +56,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`fedora:latest`) in addition to Ubuntu.
 
 ### Fixed
+
+- The web chat follows the editor theme: the iframe gets `color-scheme`
+  from VS Code's `vscode-dark`/`vscode-light` body class, so the OpenCode web
+  UI is no longer white under WSLg (where the OS reports a light scheme).
 
 - The installer checks the OpenCode version: with 1.x it stops before writing
   anything (OpenCode 1 rejects the V2 permissions in `opencode.jsonc`) and,
