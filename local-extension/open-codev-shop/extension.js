@@ -865,7 +865,12 @@ class ShopProvider {
           ...models.filter((model) => model !== chosen),
         ].map((model) => ({
           label: model,
-          description: model === chosen ? 'current' : '',
+          description: [
+            model === chosen ? 'current' : '',
+            /free/i.test(model) ? 'free' : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
         }));
         const selected = await vscode.window.showQuickPick(items, {
           title: `Mechanus model for ${name} — ${role}`,

@@ -46,8 +46,11 @@ The install copies:
 4. The agents default to `deepseek/deepseek-v4-pro` (MONOLITH-00 and ARBITER) and
    `deepseek/deepseek-flash` (ASU-001 and RECON). In Shop → Skills → mechanus use
    **Setup models** to pick a model per agent from `opencode models`; the current
-   model is preselected. Changes are written to `~/.config/opencode/opencode.jsonc`
-   with a backup. You can also edit the `model` fields manually.
+   model is preselected and entries containing `free` are marked `free` (OpenCode
+   free models such as `opencode/deepseek-v4.1-flash-free` and
+   `opencode/nemotron-3.5-super-vl-free` are listed when available). Changes are
+   written to `~/.config/opencode/opencode.jsonc` with a backup. You can also
+   edit the `model` fields manually.
 
 ### Remove
 
