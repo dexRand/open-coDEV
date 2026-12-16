@@ -17,6 +17,8 @@ case $- in
       eval "$(dircolors -b)"
     fi
     PS1='\[\e[1;32m\]\u@\h\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '
+    # Inside WSL, `codium .` / `code-oss .` skip the "install in Windows" prompt.
+    export DONT_PROMPT_WSL_INSTALL=1
     # OpenCode secrets: ~/.config/opencode/secrets.env (chmod 600).
     if [ -f "$HOME/.config/opencode/secrets.env" ]; then
       set -a

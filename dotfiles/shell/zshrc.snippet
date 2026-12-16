@@ -11,6 +11,8 @@ if [[ -o interactive ]]; then
   alias ocdoctor='$HOME/.config/opencode/bin/ocdoctor'
   alias ocsmoke='$HOME/.config/opencode/bin/ocsmoke'
   alias ocupdate='$HOME/.config/opencode/bin/ocupdate'
+  # Inside WSL, `codium .` / `code-oss .` skip the "install in Windows" prompt.
+  export DONT_PROMPT_WSL_INSTALL=1
 
   # OpenCode secrets: ~/.config/opencode/secrets.env (chmod 600).
   if [[ -f "$HOME/.config/opencode/secrets.env" ]]; then

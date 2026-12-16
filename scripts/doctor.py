@@ -428,6 +428,9 @@ def check_extensions(report: Report, context: dict) -> None:
         else:
             report.add("extensions", "info", "no Code CLI in PATH")
         return
+    if wsl:
+        # Otherwise the Linux code/codium CLI waits on a "[y/N]" WSL prompt.
+        os.environ["DONT_PROMPT_WSL_INSTALL"] = "1"
     code, output = run([binary, "--list-extensions"], timeout=30)
     if code != 0:
         report.add("extensions", "warn", f"list failed: {output.strip()[:100]}")

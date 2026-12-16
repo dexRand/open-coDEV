@@ -224,6 +224,9 @@ windows_shim() {
 
 IN_WSL=0
 is_wsl && IN_WSL=1
+# The Linux code/codium CLI asks "[y/N]" inside WSL unless this is set; the
+# installer must not block on it.
+((IN_WSL)) && export DONT_PROMPT_WSL_INSTALL=1
 if [[ -z "$EDITOR_CLI" ]]; then
   EDITOR_CLI="code-oss"
   for candidate in code-oss codium code; do

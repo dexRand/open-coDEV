@@ -53,6 +53,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`/mnt/c/.../code`): it wrote settings and local extensions where that editor
   never reads them. Forcing it with `EDITOR_CLI` now stops with an error, and
   `ocdoctor` no longer lists extensions from the Windows editor.
+- Inside WSL the Linux `code`/`codium` script asks "install it in Windows
+  instead? [y/N]". The installer, `ocdoctor`, the launcher, and the shell
+  blocks now set `DONT_PROMPT_WSL_INSTALL=1`, so nothing waits on that prompt.
 
 ## [0.3.0] - 2026-12-16
 

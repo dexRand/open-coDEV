@@ -772,6 +772,7 @@ assert 'set "DISTRO=TestDistro"' in text
 assert 'set "EDITOR=code-oss"' in text
 assert "wslg.exe" in text and "wsl.exe" in text
 assert '--cd "%TARGET%"' in text and "wslpath" not in text
+assert "DONT_PROMPT_WSL_INSTALL=1" in text
 assert "WScript.Shell" in ps1.read_text(encoding="utf-8")
 assert "Remove-Item" in unps1.read_text(encoding="utf-8")
 assert r"\\wsl$\TestDistro" in readme.read_text(encoding="utf-8")
