@@ -8,6 +8,9 @@ cd "$ROOT"
 export PYTHONDONTWRITEBYTECODE=1
 # Run the same checks on WSL and plain Linux; WSL cases set it to 1 explicitly.
 export OPEN_CODEV_WSL=0
+# Do not depend on the OpenCode installed on the test machine; the
+# "OpenCode version" section checks it with fake binaries.
+export OPEN_CODEV_SKIP_OPENCODE_CHECK=1
 TMP_HOME="$(mktemp -d)"
 trap 'if [[ -n "${TMP_HOME:-}" ]]; then rm -rf "$TMP_HOME"; fi' EXIT
 
@@ -899,6 +902,35 @@ else
 fi
 OPEN_CODEV_WSL=0 python3 scripts/doctor.py --no-network --json >"$TMP_HOME/nowsl.json" || true
 python3 -c 'import json,sys; assert "wsl" not in {c["name"] for c in json.load(open(sys.argv[1]))["checks"]}' "$TMP_HOME/nowsl.json"
+
+echo "==> OpenCode version"
+OC_BIN="$TMP_HOME/ocbin"
+mkdir -p "$OC_BIN"
+printf '#!/bin/sh\necho 1.18.34\n' > "$OC_BIN/opencode"
+chmod +x "$OC_BIN/opencode"
+OC_HOME="$TMP_HOME/oc-old"
+if PATH="$OC_BIN:$PATH" HOME="$OC_HOME" OPEN_CODEV_SKIP_OPENCODE_CHECK=0 \
+  ./install.sh --non-interactive --skip-extensions --skip-skills --skip-shell \
+  >"$TMP_HOME/oc-old.log" 2>&1; then
+  echo "    expected OpenCode 1.x to stop the installer"
+  exit 1
+fi
+grep -q 'OpenCode 1.18.34 is too old' "$TMP_HOME/oc-old.log"
+grep -q 'opencode.ai/v2/install' "$TMP_HOME/oc-old.log"
+if [[ -e "$OC_HOME/.config/opencode/opencode.jsonc" ]]; then
+  echo "    OpenCode 1.x check ran after writing the config"
+  exit 1
+fi
+PATH="$OC_BIN:$PATH" HOME="$OC_HOME" OPEN_CODEV_SKIP_OPENCODE_CHECK=0 \
+  ./install.sh --dry-run --skip-extensions --skip-skills --skip-shell \
+  >"$TMP_HOME/oc-dry.log" 2>&1
+grep -q 'would offer the upgrade' "$TMP_HOME/oc-dry.log"
+printf '#!/bin/sh\necho 2.5.1\n' > "$OC_BIN/opencode"
+PATH="$OC_BIN:$PATH" HOME="$OC_HOME" OPEN_CODEV_SKIP_OPENCODE_CHECK=0 \
+  ./install.sh --dry-run --skip-extensions --skip-skills --skip-shell \
+  >"$TMP_HOME/oc-new.log" 2>&1
+grep -q 'OpenCode CLI OK (2.5.1)' "$TMP_HOME/oc-new.log"
+echo "    OpenCode version check OK"
 
 echo "==> system dependencies dry-run"
 FAKE_BIN="$TMP_HOME/fakebin"

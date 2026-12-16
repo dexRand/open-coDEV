@@ -43,7 +43,7 @@ open-coDEV installs the same development stack on every machine:
 >
 > ```bash
 > sudo pacman -S --needed base-devel gcc clang gdb make git curl python uv
-> curl -fsSL https://opencode.ai/install | bash
+> curl -fsSL https://opencode.ai/v2/install | bash
 > opencode auth login
 > git clone https://github.com/dexRand/open-coDEV.git ~/open-coDEV
 > cd ~/open-coDEV

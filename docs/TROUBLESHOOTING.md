@@ -100,6 +100,9 @@ dependencies, extensions, skills) without printing secret values.
   `[interop]` in `/etc/wsl.conf`, or copy
   `~/.local/share/open-codev/wsl-launcher` to Windows and run
   `install-shortcut.ps1`.
+- **"OpenCode … is too old"** / **"V2 permissions are not supported by
+  OpenCode V1"** → upgrade with `curl -fsSL https://opencode.ai/v2/install | bash`
+  (or answer `y` in `./install.sh`), then re-run `./install.sh`.
 - **Python too old** → installer requires Python 3.10+.
 - **`install.sh` dry-run** → `./install.sh --dry-run`; it must not write config.
 - **Conflicting flags** → `--only-*` cannot be combined with `--with-*`/`--without-*`.

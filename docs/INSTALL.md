@@ -50,10 +50,17 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 ## OpenCode CLI
 
 ```bash
-curl -fsSL https://opencode.ai/install | bash
+curl -fsSL https://opencode.ai/v2/install | bash
 opencode --version
 opencode auth login
 ```
+
+open-coDEV needs **OpenCode 2** (`opencode --version` must print 2.x):
+`https://opencode.ai/install` without `/v2` still installs 1.x, which rejects
+the V2 permissions open-coDEV writes. If `install.sh` finds OpenCode 1.x, it
+stops before writing anything and offers the upgrade: it keeps a copy of the
+old binary (`~/.opencode/bin/opencode-<version>.bak`) and runs the official v2
+script. With `--non-interactive` or without a TTY it only prints the command.
 
 `opencode auth login` is the only interactive step: it connects the model
 provider you want to use.

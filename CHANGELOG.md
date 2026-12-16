@@ -49,6 +49,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The installer checks the OpenCode version: with 1.x it stops before writing
+  anything (OpenCode 1 rejects the V2 permissions in `opencode.jsonc`) and,
+  after confirmation, upgrades through `https://opencode.ai/v2/install`,
+  keeping a copy of the old binary. README and Install now point to the v2
+  install script: `https://opencode.ai/install` installs 1.x.
 - Inside WSL the installer no longer uses the Windows VS Code shim
   (`/mnt/c/.../code`): it wrote settings and local extensions where that editor
   never reads them. Forcing it with `EDITOR_CLI` now stops with an error, and

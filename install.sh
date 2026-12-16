@@ -760,14 +760,65 @@ if ((WITH_SYSTEM_DEPS)); then
   fi
 fi
 
-if command -v opencode &>/dev/null; then
+# open-coDEV writes OpenCode 2 config (V2 permissions); OpenCode 1 rejects the
+# whole file. https://opencode.ai/install still installs 1.x.
+OPENCODE_V2_INSTALL="https://opencode.ai/v2/install"
+
+opencode_version() {
+  local version
+  version="$(opencode --version 2>/dev/null | head -n 1)" || true
+  version="${version##* }"
+  printf '%s' "${version#v}"
+}
+
+upgrade_opencode() {
+  local current="$1" bin answer="" script
+  bin="$(command -v opencode)"
+  warn "OpenCode $current is too old: open-coDEV needs OpenCode 2"
+  info "    upgrade: curl -fsSL $OPENCODE_V2_INSTALL | bash"
+  info "    it installs into ~/.opencode/bin; a copy of the old binary is kept"
   if ((DRY_RUN)); then
-    info "    OpenCode CLI OK"
+    info "    (dry-run: the installer would offer the upgrade here)"
+    return 0
+  fi
+  if ((NON_INTERACTIVE)) || [[ ! -t 0 ]]; then
+    die "OpenCode 2 is required. Upgrade with the command above, then re-run ./install.sh"
+  fi
+  read -r -p "Upgrade OpenCode to 2 now? [y/N] " answer || true
+  case "$answer" in
+    y|Y|yes|YES) ;;
+    *) die "OpenCode 2 is required. Upgrade with the command above, then re-run ./install.sh" ;;
+  esac
+
+  if [[ "$bin" == "$HOME/.opencode/bin/opencode" ]]; then
+    cp -p "$bin" "$bin-$current.bak"
+    info "    kept: $bin-$current.bak"
+  fi
+  script="$(mktemp)"
+  if ! curl -fsSL "$OPENCODE_V2_INSTALL" -o "$script" || ! bash "$script"; then
+    rm -f "$script"
+    die "OpenCode upgrade failed; see the output above"
+  fi
+  rm -f "$script"
+  export PATH="$HOME/.opencode/bin:$PATH"
+  hash -r
+  current="$(opencode_version)"
+  if [[ ! "$current" =~ ^([0-9]+)\. ]] || ((BASH_REMATCH[1] < 2)); then
+    die "'opencode' is still $current; check PATH (another opencode may come first)"
+  fi
+  info "    OpenCode upgraded to $current"
+}
+
+if command -v opencode &>/dev/null; then
+  OPENCODE_VERSION="$(opencode_version)"
+  if [[ "${OPEN_CODEV_SKIP_OPENCODE_CHECK:-0}" != 1 && "$OPENCODE_VERSION" =~ ^([0-9]+)\. ]] \
+    && ((BASH_REMATCH[1] < 2)); then
+    upgrade_opencode "$OPENCODE_VERSION"
   else
-    info "    OpenCode CLI OK ($(opencode --version 2>/dev/null || echo '?'))"
+    info "    OpenCode CLI OK (${OPENCODE_VERSION:-?})"
   fi
 else
-  warn "OpenCode CLI missing: curl -fsSL https://opencode.ai/install | bash"
+  warn "OpenCode CLI missing: curl -fsSL $OPENCODE_V2_INSTALL | bash"
   info "    Then run: opencode auth login"
 fi
 
