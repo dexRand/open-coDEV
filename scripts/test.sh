@@ -301,6 +301,7 @@ assert "setupSearchSkills" in source
 assert "setupMechanusModels" in source
 assert "setupProxmox" in source
 assert "setupKubernetes" in source
+assert "open-codev.repo" in source
 assert "search_skills_setup.py" in source
 assert "proxmox_setup.py" in source
 assert "mechanus_setup.py" in source
@@ -841,11 +842,14 @@ grep -q 'set "DISTRO=TestDistro"' "$WIN_ROOT/LocalAppData/open-coDEV/open-coDEV.
 grep -q 'set "EDITOR=codium"' "$WIN_ROOT/LocalAppData/open-coDEV/open-coDEV.cmd"
 grep -qx 'C:\\Users\\Test\\AppData\\Local\\open-coDEV\\install-shortcut.ps1' "$WIN_ROOT/ps.log"
 grep -q 'Created shortcut' "$TMP_HOME/wsl-win.log"
+# The Shop and ocupdate find the checkout through this file.
+[[ "$(cat "$WIN_HOME/.config/opencode/open-codev.repo")" == "$ROOT" ]]
 touch "$WIN_ROOT/LocalAppData/open-coDEV/user-file.txt"
 PATH="$WIN_BIN:$PATH" HOME="$WIN_HOME" OPEN_CODEV_WSL=1 EDITOR_CLI=codium \
   ./install.sh --uninstall >"$TMP_HOME/wsl-un.log" 2>&1
 grep -qx 'C:\\Users\\Test\\AppData\\Local\\open-coDEV\\uninstall-shortcut.ps1' "$WIN_ROOT/ps.log"
 [[ ! -e "$WIN_ROOT/LocalAppData/open-coDEV/open-coDEV.cmd" ]]
+[[ ! -e "$WIN_HOME/.config/opencode/open-codev.repo" ]]
 [[ -f "$WIN_ROOT/LocalAppData/open-coDEV/user-file.txt" ]]
 rm "$WIN_ROOT/LocalAppData/open-coDEV/user-file.txt"
 PATH="$WIN_BIN:$PATH" HOME="$WIN_HOME" OPEN_CODEV_WSL=1 EDITOR_CLI=codium \
@@ -1029,6 +1033,10 @@ git -C "$UPD/work" push -u origin main >/dev/null 2>&1
 printf '%s\n' '--skip-skills' '--non-interactive' \
   > "$UPD/home/.config/opencode/install.args"
 HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --check >/dev/null
+# Without --repo, from another directory: the path saved by install.sh wins.
+printf '%s\n' "$UPD/work" > "$UPD/home/.config/opencode/open-codev.repo"
+(cd / && HOME="$UPD/home" python3 "$ROOT/scripts/update.py" --check) | grep -qx "repo: $UPD/work"
+rm "$UPD/home/.config/opencode/open-codev.repo"
 echo dirty >> "$UPD/work/install.sh"
 if HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" >/dev/null 2>&1; then
   echo "    expected ocupdate to refuse a dirty tree"

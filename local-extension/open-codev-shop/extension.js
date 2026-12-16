@@ -54,6 +54,17 @@ function repoCandidates() {
   if (configured) {
     candidates.push(expandPath(configured));
   }
+  // Written by install.sh: the checkout it ran from.
+  try {
+    const saved = fs
+      .readFileSync(path.join(os.homedir(), '.config', 'opencode', 'open-codev.repo'), 'utf8')
+      .trim();
+    if (saved) {
+      candidates.push(saved);
+    }
+  } catch {
+    // not installed yet, or an older install: fall through
+  }
   for (const folder of vscode.workspace.workspaceFolders || []) {
     candidates.push(folder.uri.fsPath);
   }

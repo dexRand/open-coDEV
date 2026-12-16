@@ -108,6 +108,9 @@ dependencies, extensions, skills) without printing secret values.
 - **"OpenCode … is too old"** / **"V2 permissions are not supported by
   OpenCode V1"** → upgrade with `curl -fsSL https://opencode.ai/v2/install | bash`
   (or answer `y` in `./install.sh`), then re-run `./install.sh`.
+- **Shop: "open-coDEV repository not found"** → re-run `./install.sh` from
+  the clone (it saves the path in `~/.config/opencode/open-codev.repo`), or set
+  `openCodev.repoPath`.
 - **Python too old** → installer requires Python 3.10+.
 - **`install.sh` dry-run** → `./install.sh --dry-run`; it must not write config.
 - **Conflicting flags** → `--only-*` cannot be combined with `--with-*`/`--without-*`.

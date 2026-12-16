@@ -466,6 +466,7 @@ PY
       warn "could not remove the Windows launcher; delete %LOCALAPPDATA%\\open-coDEV and the open-coDEV shortcuts by hand"
   fi
   uninstall_remove_file "$OPENCODE_DIR/mcp-managed.json"
+  uninstall_remove_file "$OPENCODE_DIR/open-codev.repo"
   local name
   for name in mcp-toggle.sh ocdeps open-codev-deps.py install_deps.py \
     ocsecrets open-codev-secrets.py ocdoctor open-codev-doctor.py \
@@ -1281,6 +1282,9 @@ if ((DRY_RUN == 0)); then
   done
   chmod 600 "$OPENCODE_DIR/install.args.tmp"
   mv -f "$OPENCODE_DIR/install.args.tmp" "$OPENCODE_DIR/install.args"
+  # Where this checkout lives, for the Shop and ocupdate (the repo is not
+  # always ~/open-coDEV, and the editor often opens another folder).
+  printf '%s\n' "$SCRIPT_DIR" > "$OPENCODE_DIR/open-codev.repo"
 fi
 
 # ---------- done ----------

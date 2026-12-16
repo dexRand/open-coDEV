@@ -57,6 +57,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The Shop could not install or configure languages, MCPs, or skills when the
+  clone was not in `~/open-coDEV` and the editor opened another folder (e.g. the
+  WSL launcher opens the home): `install.sh` now saves the clone path in
+  `~/.config/opencode/open-codev.repo`, read by the Shop and by `ocupdate`
+  (which also failed outside the clone).
 - The web chat follows the editor theme: the iframe gets `color-scheme`
   from VS Code's `vscode-dark`/`vscode-light` body class, so the OpenCode web
   UI is no longer white under WSLg (where the OS reports a light scheme).

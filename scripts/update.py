@@ -30,6 +30,12 @@ def find_repo(explicit: str | None) -> str:
     configured = os.environ.get("OPEN_CODEV_REPO", "").strip()
     if configured:
         candidates.append(os.path.expanduser(configured))
+    saved = os.path.expanduser("~/.config/opencode/open-codev.repo")
+    try:
+        with open(saved, encoding="utf-8") as handle:
+            candidates.append(handle.read().strip())
+    except OSError:
+        pass
     candidates.append(os.getcwd())
     candidates.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
     candidates.append(os.path.expanduser("~/open-coDEV"))

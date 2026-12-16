@@ -39,8 +39,10 @@ Actions:
 - **Create project** — asks for a folder and name, then runs
   `scripts/new-project.sh`. C and Python have templates; Java does not.
 
-The extension finds the repo automatically from the workspace or
-`~/open-coDEV`. Set `openCodev.repoPath` if the repo is elsewhere.
+The extension finds the repo in this order: `openCodev.repoPath`, the path
+`install.sh` saved in `~/.config/opencode/open-codev.repo` (any clone
+location works, e.g. `~/Progetti/open-coDEV`), the open workspace folders, and
+`~/open-coDEV`. `ocupdate` uses the same saved path.
 
 ## MCP actions
 
