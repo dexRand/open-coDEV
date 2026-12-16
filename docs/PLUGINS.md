@@ -1,0 +1,64 @@
+# Plugins and bundles
+
+open-coDEV can install **plugin bundles**: a pinned skill plus OpenCode agent
+definitions from the same repository. This is separate from OpenCode's
+`plugins` package API; the bundle is installed as skill files plus agents merged
+into `~/.config/opencode/opencode.jsonc`.
+
+## Mechanus
+
+[MECHANUS](https://github.com/dexRand/mechanus) is the first available bundle.
+It is a skill plus four agents:
+
+- `MONOLITH-00` — primary orchestrator
+- `ASU-001` — builder subagent
+- `ARBITER` — reviewer subagent (editing denied)
+- `RECON` — visual reconnaissance subagent (editing denied)
+
+The bundle is pinned to commit `58eb2f89...` and licensed **AGPL-3.0**.
+
+### Install
+
+From the Shop: **open-coDEV → Shop → Skills → mechanus → Install**.
+
+Or with the installer:
+
+```bash
+./install.sh --with-skill mechanus
+```
+
+The install copies:
+
+- `skills/mechanus/` to `~/.config/opencode/skills/mechanus/`
+- `agents/*.md` to `~/.config/opencode/agents/mechanus/`
+- merges `MONOLITH-00`, `ASU-001`, `ARBITER`, and `RECON` into
+  `~/.config/opencode/opencode.jsonc` (config backup created)
+- sets `default_agent: "MONOLITH-00"` if no default agent was configured
+
+### Enable and use
+
+1. Reload all Code - OSS windows so the new skill and catalog are visible.
+2. In the sidebar chat, set `opencodeChat.agent` to `MONOLITH-00` (or choose
+   `MONOLITH-00` in the TUI/web agent picker). The chat setting currently
+   defaults to `build`, which overrides `default_agent` for new sessions.
+3. Ask for the method, for example: *"usa mechanus per lavorare l'issue #42"*.
+   The skill can also be invoked explicitly as `@mechanus` / `mechanus`.
+4. The agents use `deepseek/deepseek-v4-pro` (orchestrator/arbiter) and
+   `deepseek/deepseek-flash` (builder/RECON). Change the `model` fields in
+   `~/.config/opencode/opencode.jsonc` if you use other providers.
+
+### Remove
+
+Shop → Skills → mechanus → **Remove**, or:
+
+```bash
+python3 scripts/install_skills.py remove --ids mechanus \
+  --dest ~/.config/opencode/skills \
+  --lock ~/.config/opencode/skills.lock.json \
+  --config ~/.config/opencode/opencode.jsonc \
+  --agents ~/.config/opencode/agents
+```
+
+Removal deletes the installed skill and agent files and removes the bundle
+agents/default agent from the OpenCode config, restoring previous agent entries
+when they existed.

@@ -151,14 +151,16 @@ function readSkillsLock() {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     return {
       skills: data && typeof data.skills === 'object' ? data.skills : {},
+      plugins: data && typeof data.plugins === 'object' ? data.plugins : {},
       error: '',
     };
   } catch (error) {
     if (error && error.code === 'ENOENT') {
-      return { skills: {}, error: '' };
+      return { skills: {}, plugins: {}, error: '' };
     }
     return {
       skills: {},
+      plugins: {},
       error: error instanceof Error ? error.message : String(error),
     };
   }
@@ -436,7 +438,7 @@ class ShopProvider {
     const skillsDir = path.join(os.homedir(), '.config', 'opencode', 'skills');
     const hasRepo = Boolean(findRepo());
     return base.map((item) => {
-      const managed = item.kind === 'skill' || item.kind === 'pack';
+      const managed = ['skill', 'pack', 'plugin'].includes(item.kind);
       const entries = Object.values(lock.skills).filter(
         (entry) => entry && entry.pack === item.id
       );
@@ -446,11 +448,15 @@ class ShopProvider {
             !entry.id || !fs.existsSync(path.join(skillsDir, String(entry.id)))
         )
         .map((entry) => entry.id);
+      const pluginRecord = item.plugin ? lock.plugins[item.id] : null;
+      const pluginMissing =
+        Boolean(item.plugin) &&
+        !(pluginRecord && pluginRecord.agents_dir && fs.existsSync(pluginRecord.agents_dir));
       let status = 'missing';
       if (!managed) {
         status = 'external';
       } else if (entries.length > 0) {
-        status = missingDirs.length ? 'partial' : 'installed';
+        status = missingDirs.length || pluginMissing ? 'partial' : 'installed';
       }
       return {
         ...item,
@@ -673,7 +679,7 @@ class ShopProvider {
     if (!root || !item) {
       throw new Error('open-coDEV repository not found; set openCodev.repoPath');
     }
-    if (item.kind !== 'skill' && item.kind !== 'pack') {
+    if (!['skill', 'pack', 'plugin'].includes(item.kind)) {
       throw new Error(`${item.name} is external opt-in and is not installed by this installer`);
     }
     const dest = path.join(os.homedir(), '.config', 'opencode', 'skills');

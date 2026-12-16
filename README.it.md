@@ -73,6 +73,7 @@ completa è in **[Install](docs/INSTALL.md)**.
 | [OpenCode](docs/OPENCODE.md) | chat, permessi, skill, stop server |
 | [MCP](docs/MCP.md) | catalogo, dipendenze automatiche, Playwright, toggle |
 | [Shop](docs/SHOP.md) | webview catalogo per linguaggi, MCP, skill |
+| [Plugins](docs/PLUGINS.md) | bundle come Mechanus (skill + agenti) |
 | [Dependencies](docs/DEPENDENCIES.md) | Node/kubectl/Playwright, update, audit |
 | [Privacy](docs/PRIVACY.md) | telemetria, segreti, rete |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | errori comuni e soluzioni |

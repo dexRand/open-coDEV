@@ -36,6 +36,8 @@ make test
 - `--mcp-only --dry-run` writes no config; `install_mcp.py list --json`;
   `secrets.py set --stdin`
 - `install_skills.py remove` dry-run and real removal; user-added skills kept
+- plugin bundle install/remove: agent files copied, config agents merged, system
+  paths rewritten, and previous config restored on removal
 
 The same script runs in GitHub Actions (`.github/workflows/ci.yml`) on every
 push and pull request: an Ubuntu job plus a container matrix for Debian
@@ -101,7 +103,7 @@ open-coDEV/
 ├── mcp/
 │   ├── catalog.json            # MCP catalog
 │   └── bin/                    # wrappers + deps-env.sh
-├── skills/catalog.json         # pinned skills and licenses
+├── skills/catalog.json         # pinned skills, plugins, and licenses
 ├── local-extension/
 │   ├── opencode-chat/          # web UI, MCP on/off, stop server
 │   ├── opencode-add-to-chat/   # selection → chat + CodeLens

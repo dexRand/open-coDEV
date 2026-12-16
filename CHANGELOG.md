@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `mechanus` plugin bundle (AGPL-3.0): installs the Mechanus skill plus the
+  `MONOLITH-00`, `ASU-001`, `ARBITER`, and `RECON` OpenCode agents, with config
+  merge/backup and clean removal. Available from Shop → Skills or
+  `./install.sh --with-skill mechanus`; see `docs/PLUGINS.md`.
+
 ### Changed
 
 - CI now runs a container matrix for Debian (`debian:bookworm`) and Fedora

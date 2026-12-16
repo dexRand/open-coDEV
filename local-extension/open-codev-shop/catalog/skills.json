@@ -14,6 +14,7 @@
       "license": "MIT",
       "autoinvoke": null,
       "note": null,
+      "plugin": null,
       "source": "skills/catalog.json"
     },
     {
@@ -29,6 +30,7 @@
       "license": "Apache-2.0",
       "autoinvoke": false,
       "note": null,
+      "plugin": null,
       "source": "skills/catalog.json"
     },
     {
@@ -44,6 +46,7 @@
       "license": "MIT",
       "autoinvoke": null,
       "note": null,
+      "plugin": null,
       "source": "skills/catalog.json"
     },
     {
@@ -59,6 +62,27 @@
       "license": "Apache-2.0",
       "autoinvoke": null,
       "note": null,
+      "plugin": null,
+      "source": "skills/catalog.json"
+    },
+    {
+      "id": "mechanus",
+      "name": "mechanus",
+      "description": "Issue → builder → arbiter → PR workflow with OpenCode agents (MONOLITH-00, ASU-001, ARBITER, RECON).",
+      "default": false,
+      "kind": "plugin",
+      "repo": "dexRand/mechanus",
+      "ref": "main",
+      "commit": "58eb2f8952ece246c250bdbd78b4cb5767c98b32",
+      "path": "skills/mechanus",
+      "license": "AGPL-3.0",
+      "autoinvoke": null,
+      "note": null,
+      "plugin": {
+        "agents": "agents",
+        "config": "opencode.json",
+        "default_agent": "MONOLITH-00"
+      },
       "source": "skills/catalog.json"
     },
     {
@@ -74,6 +98,7 @@
       "license": "Apache-2.0",
       "autoinvoke": null,
       "note": "Not installed by this installer: use the official CLI and disable telemetry.",
+      "plugin": null,
       "source": "skills/catalog.json"
     },
     {
@@ -89,6 +114,7 @@
       "license": "MIT",
       "autoinvoke": false,
       "note": null,
+      "plugin": null,
       "source": "skills/catalog.json"
     },
     {
@@ -104,6 +130,7 @@
       "license": "UNKNOWN",
       "autoinvoke": null,
       "note": "Opt-in: check license/dependencies before installing.",
+      "plugin": null,
       "source": "skills/catalog.json"
     }
   ]

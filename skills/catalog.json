@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Commits pinned on 2026-12-04. Update with: git ls-remote https://github.com/<repo>.git HEAD",
+  "note": "Commits pinned on 2026-12-16. Update with: git ls-remote https://github.com/<repo>.git HEAD",
   "skills": [
     {
       "id": "find-skills",
@@ -63,6 +63,27 @@
       "commit": "7d273a03d10623200a970bd782fdf0b9b7607469",
       "path": ".opencode/skills/impeccable",
       "license": "Apache-2.0"
+    },
+    {
+      "id": "mechanus",
+      "name": "mechanus",
+      "description": "Issue → builder → arbiter → PR workflow with OpenCode agents (MONOLITH-00, ASU-001, ARBITER, RECON).",
+      "default": false,
+      "kind": "plugin",
+      "repo": "dexRand/mechanus",
+      "ref": "main",
+      "commit": "58eb2f8952ece246c250bdbd78b4cb5767c98b32",
+      "path": "skills/mechanus",
+      "license": "AGPL-3.0",
+      "extra_paths": [
+        "agents",
+        "opencode.json"
+      ],
+      "plugin": {
+        "agents": "agents",
+        "config": "opencode.json",
+        "default_agent": "MONOLITH-00"
+      }
     },
     {
       "id": "modern-web",

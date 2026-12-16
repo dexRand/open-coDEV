@@ -142,6 +142,10 @@ contenuti anonimizzati per la pubblicazione).
   `--check` per lo stato, backup e preservazione delle modifiche utente.
 - `scripts/install_skills.py remove`: rimuove solo le directory elencate nel lock
   per un catalogo; preserva skill aggiunte dall'utente.
+- Plugin bundle: `mechanus` in `skills/catalog.json` (`kind: plugin`) installa la
+  skill, copia `agents/*.md` in `~/.config/opencode/agents/mechanus/` e unisce
+  `MONOLITH-00`/`ASU-001`/`ARBITER`/`RECON` in `opencode.jsonc`; rimozione
+  ripristina gli agenti precedenti.
 - `scripts/shop_catalog.py`: genera i cataloghi Shop da `languages/*/language.json`,
   `mcp/catalog.json` e `skills/catalog.json`; `--check` rileva drift.
 - `scripts/wsl_launcher.py`: genera `open-coDEV.cmd`, `install-shortcut.ps1` e

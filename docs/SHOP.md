@@ -77,6 +77,8 @@ Skills come from `skills/catalog.json` and the installed state comes from
 - **Installed** — lock entries exist and their skill directories are present
 - **Partial** — lock entries exist but some directories are missing
 - **Not installed** — no lock entries for this catalog entry
+- **Plugin** — skill + agents bundle (for example `mechanus`; installs agents
+  into OpenCode config)
 - **External opt-in** — external CLI/Python skills not installed by this helper
   (no install/remove actions)
 
@@ -91,6 +93,7 @@ Actions:
 
 Cards show the pinned commit, license, installed skill count, `Auto-invoke: off`
 when set, and catalog notes (audit/telemetry warnings for external entries).
+Plugins also install and remove agent definitions; see [Plugins](PLUGINS.md).
 
 ## Catalogs
 

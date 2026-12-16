@@ -5,7 +5,8 @@ Security rules:
 - copy files only, never symlinks;
 - exclude scripts/, bin/, hooks/, .git/, node_modules/;
 - strip the executable bit from everything copied;
-- do not install plugins/hooks and never auto-activate anything.
+- plugin bundles copy skill files plus agent prompts and merge agent config;
+  no plugin/hook code is executed.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ from oc_lib import load_jsonc, resolve_selection, write_json
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CATALOG = os.path.join(ROOT, "skills", "catalog.json")
+DEFAULT_CONFIG = os.path.expanduser("~/.config/opencode/opencode.jsonc")
+DEFAULT_AGENTS = os.path.expanduser("~/.config/opencode/agents")
 
 SKIP_DIRS = {"scripts", "bin", "hooks", ".git", "node_modules", "__pycache__", ".venv"}
 MAX_FILE_SIZE = 10 * 1024 * 1024
@@ -40,7 +43,7 @@ def load_catalog() -> dict:
     entries = [
         item
         for item in all_catalog_entries()
-        if item.get("kind") in ("skill", "pack")
+        if item.get("kind") in ("skill", "pack", "plugin")
     ]
     return {item["id"]: item for item in entries}
 
@@ -61,25 +64,17 @@ def run(cmd: list[str], cwd: str | None = None) -> subprocess.CompletedProcess:
 
 def clone_skill_source(entry: dict, dest: str) -> str:
     url = f"https://github.com/{entry['repo']}.git"
-    clone = run(
-        [
-            "git",
-            "clone",
-            "--depth",
-            "1",
-            "--filter=blob:none",
-            "--sparse",
-            "--branch",
-            entry.get("ref", "main"),
-            url,
-            dest,
-        ]
-    )
+    extra_paths = entry.get("extra_paths") or []
+    command = ["git", "clone", "--depth", "1"]
+    if not extra_paths:
+        command += ["--filter=blob:none", "--sparse"]
+    command += ["--branch", entry.get("ref", "main"), url, dest]
+    clone = run(command)
     if clone.returncode != 0:
         raise RuntimeError(clone.stderr.strip() or "git clone fallito")
 
     path = entry.get("path", "")
-    if path:
+    if path and not extra_paths:
         sparse = run(["git", "-C", dest, "sparse-checkout", "set", path])
         if sparse.returncode != 0:
             raise RuntimeError(sparse.stderr.strip() or "sparse-checkout fallito")
@@ -196,9 +191,148 @@ def audit_skill(path: str, name: str) -> None:
                 )
 
 
-def install(entry: dict, dest_root: str, dry_run: bool, audit: bool) -> list[dict]:
+def backup_file(path: str) -> None:
+    if os.path.exists(path):
+        shutil.copy2(path, f"{path}.bak.{int(dt.datetime.now().timestamp())}")
+
+
+def rewrite_system(value, agent_dir: str):
+    if isinstance(value, str) and value.startswith("{file:") and value.endswith("}"):
+        source = value[6:-1]
+        candidate = os.path.join(agent_dir, os.path.basename(source))
+        if os.path.isfile(candidate):
+            return f"{{file:{os.path.abspath(candidate)}}}"
+    return value
+
+
+def install_plugin(
+    entry: dict,
+    source: str,
+    config_path: str,
+    agents_root: str,
+    dry_run: bool = False,
+) -> dict | None:
+    plugin = entry.get("plugin")
+    if not isinstance(plugin, dict):
+        return None
+    agents_src = os.path.join(source, plugin.get("agents", "agents"))
+    config_src = os.path.join(source, plugin.get("config", "opencode.json"))
+    if not os.path.isdir(agents_src) or not os.path.isfile(config_src):
+        raise RuntimeError("plugin agents/config not found")
+    repo_config = load_jsonc(config_src)
+    repo_agents = repo_config.get("agents") if isinstance(repo_config, dict) else None
+    if not isinstance(repo_agents, dict) or not repo_agents:
+        raise RuntimeError("plugin has no agents")
+    if dry_run:
+        print(f"    ~ plugin {entry['id']}: {len(repo_agents)} agent(s)")
+        return None
+
+    agent_dest = os.path.join(agents_root, entry["id"])
+    shutil.rmtree(agent_dest, ignore_errors=True)
+    os.makedirs(agent_dest, exist_ok=True)
+    for name in sorted(os.listdir(agents_src)):
+        source_file = os.path.join(agents_src, name)
+        if not os.path.isfile(source_file) or os.path.islink(source_file):
+            continue
+        target = os.path.join(agent_dest, name)
+        shutil.copy2(source_file, target)
+        os.chmod(target, os.stat(target).st_mode & ~0o111)
+
+    config = load_jsonc(config_path)
+    if not isinstance(config, dict):
+        config = {}
+    current_agents = config.get("agents") if isinstance(config.get("agents"), dict) else {}
+    previous_agents = {}
+    installed_agents = {}
+    for name, value in repo_agents.items():
+        if not isinstance(value, dict):
+            continue
+        previous_agents[name] = current_agents.get(name)
+        merged = dict(value)
+        if "system" in merged:
+            merged["system"] = rewrite_system(merged["system"], agent_dest)
+        current_agents[name] = merged
+        installed_agents[name] = merged
+    config["agents"] = current_agents
+    previous_default = config.get("default_agent")
+    requested_default = plugin.get("default_agent")
+    if requested_default and not previous_default:
+        config["default_agent"] = requested_default
+    backup_file(config_path)
+    write_json(config_path, config, indent=2)
+    return {
+        "agents": sorted(installed_agents),
+        "installed_agents": installed_agents,
+        "previous_agents": previous_agents,
+        "default_agent": requested_default if config.get("default_agent") == requested_default else None,
+        "previous_default_agent": previous_default,
+        "agents_dir": agent_dest,
+    }
+
+
+def remove_plugin(
+    entry: dict,
+    record: dict,
+    config_path: str,
+    agents_root: str,
+    dry_run: bool = False,
+) -> list[str]:
+    actions = []
+    agent_dir = str(record.get("agents_dir") or os.path.join(agents_root, entry["id"]))
+    if os.path.isdir(agent_dir) and not os.path.islink(agent_dir):
+        if dry_run:
+            print(f"    ~ would remove agent files for {entry['id']}")
+        else:
+            shutil.rmtree(agent_dir)
+            actions.append(f"removed agents dir {agent_dir}")
+    if dry_run:
+        return actions
+
+    config = load_jsonc(config_path)
+    if not isinstance(config, dict):
+        return actions
+    changed = False
+    agents = config.get("agents") if isinstance(config.get("agents"), dict) else {}
+    for name in record.get("agents") or []:
+        if name in agents:
+            agents.pop(name, None)
+            changed = True
+        previous = (record.get("previous_agents") or {}).get(name)
+        if previous is not None:
+            agents[name] = previous
+            changed = True
+    if agents:
+        config["agents"] = agents
+    else:
+        config.pop("agents", None)
+    installed_default = record.get("default_agent")
+    if installed_default and config.get("default_agent") == installed_default:
+        previous_default = record.get("previous_default_agent")
+        if previous_default is not None:
+            config["default_agent"] = previous_default
+        else:
+            config.pop("default_agent", None)
+        changed = True
+    if changed:
+        backup_file(config_path)
+        write_json(config_path, config, indent=2)
+        actions.append(f"updated {config_path}")
+    return actions
+
+
+def install(
+    entry: dict,
+    dest_root: str,
+    dry_run: bool,
+    audit: bool,
+    config_path: str | None = None,
+    agents_root: str | None = None,
+    lock: dict | None = None,
+) -> list[dict]:
     if dry_run:
         print(f"    ~ {entry['id']} <- {entry['repo']}:{entry.get('path','')}")
+        if isinstance(entry.get("plugin"), dict):
+            print(f"    ~ plugin {entry['id']}: agents + config")
         return []
     temp = tempfile.mkdtemp(prefix="open-codev-skills-")
     try:
@@ -227,6 +361,15 @@ def install(entry: dict, dest_root: str, dry_run: bool, audit: bool) -> list[dic
                     "files": count,
                 }
             )
+        record = install_plugin(
+            entry,
+            source,
+            config_path or DEFAULT_CONFIG,
+            agents_root or DEFAULT_AGENTS,
+        )
+        if record is not None and lock is not None:
+            lock.setdefault("plugins", {})[entry["id"]] = record
+            print(f"    + plugin {entry['id']}: {len(record['agents'])} agent(s) -> {record['agents_dir']}")
         return installed
     finally:
         shutil.rmtree(temp, ignore_errors=True)
@@ -256,6 +399,8 @@ def cmd_remove(args) -> int:
         return 1
 
     removed = []
+    plugin_changed = False
+    plugins = lock.get("plugins") if isinstance(lock.get("plugins"), dict) else {}
     for entry_id in chosen:
         for name, meta in list(skills.items()):
             if not isinstance(meta, dict) or meta.get("pack") != entry_id:
@@ -272,10 +417,24 @@ def cmd_remove(args) -> int:
             if not args.dry_run:
                 skills.pop(name, None)
             removed.append(name)
+        record = plugins.get(entry_id) if isinstance(plugins, dict) else None
+        if isinstance(record, dict):
+            remove_plugin(
+                catalog[entry_id],
+                record,
+                args.config,
+                args.agents,
+                args.dry_run,
+            )
+            if not args.dry_run:
+                plugins.pop(entry_id, None)
+                plugin_changed = True
     if args.dry_run:
         print(f"    ~ would remove {len(removed)} skill(s) for {', '.join(chosen)}")
         return 0
-    if removed:
+    if lock.get("plugins") == {}:
+        lock.pop("plugins", None)
+    if removed or plugin_changed:
         if os.path.exists(args.lock):
             shutil.copy2(args.lock, f"{args.lock}.bak.{int(dt.datetime.now().timestamp())}")
         write_json(args.lock, lock, indent=2)
@@ -298,6 +457,8 @@ def main() -> int:
     install_cmd.add_argument("--ids", default="")
     install_cmd.add_argument("--dest", required=True)
     install_cmd.add_argument("--lock", required=True)
+    install_cmd.add_argument("--config", default=DEFAULT_CONFIG)
+    install_cmd.add_argument("--agents", default=DEFAULT_AGENTS)
     install_cmd.add_argument("--dry-run", action="store_true")
     install_cmd.add_argument("--strict", action="store_true")
     install_cmd.add_argument("--no-audit", action="store_true")
@@ -306,6 +467,8 @@ def main() -> int:
     remove_cmd.add_argument("--ids", required=True)
     remove_cmd.add_argument("--dest", required=True)
     remove_cmd.add_argument("--lock", required=True)
+    remove_cmd.add_argument("--config", default=DEFAULT_CONFIG)
+    remove_cmd.add_argument("--agents", default=DEFAULT_AGENTS)
     remove_cmd.add_argument("--dry-run", action="store_true")
 
     args = parser.parse_args()
@@ -318,7 +481,7 @@ def main() -> int:
             commit = (meta.get("commit") or "-")[:8]
             suffix = (
                 "  [opt-in esterno]"
-                if meta.get("kind") not in ("skill", "pack")
+                if meta.get("kind") not in ("skill", "pack", "plugin")
                 else ""
             )
             print(
@@ -340,7 +503,7 @@ def main() -> int:
             external = {
                 item["id"]: item
                 for item in all_catalog_entries()
-                if item.get("kind") not in ("skill", "pack")
+                if item.get("kind") not in ("skill", "pack", "plugin")
             }
             for item in unknown:
                 if item in external:
@@ -364,12 +527,14 @@ def main() -> int:
     if not args.dry_run:
         os.makedirs(args.dest, exist_ok=True)
 
-    lock = {"generatedAt": dt.datetime.now(dt.timezone.utc).isoformat(), "skills": {}}  # noqa: UP017
+    lock = {"generatedAt": dt.datetime.now(dt.timezone.utc).isoformat(), "skills": {}, "plugins": {}}  # noqa: UP017
     if os.path.exists(args.lock):
         try:
             old = load_jsonc(args.lock)
             if isinstance(old, dict) and isinstance(old.get("skills"), dict):
                 lock["skills"].update(old["skills"])
+            if isinstance(old, dict) and isinstance(old.get("plugins"), dict):
+                lock["plugins"].update(old["plugins"])
         except (OSError, ValueError) as error:
             print(f"    ! previous lock not readable: {error}", file=sys.stderr)
 
@@ -378,7 +543,15 @@ def main() -> int:
         entry = catalog[skill_id]
         print(f"  - {entry['name']} ({entry['repo']})")
         try:
-            installed = install(entry, args.dest, args.dry_run, not args.no_audit)
+            installed = install(
+                entry,
+                args.dest,
+                args.dry_run,
+                not args.no_audit,
+                args.config,
+                args.agents,
+                lock,
+            )
             for item in installed:
                 lock["skills"][item["id"]] = item
         except Exception as error:  # noqa: BLE001 - one skill must not stop the others

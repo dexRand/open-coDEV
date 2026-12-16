@@ -12,6 +12,7 @@ details live here.
 | [Languages](LANGUAGES.md) | C, Python, Java, project generator, snippets, debug |
 | [OpenCode](OPENCODE.md) | chat in the sidebar, permissions, skills, stop server |
 | [Shop](SHOP.md) | catalog webview for languages, MCPs, and skills |
+| [Plugins](PLUGINS.md) | plugin bundles such as Mechanus (skill + agents) |
 | [MCP](MCP.md) | catalog, auto dependencies, Playwright browser, runtime toggle |
 | [Dependencies](DEPENDENCIES.md) | Node/kubectl/Playwright install, updates, audit |
 | [Privacy](PRIVACY.md) | telemetry, secrets, network behavior |

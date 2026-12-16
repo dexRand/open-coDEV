@@ -71,6 +71,7 @@ checklist is in **[Install](docs/INSTALL.md)**.
 | [OpenCode](docs/OPENCODE.md) | chat, permissions, skills, stop server |
 | [MCP](docs/MCP.md) | catalog, auto dependencies, Playwright, runtime toggle |
 | [Shop](docs/SHOP.md) | catalog webview for languages, MCPs, skills |
+| [Plugins](docs/PLUGINS.md) | bundles such as Mechanus (skill + agents) |
 | [Dependencies](docs/DEPENDENCIES.md) | Node/kubectl/Playwright install, updates, audit |
 | [Privacy](docs/PRIVACY.md) | telemetry, secrets, network behavior |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | common failures and fixes |

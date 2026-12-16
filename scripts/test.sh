@@ -388,6 +388,46 @@ assert "caveman" not in lock["skills"]
 assert "user-skill" in lock["skills"]
 PY
 
+echo "==> plugin bundle"
+PLUGIN_TEST="$TMP_HOME/plugin"
+mkdir -p "$PLUGIN_TEST/src/agents" "$PLUGIN_TEST/src/skills/demo" "$PLUGIN_TEST/home"
+printf '# agent\n' > "$PLUGIN_TEST/src/agents/AG1.md"
+printf '# skill\n' > "$PLUGIN_TEST/src/skills/demo/SKILL.md"
+cat > "$PLUGIN_TEST/src/opencode.json" <<'JSON'
+{"default_agent":"AG1","agents":{"AG1":{"description":"demo","mode":"primary","model":"deepseek/deepseek-flash","system":"{file:/workspace/demo/agents/AG1.md}","permissions":[{"action":"edit","resource":"*","effect":"deny"}]}}}
+JSON
+cat > "$PLUGIN_TEST/config.jsonc" <<'JSON'
+{"model":"deepseek/deepseek-flash","agents":{"auto":{"description":"auto","mode":"primary"}}}
+JSON
+python3 - "$PLUGIN_TEST" <<'PY'
+import json
+import os
+import sys
+
+sys.path.insert(0, "scripts")
+import install_skills
+
+root = sys.argv[1]
+entry = {
+    "id": "demo",
+    "plugin": {"agents": "agents", "config": "opencode.json", "default_agent": "AG1"},
+}
+config = os.path.join(root, "config.jsonc")
+agents = os.path.join(root, "home", "agents")
+record = install_skills.install_plugin(entry, os.path.join(root, "src"), config, agents)
+assert record["agents"] == ["AG1"]
+merged = json.load(open(config, encoding="utf-8"))
+assert merged["default_agent"] == "AG1"
+assert "AG1" in merged["agents"]
+system = merged["agents"]["AG1"]["system"]
+assert system.startswith("{file:") and os.path.isfile(system[6:-1])
+install_skills.remove_plugin(entry, record, config, agents)
+merged = json.load(open(config, encoding="utf-8"))
+assert "AG1" not in merged["agents"]
+assert "default_agent" not in merged
+assert not os.path.exists(os.path.join(agents, "demo"))
+PY
+
 echo "==> shop catalogs"
 python3 scripts/shop_catalog.py --check >/dev/null
 python3 - <<'PY'
@@ -398,6 +438,8 @@ by_id = {item["id"]: item for item in skills["skills"]}
 assert by_id["caveman"]["autoinvoke"] is False
 assert by_id["modern-web"]["kind"] == "cli"
 assert by_id["modern-web"]["note"]
+assert by_id["mechanus"]["kind"] == "plugin"
+assert by_id["mechanus"]["plugin"]["default_agent"] == "MONOLITH-00"
 PY
 SHOP_ROOT="$TMP_HOME/shop-root"
 mkdir -p "$SHOP_ROOT/languages/a" "$SHOP_ROOT/languages/b" "$SHOP_ROOT/mcp" "$SHOP_ROOT/skills"

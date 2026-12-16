@@ -126,6 +126,7 @@ def skill_catalog(root: Path) -> list[dict]:
                 "license": skill.get("license"),
                 "autoinvoke": skill.get("autoinvoke"),
                 "note": skill.get("note"),
+                "plugin": skill.get("plugin"),
                 "source": "skills/catalog.json",
             }
         )
