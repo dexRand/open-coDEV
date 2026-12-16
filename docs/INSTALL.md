@@ -369,12 +369,15 @@ WSLg, and a Linux editor inside the distro. On Ubuntu/Debian install VSCodium
 from its apt repository (see <https://vscodium.com/#install>):
 
 ```bash
-wget -qO - https://gitlab.com/paulcarroll/vscodium-deb-rpm-repo/raw/master/pub.gpg \
+wget -qO - https://gitlab.com/paulcarroty/vscodium-deb-rpm-repo/raw/master/pub.gpg \
   | gpg --dearmor | sudo dd of=/usr/share/keyrings/vscodium-archive-keyring.gpg
 printf 'Types: deb\nURIs: https://download.vscodium.com/debs\nSuites: vscodium\nComponents: main\nArchitectures: amd64 arm64\nSigned-by: /usr/share/keyrings/vscodium-archive-keyring.gpg\n' \
   | sudo tee /etc/apt/sources.list.d/vscodium.sources
 sudo apt update && sudo apt install codium
 ```
+
+The `.sources` file is for Ubuntu 24.04+ / Debian 13+; older releases use the
+one-line `vscodium.list` shown on <https://vscodium.com/#install>.
 
 Then, inside WSL:
 
