@@ -81,8 +81,11 @@ Skills come from `skills/catalog.json` and the installed state comes from
   into OpenCode config)
 - **CLI** — installed through the vendor CLI (for example `modern-web`: official
   `modern-web-guidance` CLI, telemetry disabled, Node 22+)
-- **External opt-in** — external CLI/Python skills not installed by this helper
-  (no install/remove actions, for example `search-skills`)
+- **Python pack** — copies skill scripts and creates a dedicated venv (for
+  example `search-skills`: `search-layer`, `content-extract`, `mineru-extract`;
+  `requests`, `trafilatura`, `beautifulsoup4`, `lxml`)
+- **External opt-in** — reserved for unmanaged entries with no install action
+  (currently none in the default catalog)
 
 Actions:
 
@@ -91,6 +94,9 @@ Actions:
   `scripts/`, `bin/`, `hooks/`, and strips executable bits. CLI entries such as
   `modern-web` are installed with their official CLI in a temporary HOME, with
   `--telemetry=false`, `DISABLE_TELEMETRY=1`, and `~/.mwgrc` `"telemetry": false`.
+  `search-skills` copies its three skills with scripts and creates
+  `~/.local/share/open-codev/search-skills-venv`; Exa/Tavily/Grok credentials
+  and `MINERU_TOKEN` remain user-supplied.
 - **Remove** — runs `scripts/install_skills.py remove --ids <id>`; only skill
   directories listed in the lock for that catalog entry are removed. User-added
   skills are untouched. For `modern-web` the `~/.mwgrc` opt-out is left in place.

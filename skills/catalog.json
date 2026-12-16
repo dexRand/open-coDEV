@@ -113,15 +113,22 @@
     {
       "id": "search-skills",
       "name": "search-skills",
-      "description": "Multi-source search (opt-in, Python dependencies).",
+      "description": "Multi-source search, thread extraction, and MinerU content parsing skills. Installs three skills with a dedicated Python venv.",
       "default": false,
-      "kind": "external",
+      "kind": "pack",
       "repo": "blessonism/search-skills",
       "ref": "main",
-      "commit": "",
+      "commit": "7de32fac3310f3d521962562033476e9ce7074db",
       "path": "",
-      "license": "UNKNOWN",
-      "note": "Opt-in: check license/dependencies before installing."
+      "license": "MIT",
+      "note": "Installs search-layer, content-extract, and mineru-extract with scripts and a dedicated Python venv. Configure Exa/Tavily/Grok (~/.openclaw/credentials/search.json) and MINERU_TOKEN separately.",
+      "allow_scripts": true,
+      "python_deps": [
+        "requests",
+        "trafilatura",
+        "beautifulsoup4",
+        "lxml"
+      ]
     }
   ]
 }

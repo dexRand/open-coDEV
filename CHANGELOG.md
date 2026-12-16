@@ -14,7 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Shop installs CLI skills such as `modern-web` through the official
   `modern-web-guidance` CLI with telemetry disabled (`--telemetry=false`,
   `DISABLE_TELEMETRY=1`, `~/.mwgrc`), and removes them from the Shop.
-  `search-skills` remains an external opt-in with Python dependencies.
+- `search-skills` is installable from Shop → Skills as a Python pack:
+  `search-layer`, `content-extract`, and `mineru-extract` with scripts plus a
+  dedicated venv (`requests`, `trafilatura`, `beautifulsoup4`, `lxml`). OpenClaw
+  paths are rewritten to the open-coDEV skills directory; API keys remain
+  user-supplied.
 
 ### Changed
 

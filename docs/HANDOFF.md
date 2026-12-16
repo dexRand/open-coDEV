@@ -149,8 +149,12 @@ contenuti anonimizzati per la pubblicazione).
 - CLI entries: `modern-web` (`kind: cli`) usa `npx modern-web-guidance install`
   in HOME temporaneo con telemetria disattivata su tre livelli; la skill viene
   copiata in `~/.config/opencode/skills/modern-web-guidance`.
-- `search-skills` resta external opt-in: richiede dipendenze Python e ricerca
-  remota, non viene installata dallo Shop.
+- Python pack: `search-skills` (`kind: pack`) copia `search-layer`,
+  `content-extract`, `mineru-extract` con gli script e crea
+  `~/.local/share/open-codev/search-skills-venv` (`requests`, `trafilatura`,
+  `beautifulsoup4`, `lxml`). Riscrive i path OpenClaw a
+  `~/.config/opencode/skills` e aggiunge una nota con il python del venv.
+  Credenziali Exa/Tavily/Grok e `MINERU_TOKEN` restano all'utente.
 - `scripts/shop_catalog.py`: genera i cataloghi Shop da `languages/*/language.json`,
   `mcp/catalog.json` e `skills/catalog.json`; `--check` rileva drift.
 - `scripts/wsl_launcher.py`: genera `open-coDEV.cmd`, `install-shortcut.ps1` e

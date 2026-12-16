@@ -65,8 +65,9 @@ def run(cmd: list[str], cwd: str | None = None) -> subprocess.CompletedProcess:
 def clone_skill_source(entry: dict, dest: str) -> str:
     url = f"https://github.com/{entry['repo']}.git"
     extra_paths = entry.get("extra_paths") or []
+    use_sparse = bool(entry.get("path")) and not extra_paths
     command = ["git", "clone", "--depth", "1"]
-    if not extra_paths:
+    if use_sparse:
         command += ["--filter=blob:none", "--sparse"]
     command += ["--branch", entry.get("ref", "main"), url, dest]
     clone = run(command)
@@ -74,7 +75,7 @@ def clone_skill_source(entry: dict, dest: str) -> str:
         raise RuntimeError(clone.stderr.strip() or "git clone fallito")
 
     path = entry.get("path", "")
-    if path and not extra_paths:
+    if use_sparse and path:
         sparse = run(["git", "-C", dest, "sparse-checkout", "set", path])
         if sparse.returncode != 0:
             raise RuntimeError(sparse.stderr.strip() or "sparse-checkout fallito")
@@ -110,7 +111,8 @@ def skill_directories(entry: dict, source: str) -> list[tuple[str, str]]:
     return []
 
 
-def copy_skill(source: str, dest: str) -> int:
+def copy_skill(source: str, dest: str, allow_scripts: bool = False) -> int:
+    skip_dirs = SKIP_DIRS - ({"scripts"} if allow_scripts else set())
     staging = f"{dest}.tmp.{os.getpid()}"
     shutil.rmtree(staging, ignore_errors=True)
     os.makedirs(staging, exist_ok=True)
@@ -120,7 +122,7 @@ def copy_skill(source: str, dest: str) -> int:
             dirs[:] = [
                 name
                 for name in dirs
-                if name not in SKIP_DIRS and not name.startswith(".git")
+                if name not in skip_dirs and not name.startswith(".git")
             ]
             rel = os.path.relpath(root, source)
             target = staging if rel == "." else os.path.join(staging, rel)
@@ -390,6 +392,95 @@ def install_cli(entry: dict, dest_root: str, dry_run: bool, audit: bool) -> list
         ]
 
 
+def python_env_dir(entry: dict) -> str:
+    return os.path.join(
+        os.path.expanduser("~"), ".local", "share", "open-codev", f"{entry['id']}-venv"
+    )
+
+
+def ensure_python_venv(entry: dict, dry_run: bool = False) -> str:
+    deps = [str(item) for item in (entry.get("python_deps") or [])]
+    venv = python_env_dir(entry)
+    python = os.path.join(venv, "bin", "python")
+    if not deps:
+        return ""
+    if dry_run:
+        print(f"    ~ python venv {venv}: {', '.join(deps)}")
+        return python
+    modules = [name for name in ("requests", "trafilatura", "bs4", "lxml")]
+    if os.path.isfile(python):
+        check = subprocess.run(
+            [python, "-c", f"import {', '.join(modules)}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if check.returncode == 0:
+            return python
+    uv = shutil.which("uv") or os.path.expanduser("~/.local/bin/uv")
+    if os.path.isfile(uv):
+        if not os.path.isfile(python):
+            result = run([uv, "venv", "--clear", venv])
+            if result.returncode != 0:
+                raise RuntimeError(result.stderr.strip() or "uv venv failed")
+        result = run([uv, "pip", "install", "--python", python, *deps])
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or "uv pip install failed")
+        return python
+    if not os.path.isfile(python):
+        result = run([sys.executable, "-m", "venv", venv])
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or "python venv failed")
+    result = run([python, "-m", "pip", "install", *deps])
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or "pip install failed")
+    return python
+
+
+def postprocess_python_pack(
+    entry: dict, dest_root: str, installed: list[dict], python: str
+) -> None:
+    if not entry.get("python_deps") and not entry.get("allow_scripts"):
+        return
+    absolute_root = os.path.abspath(dest_root)
+    note = (
+        f"open-coDEV note: Python dependencies are in the dedicated venv `{python}`; "
+        f"run scripts with `{python}`. Skills are installed under `{absolute_root}`."
+    )
+    for item in installed:
+        skill_dir = os.path.join(dest_root, item["id"])
+        for root, _dirs, files in os.walk(skill_dir):
+            for name in files:
+                if not name.endswith((".md", ".txt")):
+                    continue
+                path = os.path.join(root, name)
+                with open(path, encoding="utf-8", errors="ignore") as handle:
+                    text = handle.read()
+                updated = text.replace("/home/node/.openclaw/workspace/skills", absolute_root)
+                updated = updated.replace(
+                    "skills/mineru-extract", os.path.join(absolute_root, "mineru-extract")
+                )
+                if python:
+                    updated = updated.replace("python3 ", f"{python} ")
+                if name == "SKILL.md" and "open-coDEV note:" not in updated:
+                    if updated.startswith("---\n"):
+                        end = updated.find("\n---", 4)
+                        if end != -1:
+                            insert_at = updated.find("\n", end + 1)
+                            if insert_at == -1:
+                                insert_at = len(updated)
+                            updated = (
+                                updated[: insert_at + 1]
+                                + f"\n> {note}\n"
+                                + updated[insert_at + 1 :]
+                            )
+                    else:
+                        updated = f"> {note}\n\n" + updated
+                if updated != text:
+                    with open(path, "w", encoding="utf-8") as handle:
+                        handle.write(updated)
+
+
 def install(
     entry: dict,
     dest_root: str,
@@ -405,6 +496,8 @@ def install(
         print(f"    ~ {entry['id']} <- {entry['repo']}:{entry.get('path','')}")
         if isinstance(entry.get("plugin"), dict):
             print(f"    ~ plugin {entry['id']}: agents + config")
+        if entry.get("python_deps"):
+            ensure_python_venv(entry, dry_run=True)
         return []
     temp = tempfile.mkdtemp(prefix="open-codev-skills-")
     try:
@@ -416,7 +509,7 @@ def install(
         installed = []
         for name, path in skills:
             dest = os.path.join(dest_root, name)
-            count = copy_skill(path, dest)
+            count = copy_skill(path, dest, allow_scripts=bool(entry.get("allow_scripts")))
             if entry.get("autoinvoke") is False:
                 disable_autoinvoke(dest)
             if audit:
@@ -433,6 +526,10 @@ def install(
                     "files": count,
                 }
             )
+        if entry.get("python_deps"):
+            python = ensure_python_venv(entry)
+            postprocess_python_pack(entry, dest_root, installed, python)
+            print(f"    + python venv: {python_env_dir(entry)}")
         record = install_plugin(
             entry,
             source,
@@ -474,6 +571,14 @@ def cmd_remove(args) -> int:
     plugin_changed = False
     plugins = lock.get("plugins") if isinstance(lock.get("plugins"), dict) else {}
     for entry_id in chosen:
+        if catalog[entry_id].get("python_deps"):
+            venv = python_env_dir(catalog[entry_id])
+            if os.path.isdir(venv) and not os.path.islink(venv):
+                if args.dry_run:
+                    print(f"    ~ would remove venv {venv}")
+                else:
+                    shutil.rmtree(venv)
+                    print(f"    - venv {venv}")
         for name, meta in list(skills.items()):
             if not isinstance(meta, dict) or meta.get("pack") != entry_id:
                 continue

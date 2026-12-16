@@ -415,7 +415,17 @@ entry = {
 catalog = install_skills.load_catalog()
 assert catalog["modern-web"]["kind"] == "cli"
 assert catalog["mechanus"]["kind"] == "plugin"
-assert "search-skills" not in catalog
+assert catalog["search-skills"]["kind"] == "pack"
+source = os.path.join(root, "src", "skills", "demo")
+os.makedirs(os.path.join(source, "scripts"), exist_ok=True)
+open(os.path.join(source, "scripts", "x.py"), "w", encoding="utf-8").write("print('x')\n")
+plain = os.path.join(root, "plain")
+with_scripts = os.path.join(root, "with-scripts")
+install_skills.copy_skill(source, plain)
+install_skills.copy_skill(source, with_scripts, allow_scripts=True)
+assert not os.path.exists(os.path.join(plain, "scripts", "x.py"))
+assert os.path.isfile(os.path.join(with_scripts, "scripts", "x.py"))
+assert not os.stat(os.path.join(with_scripts, "scripts", "x.py")).st_mode & 0o111
 config = os.path.join(root, "config.jsonc")
 agents = os.path.join(root, "home", "agents")
 record = install_skills.install_plugin(entry, os.path.join(root, "src"), config, agents)
@@ -446,6 +456,9 @@ assert by_id["mechanus"]["kind"] == "plugin"
 assert by_id["mechanus"]["plugin"]["default_agent"] == "MONOLITH-00"
 assert by_id["modern-web"]["kind"] == "cli"
 assert by_id["modern-web"]["cli"]["skill"] == "modern-web-guidance"
+assert by_id["search-skills"]["kind"] == "pack"
+assert by_id["search-skills"]["python_deps"]
+assert by_id["search-skills"]["license"] == "MIT"
 PY
 SHOP_ROOT="$TMP_HOME/shop-root"
 mkdir -p "$SHOP_ROOT/languages/a" "$SHOP_ROOT/languages/b" "$SHOP_ROOT/mcp" "$SHOP_ROOT/skills"
