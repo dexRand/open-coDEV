@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `MONOLITH-00`, `ASU-001`, `ARBITER`, and `RECON` OpenCode agents, with config
   merge/backup and clean removal. Available from Shop → Skills or
   `./install.sh --with-skill mechanus`; see `docs/PLUGINS.md`.
+- Shop installs CLI skills such as `modern-web` through the official
+  `modern-web-guidance` CLI with telemetry disabled (`--telemetry=false`,
+  `DISABLE_TELEMETRY=1`, `~/.mwgrc`), and removes them from the Shop.
+  `search-skills` remains an external opt-in with Python dependencies.
 
 ### Changed
 

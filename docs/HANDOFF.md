@@ -146,6 +146,11 @@ contenuti anonimizzati per la pubblicazione).
   skill, copia `agents/*.md` in `~/.config/opencode/agents/mechanus/` e unisce
   `MONOLITH-00`/`ASU-001`/`ARBITER`/`RECON` in `opencode.jsonc`; rimozione
   ripristina gli agenti precedenti.
+- CLI entries: `modern-web` (`kind: cli`) usa `npx modern-web-guidance install`
+  in HOME temporaneo con telemetria disattivata su tre livelli; la skill viene
+  copiata in `~/.config/opencode/skills/modern-web-guidance`.
+- `search-skills` resta external opt-in: richiede dipendenze Python e ricerca
+  remota, non viene installata dallo Shop.
 - `scripts/shop_catalog.py`: genera i cataloghi Shop da `languages/*/language.json`,
   `mcp/catalog.json` e `skills/catalog.json`; `--check` rileva drift.
 - `scripts/wsl_launcher.py`: genera `open-coDEV.cmd`, `install-shortcut.ps1` e

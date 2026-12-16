@@ -88,7 +88,7 @@
     {
       "id": "modern-web",
       "name": "modern-web-guidance",
-      "description": "Google Chrome modern web guidance. Opt-in: requires Node.",
+      "description": "Google Chrome modern web guidance. Installed through the official CLI with telemetry disabled (requires Node 22+).",
       "default": false,
       "kind": "cli",
       "repo": "GoogleChrome/modern-web-guidance-src",
@@ -96,7 +96,19 @@
       "commit": "",
       "path": "",
       "license": "Apache-2.0",
-      "note": "Not installed by this installer: use the official CLI and disable telemetry."
+      "note": "Installed via npx modern-web-guidance install with --telemetry=false, ~/.mwgrc telemetry=false, and DISABLE_TELEMETRY=1.",
+      "cli": {
+        "package": "modern-web-guidance@latest",
+        "install_args": [
+          "install",
+          "--telemetry=false",
+          "--agent",
+          "opencode",
+          "-g",
+          "-y"
+        ],
+        "skill": "modern-web-guidance"
+      }
     },
     {
       "id": "search-skills",

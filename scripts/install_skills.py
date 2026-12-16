@@ -43,7 +43,7 @@ def load_catalog() -> dict:
     entries = [
         item
         for item in all_catalog_entries()
-        if item.get("kind") in ("skill", "pack", "plugin")
+        if item.get("kind") in ("skill", "pack", "plugin", "cli")
     ]
     return {item["id"]: item for item in entries}
 
@@ -320,6 +320,76 @@ def remove_plugin(
     return actions
 
 
+def install_cli(entry: dict, dest_root: str, dry_run: bool, audit: bool) -> list[dict]:
+    spec = entry.get("cli")
+    if not isinstance(spec, dict):
+        raise TypeError("cli entry has no cli metadata")
+    package = str(spec.get("package") or "")
+    args = [str(item) for item in (spec.get("install_args") or [])]
+    skill_name = str(spec.get("skill") or "")
+    if not package or not skill_name:
+        raise RuntimeError("cli entry is incomplete")
+    if dry_run:
+        print(f"    ~ {entry['id']} <- npx -y {package} {' '.join(args)}")
+        return []
+    import install_deps
+
+    npx = install_deps.ensure_node(False)
+    if not npx:
+        raise RuntimeError("npx not available")
+    if package.startswith("modern-web-guidance"):
+        mwgrc = os.path.expanduser("~/.mwgrc")
+        config = {}
+        if os.path.exists(mwgrc):
+            try:
+                config = load_jsonc(mwgrc)
+            except Exception:  # noqa: BLE001
+                config = {}
+        if not isinstance(config, dict):
+            config = {}
+        if config.get("telemetry") is not False:
+            config["telemetry"] = False
+            backup_file(mwgrc)
+            write_json(mwgrc, config, indent=2)
+    env = os.environ.copy()
+    env["DISABLE_TELEMETRY"] = "1"
+    env["PATH"] = os.path.dirname(os.path.abspath(npx)) + os.pathsep + env.get("PATH", "")
+    env["npm_config_cache"] = os.path.join(os.path.expanduser("~"), ".npm")
+    with tempfile.TemporaryDirectory(prefix="open-codev-cli-") as temp_home:
+        env["HOME"] = temp_home
+        result = subprocess.run(
+            [npx, "-y", package, *args],
+            cwd=temp_home,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            detail = result.stderr.strip() or result.stdout.strip()
+            raise RuntimeError(detail[-500:] if detail else "CLI install failed")
+        source = os.path.join(temp_home, ".agents", "skills", skill_name)
+        if not os.path.isdir(source):
+            raise RuntimeError(f"CLI did not create {source}")
+        dest = os.path.join(dest_root, skill_name)
+        count = copy_skill(source, dest)
+        if audit:
+            audit_skill(dest, skill_name)
+        print(f"    + {skill_name} ({count} files, cli)")
+        return [
+            {
+                "id": skill_name,
+                "pack": entry["id"],
+                "repo": entry["repo"],
+                "commit": entry.get("commit", ""),
+                "path": os.path.relpath(source, temp_home),
+                "license": entry.get("license", "UNKNOWN"),
+                "files": count,
+                "kind": "cli",
+            }
+        ]
+
+
 def install(
     entry: dict,
     dest_root: str,
@@ -329,6 +399,8 @@ def install(
     agents_root: str | None = None,
     lock: dict | None = None,
 ) -> list[dict]:
+    if entry.get("kind") == "cli":
+        return install_cli(entry, dest_root, dry_run, audit)
     if dry_run:
         print(f"    ~ {entry['id']} <- {entry['repo']}:{entry.get('path','')}")
         if isinstance(entry.get("plugin"), dict):
@@ -481,7 +553,7 @@ def main() -> int:
             commit = (meta.get("commit") or "-")[:8]
             suffix = (
                 "  [opt-in esterno]"
-                if meta.get("kind") not in ("skill", "pack", "plugin")
+                if meta.get("kind") not in ("skill", "pack", "plugin", "cli")
                 else ""
             )
             print(
@@ -503,7 +575,7 @@ def main() -> int:
             external = {
                 item["id"]: item
                 for item in all_catalog_entries()
-                if item.get("kind") not in ("skill", "pack", "plugin")
+                if item.get("kind") not in ("skill", "pack", "plugin", "cli")
             }
             for item in unknown:
                 if item in external:

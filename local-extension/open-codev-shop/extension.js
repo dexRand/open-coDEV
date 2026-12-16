@@ -438,7 +438,7 @@ class ShopProvider {
     const skillsDir = path.join(os.homedir(), '.config', 'opencode', 'skills');
     const hasRepo = Boolean(findRepo());
     return base.map((item) => {
-      const managed = ['skill', 'pack', 'plugin'].includes(item.kind);
+      const managed = ['skill', 'pack', 'plugin', 'cli'].includes(item.kind);
       const entries = Object.values(lock.skills).filter(
         (entry) => entry && entry.pack === item.id
       );
@@ -679,7 +679,7 @@ class ShopProvider {
     if (!root || !item) {
       throw new Error('open-coDEV repository not found; set openCodev.repoPath');
     }
-    if (!['skill', 'pack', 'plugin'].includes(item.kind)) {
+    if (!['skill', 'pack', 'plugin', 'cli'].includes(item.kind)) {
       throw new Error(`${item.name} is external opt-in and is not installed by this installer`);
     }
     const dest = path.join(os.homedir(), '.config', 'opencode', 'skills');

@@ -412,6 +412,10 @@ entry = {
     "id": "demo",
     "plugin": {"agents": "agents", "config": "opencode.json", "default_agent": "AG1"},
 }
+catalog = install_skills.load_catalog()
+assert catalog["modern-web"]["kind"] == "cli"
+assert catalog["mechanus"]["kind"] == "plugin"
+assert "search-skills" not in catalog
 config = os.path.join(root, "config.jsonc")
 agents = os.path.join(root, "home", "agents")
 record = install_skills.install_plugin(entry, os.path.join(root, "src"), config, agents)
@@ -440,6 +444,8 @@ assert by_id["modern-web"]["kind"] == "cli"
 assert by_id["modern-web"]["note"]
 assert by_id["mechanus"]["kind"] == "plugin"
 assert by_id["mechanus"]["plugin"]["default_agent"] == "MONOLITH-00"
+assert by_id["modern-web"]["kind"] == "cli"
+assert by_id["modern-web"]["cli"]["skill"] == "modern-web-guidance"
 PY
 SHOP_ROOT="$TMP_HOME/shop-root"
 mkdir -p "$SHOP_ROOT/languages/a" "$SHOP_ROOT/languages/b" "$SHOP_ROOT/mcp" "$SHOP_ROOT/skills"

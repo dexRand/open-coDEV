@@ -15,6 +15,7 @@
       "autoinvoke": null,
       "note": null,
       "plugin": null,
+      "cli": null,
       "source": "skills/catalog.json"
     },
     {
@@ -31,6 +32,7 @@
       "autoinvoke": false,
       "note": null,
       "plugin": null,
+      "cli": null,
       "source": "skills/catalog.json"
     },
     {
@@ -47,6 +49,7 @@
       "autoinvoke": null,
       "note": null,
       "plugin": null,
+      "cli": null,
       "source": "skills/catalog.json"
     },
     {
@@ -63,6 +66,7 @@
       "autoinvoke": null,
       "note": null,
       "plugin": null,
+      "cli": null,
       "source": "skills/catalog.json"
     },
     {
@@ -83,12 +87,13 @@
         "config": "opencode.json",
         "default_agent": "MONOLITH-00"
       },
+      "cli": null,
       "source": "skills/catalog.json"
     },
     {
       "id": "modern-web",
       "name": "modern-web-guidance",
-      "description": "Google Chrome modern web guidance. Opt-in: requires Node.",
+      "description": "Google Chrome modern web guidance. Installed through the official CLI with telemetry disabled (requires Node 22+).",
       "default": false,
       "kind": "cli",
       "repo": "GoogleChrome/modern-web-guidance-src",
@@ -97,8 +102,20 @@
       "path": "",
       "license": "Apache-2.0",
       "autoinvoke": null,
-      "note": "Not installed by this installer: use the official CLI and disable telemetry.",
+      "note": "Installed via npx modern-web-guidance install with --telemetry=false, ~/.mwgrc telemetry=false, and DISABLE_TELEMETRY=1.",
       "plugin": null,
+      "cli": {
+        "package": "modern-web-guidance@latest",
+        "install_args": [
+          "install",
+          "--telemetry=false",
+          "--agent",
+          "opencode",
+          "-g",
+          "-y"
+        ],
+        "skill": "modern-web-guidance"
+      },
       "source": "skills/catalog.json"
     },
     {
@@ -115,6 +132,7 @@
       "autoinvoke": false,
       "note": null,
       "plugin": null,
+      "cli": null,
       "source": "skills/catalog.json"
     },
     {
@@ -131,6 +149,7 @@
       "autoinvoke": null,
       "note": "Opt-in: check license/dependencies before installing.",
       "plugin": null,
+      "cli": null,
       "source": "skills/catalog.json"
     }
   ]
