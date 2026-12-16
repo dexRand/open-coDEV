@@ -37,6 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Editor theme defaults to dark (`Default Dark Modern`) through the new
+  `settings.defaults.json`, applied only when the user has not set a theme.
 - The installer picks the first Linux editor among `code-oss`, `codium`, and
   `code` when `EDITOR_CLI` is not set (was always `code-oss`).
 - WSL launcher: `wslg.exe` (no console window, `wsl.exe` fallback), folder

@@ -71,7 +71,8 @@ make deps-audit   # ocdeps audit
 open-coDEV/
 ├── install.sh                  # bootstrap: flags, merge, shell, skills, MCP
 ├── extensions.txt              # base extensions
-├── settings.template.json      # base settings (deep merge)
+├── settings.template.json      # base settings (deep merge, template wins)
+├── settings.defaults.json      # defaults applied only when the user has no value
 ├── keybindings.json
 ├── Makefile
 ├── LICENSE

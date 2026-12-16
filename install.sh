@@ -1139,7 +1139,7 @@ fi
 # ---------- 6/9 settings (deep merge) ----------
 step "6/9  Settings (deep merge)"
 if ((DRY_RUN)); then
-  info "    ~ would merge settings.template.json + packs: $LANGS_CSV"
+  info "    ~ would merge settings.template.json + packs: $LANGS_CSV (+ settings.defaults.json if unset)"
 else
   mkdir -p "$USER_DIR"
   if [[ -f "$USER_DIR/settings.json" ]]; then
@@ -1151,6 +1151,7 @@ else
     [[ -n "$path" ]] && PACK_SETTINGS+=("$path")
   done < <(python3 "$SCRIPT_DIR/scripts/lang.py" settings --only-lang "$LANGS_CSV")
   python3 "$SCRIPT_DIR/scripts/merge_settings.py" \
+    --defaults "$SCRIPT_DIR/settings.defaults.json" \
     "$USER_DIR/settings.json" \
     "$SCRIPT_DIR/settings.template.json" \
     "${PACK_SETTINGS[@]}"

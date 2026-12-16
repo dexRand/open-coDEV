@@ -77,6 +77,7 @@ json_files = (
     + glob.glob("languages/*/settings.json")
     + [
         "settings.template.json",
+        "settings.defaults.json",
         "skills/catalog.json",
         "mcp/catalog.json",
         "local-extension/opencode-chat/package.json",
@@ -902,6 +903,28 @@ else
 fi
 OPEN_CODEV_WSL=0 python3 scripts/doctor.py --no-network --json >"$TMP_HOME/nowsl.json" || true
 python3 -c 'import json,sys; assert "wsl" not in {c["name"] for c in json.load(open(sys.argv[1]))["checks"]}' "$TMP_HOME/nowsl.json"
+
+echo "==> settings defaults"
+SET_DIR="$TMP_HOME/settings-defaults"
+mkdir -p "$SET_DIR"
+python3 scripts/merge_settings.py --defaults settings.defaults.json \
+  "$SET_DIR/new.json" settings.template.json >/dev/null
+printf '{"workbench.colorTheme": "Default Light Modern", "telemetry.telemetryLevel": "all"}\n' \
+  > "$SET_DIR/user.json"
+python3 scripts/merge_settings.py --defaults settings.defaults.json \
+  "$SET_DIR/user.json" settings.template.json >/dev/null
+python3 - "$SET_DIR" <<'PY'
+import json
+import sys
+
+root = sys.argv[1]
+new = json.load(open(f"{root}/new.json", encoding="utf-8"))
+user = json.load(open(f"{root}/user.json", encoding="utf-8"))
+assert new["workbench.colorTheme"] == "Default Dark Modern", new
+assert user["workbench.colorTheme"] == "Default Light Modern", "user theme overwritten"
+assert user["telemetry.telemetryLevel"] == "off", "template must still win"
+print("    settings defaults OK")
+PY
 
 echo "==> OpenCode version"
 OC_BIN="$TMP_HOME/ocbin"

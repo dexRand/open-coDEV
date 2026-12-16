@@ -173,6 +173,8 @@ distro package is not used.
 - OpenCode keybindings
 - C and Python snippets
 - `telemetry.telemetryLevel: "off"`, `chat.disableAIFeatures: true`
+- dark theme (`Default Dark Modern`) only if you have not chosen a theme
+  (`settings.defaults.json`; your choice is kept on every re-install)
 - local extensions:
   - `local.opencode-chat` — web UI in the right sidebar, MCP on/off, stop server
   - `local.opencode-add-to-chat` — selection → chat + C/Python CodeLens
