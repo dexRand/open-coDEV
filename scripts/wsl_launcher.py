@@ -168,14 +168,14 @@ def to_linux(path: str) -> Path:
     return Path(proc.stdout.strip())
 
 
+LOCALAPPDATA_QUERY = (
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+    "[Environment]::GetFolderPath('LocalApplicationData')"
+)
+
+
 def windows_dest() -> tuple[str, Path]:
-    out = run_powershell(
-        [
-            "-Command",
-            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
-            "[Environment]::GetFolderPath('LocalApplicationData')",
-        ]
-    )
+    out = run_powershell(["-Command", LOCALAPPDATA_QUERY])
     lines = [line.strip() for line in out.splitlines() if line.strip()]
     if not lines:
         raise RuntimeError("could not read %LOCALAPPDATA% from Windows")
