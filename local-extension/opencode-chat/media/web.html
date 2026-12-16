@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; frame-src http://127.0.0.1:* http://localhost:* https:; style-src {{cspSource}} 'unsafe-inline'; script-src 'nonce-{{nonce}}';"
+    />
+    <link rel="stylesheet" href="{{cssUri}}" />
+    <title>OpenCode</title>
+  </head>
+  <body>
+    <header class="bar">
+      <span class="dot" id="dot"></span>
+      <span class="title">OpenCode</span>
+      <span class="status" id="status">starting…</span>
+      <button id="mcp" class="mcp off" title="Turn all MCPs on/off">MCP: off</button>
+      <button id="server" class="server" title="Stop the OpenCode server (free everything)">Srv off</button>
+      <button id="reload" title="Ricarica UI">↻</button>
+      <button id="tab" title="Apri in una scheda editor">⧉</button>
+    </header>
+    <iframe
+      id="frame"
+      title="OpenCode"
+      allow="clipboard-read; clipboard-write; fullscreen"
+    ></iframe>
+    <div class="stopped" id="stopped" hidden>
+      <div>OpenCode server stopped</div>
+      <div class="hint">Press ↻ to restart it.</div>
+    </div>
+    <script nonce="{{nonce}}" src="{{jsUri}}"></script>
+  </body>
+</html>

@@ -1,0 +1,154 @@
+# Changelog
+
+All notable changes to open-coDEV are documented here.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Changed
+
+- CI now runs a container matrix for Debian (`debian:bookworm`) and Fedora
+  (`fedora:latest`) in addition to Ubuntu.
+
+### Planned
+
+- WSL Windows smoke test (launcher generation is implemented; Windows is out of current scope)
+
+## [0.3.0] - 2026-12-16
+
+### Added
+
+- `local.open-codev-shop`: Shop webview with Languages/MCP/Skills tabs, search,
+  refresh, loading/empty/error states, and a local-only CSP.
+- Shop Languages actions: install/repair extensions plus pack settings/snippets,
+  remove only unchanged managed values, and create C/Python projects.
+- Shop MCP actions: enable/repair/disable via `install.sh --mcp-only`, runtime
+  status from `opencode mcp list`, prerequisite/token prompts, and secret input
+  through `secrets.py set --stdin`.
+- Shop Skills actions: status from `skills.lock.json`, install/repair from the
+  pinned catalog, remove via `install_skills.py remove`, and catalog audit/notes.
+- `install_skills.py remove` removes only lock-listed directories and keeps
+  user-added skills; shop skill catalogs now include `autoinvoke` and `note`.
+- Complete Shop test/config coverage (`make test`) and manual smoke-test
+  checklist in `docs/SHOP.md`.
+- `mcp_smoke.py` / `ocsmoke` / `make smoke`: harmless tool-level smoke tests for
+  configured MCP servers, with `--only`, `--no-network`, `--json`, clear skip
+  reasons, token masking, and no raw payload output.
+- Browser MCP wrapper now passes `--browser chromium` for the Playwright-managed
+  browser instead of relying on system Chrome; browser smoke test navigates a
+  local `data:` page, snapshots it, and closes it.
+- `ocupdate` / `scripts/update.py`: self-update with dirty-tree guard, fetch and
+  ff-only pull, `--check`, `--dry-run`, `--force`, and rerun of `install.sh` using
+  flags saved in `~/.config/opencode/install.args`. Never pushes or force-resets.
+- `install.sh` records reusable flags in `~/.config/opencode/install.args`
+  (excluding one-shot `--replace-secrets`).
+- `install.sh --mcp-only`, `install_mcp.py list --json`, and
+  `secrets.py set --stdin`.
+- `scripts/apply_lang.py`: single-pack settings/snippet apply, check, and remove
+  with backups and user-change preservation.
+- `scripts/shop_catalog.py`: deterministic Shop catalogs generated from the
+  language, MCP, and skill manifests, with `--check` drift detection.
+- `ocdoctor --prune-backups N`: keeps the newest N installer-generated backups
+  per file, with `--dry-run`; only known `*.bak.<timestamp>` files are touched.
+- `--with-system-deps`: opt-in guided installation of gcc/clang/gdb/make/uv
+  with a distro-specific command, explicit confirmation before `sudo`, and
+  no `sudo` in `--non-interactive` or `--dry-run`.
+- `--with-wsl-launcher`: generates a Windows `.cmd` launcher and a PowerShell
+  shortcut script for Code - OSS/VSCodium inside WSL, plus a README. It does not
+  install anything natively on Windows. Static-tested; a real Windows run is
+  still pending.
+- `install.sh --uninstall`: removes shell blocks, local extensions, managed MCP
+  entries, wrappers, commands, and installed skills; keeps secrets, user
+  settings, projects, and backups by default. `--remove-extensions` also removes
+  marketplace extensions; `--purge` also removes `secrets.env` and the
+  user-space dependency tree.
+- `ocdoctor` / `scripts/doctor.py`: health check for OpenCode, config and
+  guardrails, `secrets.env` permissions, chat service, MCP handshakes, GitHub
+  token (verified without printing it), user-space dependencies, local
+  extensions, skills, and the C/Python toolchain. Supports `--json`,
+  `--strict`, and `--no-network`.
+
+## [0.2.0] - 2026-12-04
+
+### Added
+
+- MCP catalog (`mcp/catalog.json`) and manager (`scripts/install_mcp.py`) with
+  `--with-mcp`, `--without-mcp`, `--only-mcp`, `--list-mcp`, and
+  `--non-interactive`.
+- Servers with missing prerequisites are written as `disabled: true` instead of
+  failing the install.
+- MCP wrappers for filesystem, GitHub, Kubernetes, and Chrome DevTools, with
+  secrets loaded from `secrets.env`.
+- Filesystem policy: writable workspace + `/tmp` + `OPENCODE_MCP_FS_DIRS`;
+  read-only `/etc`, `/var/log`, `/usr`, `/var/lib`.
+- Runtime MCP toggle: `/mcps` in the web UI, an `MCP: on/off` button in the
+  chat toolbar, `Ctrl+Alt+M` and command-palette actions in the VS Code chat,
+  and `ocmcp off|on|status|toggle` for the background service.
+- `Srv off` toolbar button and `OpenCode: Stop Server` command stop the chat's
+  `opencode serve` process entirely; `↻` restarts it.
+- `scripts/mcp-toggle.sh` and `scripts/install_mcp.py` in the test/CI suite.
+- Automatic user-space dependencies for selected MCPs: Node LTS, kubectl stable,
+  and Playwright browser, with SHA256 verification and no sudo.
+- `ocdeps status|check|update|audit` with `deps.lock.json`; Playwright MCP
+  pinned in `versions.env`; OSV audit for Playwright npm packages.
+- `browser` MCP switched to Playwright (Chromium/Firefox/WebKit) instead of
+  system Chrome; `--browser` selects the engine.
+- `--no-deps` to skip dependency installation.
+- `docs/DEPENDENCIES.md`, `make deps-*`, `ocdeps check --strict`, and a systemd
+  timer example for explicit, auditable updates.
+- `chrome-devtools` legacy cleanup and opt-in `browser` MCP.
+- 30 skills and language-pack tests unchanged; MCP tests added.
+
+### Fixed
+
+- JSONC parsing now tolerates trailing commas, so `~/.code-index/config.jsonc`
+  (jCodeMunch) can be updated without corrupting the file.
+- MCP token prompts are visible by default (with a masked preview after save);
+  `--hide-secrets` restores hidden input; `--replace-secrets` re-prompts over an
+  existing token even when a token is already saved (and no longer depends on
+  Docker being ready).
+- GitHub tokens are verified against the GitHub API, the authenticated login is
+  printed, and rejected tokens are configured `disabled`. No username prompt is
+  needed.
+- GitHub MCP uses `protocol: "legacy"` to avoid duplicate initialize errors.
+- `ocsecrets` command to list, check, set, and unset entries in
+  `~/.config/opencode/secrets.env` with visible or hidden input and mode 600.
+
+### Changed
+
+- READMEs are now short entry points; technical documentation lives in `docs/`
+  (`INSTALL`, `ARCHITECTURE`, `LANGUAGES`, `OPENCODE`, `MCP`, `DEPENDENCIES`,
+  `PRIVACY`, `TROUBLESHOOTING`, `DEVELOPMENT`, `ROADMAP`).
+- Simplified the banner: wordmark and terminal mark only, no taglines/chips.
+- Removed the telemetry badge and telemetry marketing lines from the READMEs.
+- Scripts, installers, catalogs, and extension code/messages are now in English;
+  the Italian README and internal plans remain Italian.
+- `--non-interactive` is meaningful again: it skips MCP token prompts.
+- MCP config is merged with backup and tracked in `mcp-managed.json`.
+
+## [0.1.0] - 2026-12-04
+
+### Added
+
+- Multi-distro `install.sh` with `--with-lang`, `--without-lang`,
+  `--only-lang`, `--with-skill`, `--without-skill`, `--only-skill`,
+  `--shell`, `--dry-run`, and `--skip-*` flags.
+- C language pack: clangd, CodeLLDB, snippets, template, CodeLens.
+- Python language pack: `uv init` workflow, Ruff, BasedPyright, Even Better
+  TOML, project-local `debugpy` debugger, no Pylance/`ms-python.python`.
+- `scripts/new-project.sh` for C and Python projects.
+- 30 pinned OpenCode skills with `skills.lock.json`; `caveman` and `ponytail`
+  are opt-in at invocation time (`opencode/autoinvoke: false`); `impeccable`
+  ships guidelines only.
+- `secrets.env` handling (mode 600) and idempotent bash/zsh/fish loaders, with
+  `bash -n`/`zsh -n`/`fish -n` validation before installation.
+- OpenCode guardrails, `auto` agent, hard-deny policies, and `/permissions`
+  commands.
+- Deep settings merge with timestamped backups.
+- Local extensions: OpenCode web UI, add-to-chat/CodeLens, Python debug adapter.
+- Bilingual documentation (`README.md`, `README.it.md`), banner, badges,
+  `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE`, `Makefile`, `scripts/test.sh`,
+  and GitHub Actions CI.
+- `docs/` technical documentation: installation, architecture, languages,
+  OpenCode, MCP, dependencies, privacy, troubleshooting, development, roadmap.
+  READMEs are now concise entry points.

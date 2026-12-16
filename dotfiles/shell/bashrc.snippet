@@ -1,0 +1,28 @@
+# >>> open-coDEV >>>
+# Block managed by install.sh: replaced on every update.
+# Colors and prompt only for interactive shells.
+case $- in
+  *i*)
+    alias ls='ls --color=auto'
+    alias grep='grep --color=auto'
+    alias ll='ls -alF --color=auto'
+    alias la='ls -A --color=auto'
+    alias ocmcp='$HOME/.config/opencode/bin/mcp-toggle.sh'
+    alias ocdeps='$HOME/.config/opencode/bin/ocdeps'
+    alias ocsecrets='$HOME/.config/opencode/bin/ocsecrets'
+    alias ocdoctor='$HOME/.config/opencode/bin/ocdoctor'
+    alias ocsmoke='$HOME/.config/opencode/bin/ocsmoke'
+    alias ocupdate='$HOME/.config/opencode/bin/ocupdate'
+    if command -v dircolors >/dev/null 2>&1; then
+      eval "$(dircolors -b)"
+    fi
+    PS1='\[\e[1;32m\]\u@\h\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\$ '
+    # OpenCode secrets: ~/.config/opencode/secrets.env (chmod 600).
+    if [ -f "$HOME/.config/opencode/secrets.env" ]; then
+      set -a
+      . "$HOME/.config/opencode/secrets.env"
+      set +a
+    fi
+    ;;
+esac
+# <<< open-coDEV <<<

@@ -1,0 +1,22 @@
+# >>> open-coDEV >>>
+# Block managed by install.sh: replaced on every update.
+if [[ -o interactive ]]; then
+  alias ls='ls --color=auto'
+  alias grep='grep --color=auto'
+  alias ll='ls -alF --color=auto'
+  alias la='ls -A --color=auto'
+  alias ocmcp='$HOME/.config/opencode/bin/mcp-toggle.sh'
+  alias ocdeps='$HOME/.config/opencode/bin/ocdeps'
+  alias ocsecrets='$HOME/.config/opencode/bin/ocsecrets'
+  alias ocdoctor='$HOME/.config/opencode/bin/ocdoctor'
+  alias ocsmoke='$HOME/.config/opencode/bin/ocsmoke'
+  alias ocupdate='$HOME/.config/opencode/bin/ocupdate'
+
+  # OpenCode secrets: ~/.config/opencode/secrets.env (chmod 600).
+  if [[ -f "$HOME/.config/opencode/secrets.env" ]]; then
+    set -a
+    source "$HOME/.config/opencode/secrets.env"
+    set +a
+  fi
+fi
+# <<< open-coDEV <<<

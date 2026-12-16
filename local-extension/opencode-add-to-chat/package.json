@@ -1,0 +1,30 @@
+{
+  "name": "opencode-add-to-chat",
+  "displayName": "OpenCode: Add to Chat",
+  "description": "Selection to local OpenCode Chat and Run/Debug CodeLens for C and Python.",
+  "version": "0.0.1",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "opencodeAddToChat.send",
+        "title": "OpenCode: Send Selection to Chat"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "opencodeAddToChat.send",
+          "when": "editorHasSelection",
+          "group": "navigation@1"
+        }
+      ]
+    }
+  }
+}

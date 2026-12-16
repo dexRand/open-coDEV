@@ -1,0 +1,15 @@
+{
+  "id": "python",
+  "name": "Python",
+  "description": "uv, Ruff, and BasedPyright. Project-local debugpy debugger, no Pylance.",
+  "default": true,
+  "extensions": [
+    "charliermarsh.ruff",
+    "detachhead.basedpyright",
+    "tamasfe.even-better-toml"
+  ],
+  "settings": "settings.json",
+  "snippets": ["snippets/python.json"],
+  "template": "template",
+  "prerequisites": ["uv"]
+}

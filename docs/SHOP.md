@@ -1,0 +1,141 @@
+# open-coDEV Shop
+
+Status: complete for catalog, Languages, MCP, and Skills tabs. Automated checks
+cover catalogs, CLI helpers, the webview contract, and CSP; the manual editor
+smoke test is below.
+
+## Open it
+
+- activity bar → **open-coDEV** → **Shop**
+- command palette → `open-coDEV: Open Shop`
+
+## What it shows
+
+Three tabs generated from the repository manifests:
+
+- **Languages** — C, Python, optional Java; extensions, snippets, templates,
+  and prerequisites.
+- **MCP** — browser, context7, filesystem, github, jcodemunch, kubernetes,
+  proxmox; requirements and secrets.
+- **Skills** — pinned catalog entries, repo, commit, and license.
+
+Search filters the current tab. The refresh button reloads the catalog.
+
+## Languages actions
+
+Each language card shows one of:
+
+- **Installed** — extensions, managed settings, and snippets are present
+- **Partial** — extensions are present but settings/snippets are missing or changed
+- **Not installed** — at least one extension is missing
+
+Actions:
+
+- **Install / Repair** — installs missing extensions through VS Code, then applies
+  the pack settings and snippets with `scripts/apply_lang.py`.
+- **Remove** — uninstalls the pack extensions and removes only settings/snippets
+  that still match the pack; modified values and snippets are kept. Projects are
+  never deleted.
+- **Create project** — asks for a folder and name, then runs
+  `scripts/new-project.sh`. C and Python have templates; Java does not.
+
+The extension finds the repo automatically from the workspace or
+`~/open-coDEV`. Set `openCodev.repoPath` if the repo is elsewhere.
+
+## MCP actions
+
+Each MCP card shows type, prerequisites, missing items, secrets, and runtime
+status:
+
+- **Connected** — `opencode mcp list` reports the server connected
+- **Disabled** — configured but missing a prerequisite or rejected token
+- **Available** — not configured yet
+- **Configured** — configured, runtime status not available
+- **Error** — runtime reports an error
+
+Actions:
+
+- **Enable / Repair** — if a required token is missing (or was rejected), asks
+  for it with a password input and saves it through `scripts/secrets.py set
+  NAME --stdin`; then runs `./install.sh --mcp-only --with-mcp <id>
+  --non-interactive`. Missing prerequisites still write the server with
+  `disabled: true` and a clear reason.
+- **Disable** — runs `./install.sh --mcp-only --without-mcp <id>
+  --non-interactive`.
+- **Set token / Set API key** — updates a required token or optional Context7
+  key through the secrets helper. Values are never printed or sent to the
+  webview.
+
+MCP config changes require a chat server restart (`Srv off`, then `↻`) to be
+loaded by the running server.
+
+## Skills actions
+
+Skills come from `skills/catalog.json` and the installed state comes from
+`~/.config/opencode/skills.lock.json`:
+
+- **Installed** — lock entries exist and their skill directories are present
+- **Partial** — lock entries exist but some directories are missing
+- **Not installed** — no lock entries for this catalog entry
+- **External opt-in** — external CLI/Python skills not installed by this helper
+  (no install/remove actions)
+
+Actions:
+
+- **Install / Repair** — runs `scripts/install_skills.py install --ids <id>
+  --strict` with the pinned catalog commit. The script copies files only, skips
+  `scripts/`, `bin/`, `hooks/`, and strips executable bits.
+- **Remove** — runs `scripts/install_skills.py remove --ids <id>`; only skill
+  directories listed in the lock for that catalog entry are removed. User-added
+  skills are untouched.
+
+Cards show the pinned commit, license, installed skill count, `Auto-invoke: off`
+when set, and catalog notes (audit/telemetry warnings for external entries).
+
+## Catalogs
+
+```bash
+python3 scripts/shop_catalog.py          # regenerate
+python3 scripts/shop_catalog.py --check  # fail on drift
+```
+
+Do not edit `local-extension/open-codev-shop/catalog/*.json` by hand.
+
+## Security
+
+- CSP `default-src 'none'`; scripts use a nonce.
+- No remote resources and no network calls from the webview.
+- The webview only reads bundled catalog JSON; it does not receive secrets.
+- Actions run local repo scripts. Extension install/uninstall uses the normal VS
+  Code extension API and marketplace.
+
+## Tests
+
+```bash
+make test
+```
+
+Shop coverage includes:
+
+- catalog drift (`shop_catalog.py --check`), duplicate ids, missing manifests
+- `apply_lang.py` apply/check/remove and preservation of modified values
+- `install_skills.py remove` dry-run/real and user-added skills
+- `install.sh --mcp-only --dry-run`, `install_mcp.py list --json`,
+  `secrets.py set --stdin`
+- `node --check` for extension/webview JS, package JSON contributions, CSP and
+  no-remote-resource checks
+
+## Manual smoke test
+
+After `./install.sh` and a full window reload:
+
+1. open **open-coDEV** in the activity bar → **Shop**
+2. **Languages**: check status; Create project (C and Python); Repair/Remove
+3. **MCP**: Enable/Disable; Kubernetes should stay disabled with a kubeconfig
+   reason; set a token through the password prompt; restart the chat server and
+   check runtime status
+4. **Skills**: Install/Remove a skill; confirm a user-added skill directory is
+   untouched; external entries have no action buttons
+5. confirm the webview makes no external requests and shows no secret values
+
+Screenshots are not stored in the repo yet.

@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "note": "Commits pinned on 2026-12-04. Update with: git ls-remote https://github.com/<repo>.git HEAD",
+  "skills": [
+    {
+      "id": "find-skills",
+      "name": "find-skills",
+      "description": "Find and install skills from the skills.sh catalog.",
+      "default": true,
+      "kind": "skill",
+      "repo": "vercel-labs/skills",
+      "ref": "main",
+      "commit": "71e158fd4abf3aa2f1c9d51d06e83d74a1cfa862",
+      "path": "skills/find-skills",
+      "license": "MIT"
+    },
+    {
+      "id": "agent-skills",
+      "name": "addyosmani agent-skills",
+      "description": "Pack of 26 engineering skills (including interview-me).",
+      "default": true,
+      "kind": "pack",
+      "repo": "addyosmani/agent-skills",
+      "ref": "main",
+      "commit": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+      "path": "skills",
+      "license": "MIT"
+    },
+    {
+      "id": "caveman",
+      "name": "caveman",
+      "description": "Ultra-concise answers and code. Skill only, no proxy.",
+      "default": true,
+      "kind": "skill",
+      "repo": "JuliusBrussee/caveman",
+      "ref": "main",
+      "commit": "41d4d9afb04a62a4ced3285326998b44895493b1",
+      "path": "skills/caveman",
+      "license": "Apache-2.0",
+      "autoinvoke": false
+    },
+    {
+      "id": "ponytail",
+      "name": "ponytail",
+      "description": "The lazy senior dev: less code, less debt. Skill only.",
+      "default": true,
+      "kind": "skill",
+      "repo": "DietrichGebert/ponytail",
+      "ref": "main",
+      "commit": "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10",
+      "path": "skills/ponytail",
+      "license": "MIT",
+      "autoinvoke": false
+    },
+    {
+      "id": "impeccable",
+      "name": "impeccable",
+      "description": "UI direction and critique. Guidelines only: engine/scripts excluded.",
+      "default": true,
+      "kind": "skill",
+      "repo": "pbakaus/impeccable",
+      "ref": "main",
+      "commit": "7d273a03d10623200a970bd782fdf0b9b7607469",
+      "path": ".opencode/skills/impeccable",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "modern-web",
+      "name": "modern-web-guidance",
+      "description": "Google Chrome modern web guidance. Opt-in: requires Node.",
+      "default": false,
+      "kind": "cli",
+      "repo": "GoogleChrome/modern-web-guidance-src",
+      "ref": "main",
+      "commit": "",
+      "path": "",
+      "license": "Apache-2.0",
+      "note": "Not installed by this installer: use the official CLI and disable telemetry."
+    },
+    {
+      "id": "search-skills",
+      "name": "search-skills",
+      "description": "Multi-source search (opt-in, Python dependencies).",
+      "default": false,
+      "kind": "external",
+      "repo": "blessonism/search-skills",
+      "ref": "main",
+      "commit": "",
+      "path": "",
+      "license": "UNKNOWN",
+      "note": "Opt-in: check license/dependencies before installing."
+    }
+  ]
+}

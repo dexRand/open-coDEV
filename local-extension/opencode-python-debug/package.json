@@ -1,0 +1,120 @@
+{
+  "name": "opencode-python-debug",
+  "displayName": "OpenCode Python Debug (uv)",
+  "description": "Debug Python with the project debugpy (.venv), without ms-python.python or Pylance.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Debuggers"],
+  "activationEvents": [
+    "onDebug:open-codev-python",
+    "onDebugInitialConfigurations",
+    "onDebugDynamicConfigurations:open-codev-python"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "debuggers": [
+      {
+        "type": "open-codev-python",
+        "label": "Python (debugpy / uv)",
+        "languages": ["python"],
+        "configurationAttributes": {
+          "launch": {
+            "required": [],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "File Python da avviare.",
+                "default": "${file}"
+              },
+              "module": {
+                "type": "string",
+                "description": "Modulo da avviare con python -m (alternativo a program).",
+                "default": ""
+              },
+              "python": {
+                "type": "string",
+                "description": "Interprete Python (default: .venv/bin/python).",
+                "default": "${workspaceFolder}/.venv/bin/python"
+              },
+              "args": {
+                "type": "array",
+                "items": { "type": "string" },
+                "default": [],
+                "description": "Argomenti del programma."
+              },
+              "cwd": {
+                "type": "string",
+                "default": "${workspaceFolder}",
+                "description": "Directory di lavoro."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": { "type": "string" },
+                "default": {},
+                "description": "Variabili d'ambiente."
+              },
+              "console": {
+                "type": "string",
+                "enum": ["integratedTerminal", "internalConsole", "externalTerminal"],
+                "default": "integratedTerminal"
+              },
+              "justMyCode": {
+                "type": "boolean",
+                "default": true
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": false
+              },
+              "preLaunchTask": {
+                "type": "string",
+                "default": "Python: uv sync"
+              }
+            }
+          },
+          "attach": {
+            "required": ["port"],
+            "properties": {
+              "host": {
+                "type": "string",
+                "default": "127.0.0.1"
+              },
+              "port": {
+                "type": ["number", "string"],
+                "description": "Port on which debugpy is listening."
+              },
+              "pathMappings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "localRoot": { "type": "string" },
+                    "remoteRoot": { "type": "string" }
+                  }
+                },
+                "default": []
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "open-codev-python",
+            "request": "launch",
+            "name": "Python: debug (uv)",
+            "program": "${file}",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "python": "${workspaceFolder}/.venv/bin/python",
+            "preLaunchTask": "Python: uv sync",
+            "justMyCode": true
+          }
+        ]
+      }
+    ]
+  }
+}

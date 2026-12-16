@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "note": "MCP catalog managed by open-coDEV. No server is active by default.",
+  "servers": [
+    {
+      "id": "proxmox",
+      "name": "Proxmox",
+      "description": "Proxmox VMs and containers via proxmox-mcp-plus.",
+      "type": "local",
+      "default": false,
+      "requires": ["uvx", "proxmox-config"],
+      "secrets": [],
+      "telemetry": "none",
+      "note": "Uses ~/.config/proxmox-mcp-plus/config.json"
+    },
+    {
+      "id": "context7",
+      "name": "Context7",
+      "description": "Up-to-date documentation for libraries and frameworks.",
+      "type": "remote",
+      "default": false,
+      "requires": ["network"],
+      "secrets": ["CONTEXT7_API_KEY"],
+      "telemetry": "functional queries",
+      "note": "API key is optional: anonymous access works without one."
+    },
+    {
+      "id": "jcodemunch",
+      "name": "jCodeMunch",
+      "description": "Code indexing and semantic search.",
+      "type": "local",
+      "default": false,
+      "requires": ["uvx"],
+      "secrets": [],
+      "telemetry": "disabled",
+      "note": "share_savings=false, tokenizer_download=false in ~/.code-index/config.jsonc"
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "description": "GitHub API through the official MCP server in Docker.",
+      "type": "local",
+      "default": false,
+      "requires": ["docker", "docker-daemon", "secret:GITHUB_PERSONAL_ACCESS_TOKEN"],
+      "secrets": ["GITHUB_PERSONAL_ACCESS_TOKEN"],
+      "telemetry": "none",
+      "note": "Requires a GitHub token with the minimum required scopes."
+    },
+    {
+      "id": "filesystem",
+      "name": "Filesystem",
+      "description": "Read and write files with an allow-list of directories.",
+      "type": "local",
+      "default": false,
+      "requires": ["npx"],
+      "secrets": [],
+      "telemetry": "none",
+      "note": "Writable: workspace, /tmp, OPENCODE_MCP_FS_DIRS. Read-only: /etc, /var/log, /usr, /var/lib."
+    },
+    {
+      "id": "kubernetes",
+      "name": "Kubernetes",
+      "description": "Kubernetes clusters via kubectl.",
+      "type": "local",
+      "default": false,
+      "requires": ["npx", "kubectl", "kubeconfig"],
+      "secrets": ["KUBECONFIG"],
+      "telemetry": "none",
+      "note": "Uses KUBECONFIG or ~/.kube/config."
+    },
+    {
+      "id": "browser",
+      "name": "Browser",
+      "description": "Browser automation with Playwright (Chromium/Firefox/WebKit).",
+      "type": "local",
+      "default": false,
+      "requires": ["npx", "playwright-browser"],
+      "secrets": [],
+      "telemetry": "none",
+      "note": "No system Chrome: Playwright downloads the browser to ~/.cache/ms-playwright. Default Chromium; set OPENCODE_MCP_BROWSER=firefox for Firefox."
+    }
+  ]
+}

@@ -1,0 +1,1226 @@
+"use strict";
+
+const vscode = require("vscode");
+const { spawn } = require("child_process");
+const crypto = require("crypto");
+const fs = require("fs");
+const net = require("net");
+const os = require("os");
+const path = require("path");
+
+const VIEW_ID = "opencodeChat.view";
+const SESSION_KEY = "opencodeChat.sessionID";
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const enc = (value) => encodeURIComponent(value);
+
+function config() {
+  return vscode.workspace.getConfiguration("opencodeChat");
+}
+
+function basicAuth(password) {
+  if (!password) return {};
+  return {
+    Authorization:
+      "Basic " + Buffer.from("opencode:" + password).toString("base64"),
+  };
+}
+
+function secretsPath() {
+  const configured = String(config().get("server.envFile") || "").trim();
+  if (!configured) return "";
+  if (configured === "~") return os.homedir();
+  if (configured.startsWith("~/")) return path.join(os.homedir(), configured.slice(2));
+  return configured;
+}
+
+/* Load KEY=VALUE from secrets.env without logging values. */
+function loadSecrets() {
+  const file = secretsPath();
+  if (!file || !fs.existsSync(file)) return {};
+  const secrets = {};
+  let raw = "";
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch {
+    return {};
+  }
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const match = trimmed.match(
+      /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/
+    );
+    if (!match) continue;
+    let value = match[2].trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    value = value
+      .replace(/^~(?=\/|$)/, os.homedir())
+      .replace(/\$\{HOME\}|\$HOME/g, os.homedir());
+    value = value.replace(
+      /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g,
+      (_match, braced, bare) => process.env[braced || bare] || ""
+    );
+    secrets[match[1]] = value;
+  }
+  return secrets;
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+class ServerManager {
+  constructor(context, output) {
+    this.context = context;
+    this.output = output;
+    this.proc = null;
+    this.url = "";
+    this.password = "";
+    this.version = "";
+    this.starting = null;
+    this.onExit = null;
+    this.stopping = false;
+  }
+
+  log(message) {
+    this.output.appendLine(`[server] ${message}`);
+  }
+
+  async ensure() {
+    if (this.starting) return this.starting;
+    this.starting = this.startInternal().finally(() => {
+      this.starting = null;
+    });
+    return this.starting;
+  }
+
+  async startInternal() {
+    this.stopping = false;
+    const configuredUrl = String(config().get("server.url") || "").trim();
+    if (configuredUrl) {
+      this.url = configuredUrl.replace(/\/+$/, "");
+      this.password = String(config().get("server.password") || "");
+      await this.waitForHealth(8000);
+      return this;
+    }
+
+    if (this.url) {
+      try {
+        const response = await fetch(this.url + "/api/info", {
+          headers: this.headers(),
+        });
+        if (response.ok) return this;
+      } catch {
+        this.stop();
+      }
+    }
+
+    if (!config().get("server.autoStart")) {
+      throw new Error(
+        "Server OpenCode non avviato. Abilita opencodeChat.server.autoStart o imposta opencodeChat.server.url."
+      );
+    }
+
+    const port = Number(config().get("server.port") || 0) || (await freePort());
+    const password = crypto.randomBytes(24).toString("hex");
+    const command = String(config().get("server.command") || "opencode");
+    const cwd =
+      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || process.cwd();
+    const secrets = loadSecrets();
+    const secretCount = Object.keys(secrets).length;
+
+    this.log(
+      `starting: ${command} serve --port ${port} (cwd ${cwd}, secrets: ${secretCount})`
+    );
+    const proc = spawn(
+      command,
+      ["serve", "--port", String(port), "--hostname", "127.0.0.1"],
+      {
+        cwd,
+        env: { ...process.env, ...secrets, OPENCODE_SERVER_PASSWORD: password },
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+      }
+    );
+
+    this.proc = proc;
+    this.url = `http://127.0.0.1:${port}`;
+    this.password = password;
+
+    proc.stdout.on("data", (chunk) =>
+      this.log("stdout: " + String(chunk).trim())
+    );
+    proc.stderr.on("data", (chunk) =>
+      this.log("stderr: " + String(chunk).trim())
+    );
+    proc.on("error", (error) => this.log("spawn error: " + error.message));
+    proc.on("exit", (code, signal) => {
+      this.log(`exit code=${code} signal=${signal}`);
+      const wasCurrent = this.proc === proc;
+      if (wasCurrent) {
+        this.proc = null;
+        this.url = "";
+        this.password = "";
+        this.version = "";
+      }
+      if (wasCurrent && this.onExit && !this.stopping) {
+        this.onExit(code, signal);
+      }
+    });
+
+    await this.waitForHealth(45000);
+    this.log(`pronto: ${this.url} (OpenCode ${this.version || "?"})`);
+    return this;
+  }
+
+  async waitForHealth(timeoutMs) {
+    const started = Date.now();
+    let lastError = "";
+    while (Date.now() - started < timeoutMs) {
+      try {
+        const response = await fetch(this.url + "/api/info", {
+          headers: this.headers(),
+        });
+        if (response.ok) {
+          const info = await response.json();
+          this.version = String(info?.version || "");
+          return;
+        }
+        lastError = `HTTP ${response.status}`;
+      } catch (error) {
+        lastError = error.message;
+      }
+      await sleep(300);
+    }
+    throw new Error(
+      `OpenCode non risponde (${lastError}). Controlla il comando opencodeChat.server.command.`
+    );
+  }
+
+  headers(extra) {
+    return { ...basicAuth(this.password), ...(extra || {}) };
+  }
+
+  async request(pathname, options = {}) {
+    await this.ensure();
+    return fetch(this.url + pathname, {
+      ...options,
+      headers: this.headers(options.headers),
+    });
+  }
+
+  async json(pathname, options = {}) {
+    const response = await this.request(pathname, options);
+    if (!response.ok) {
+      let detail = "";
+      try {
+        detail = (await response.text()).slice(0, 500);
+      } catch {}
+      throw new Error(`HTTP ${response.status}${detail ? ": " + detail : ""}`);
+    }
+    if (response.status === 204) return null;
+    const text = await response.text();
+    return text ? JSON.parse(text) : null;
+  }
+
+  stop() {
+    this.stopping = true;
+    const proc = this.proc;
+    this.proc = null;
+    this.url = "";
+    this.password = "";
+    this.version = "";
+    if (!proc) return;
+    try {
+      if (process.platform !== "win32") process.kill(-proc.pid, "SIGTERM");
+      else proc.kill("SIGTERM");
+    } catch {
+      try {
+        proc.kill("SIGTERM");
+      } catch {}
+    }
+  }
+}
+
+class EventStream {
+  constructor(server, onEvent, onError) {
+    this.server = server;
+    this.onEvent = onEvent;
+    this.onError = onError;
+    this.controller = null;
+    this.timer = null;
+    this.running = false;
+  }
+
+  start() {
+    this.stop();
+    this.running = true;
+    this.controller = new AbortController();
+    this.connect().catch((error) => {
+      if (this.running) this.onError(error);
+    });
+  }
+
+  async connect() {
+    const response = await this.server.request("/api/event", {
+      headers: { Accept: "text/event-stream" },
+      signal: this.controller.signal,
+    });
+    if (!response.ok || !response.body) {
+      throw new Error(`SSE HTTP ${response.status}`);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (this.running) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let index;
+        while ((index = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, index).replace(/\r$/, "");
+          buffer = buffer.slice(index + 1);
+          if (!line.startsWith("data:")) continue;
+          const data = line.slice(5).trim();
+          if (!data) continue;
+          try {
+            this.onEvent(JSON.parse(data));
+          } catch {}
+        }
+      }
+    } catch (error) {
+      if (this.running && !this.controller.signal.aborted) {
+        this.onError(error);
+      }
+    }
+    if (this.running) {
+      this.timer = setTimeout(() => this.start(), 2500);
+    }
+  }
+
+  stop() {
+    this.running = false;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (this.controller) {
+      this.controller.abort();
+      this.controller = null;
+    }
+  }
+}
+
+class ChatProvider {
+  constructor(context, server, output) {
+    this.context = context;
+    this.server = server;
+    this.output = output;
+    this.view = null;
+    this.sessionID = String(context.workspaceState.get(SESSION_KEY) || "");
+    this.running = false;
+    this.queue = [];
+    this.events = null;
+    this.ready = null;
+    this.permissionTimer = null;
+    this.webUrl = "";
+    this.webSentUrl = "";
+    this.serverStopped = false;
+  }
+
+  mode() {
+    return config().get("ui") === "native" ? "native" : "web";
+  }
+
+  resolveWebviewView(view) {
+    this.view = view;
+    this.webSentUrl = "";
+    view.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [
+        vscode.Uri.joinPath(this.context.extensionUri, "media"),
+      ],
+    };
+    view.webview.html = this.html(view.webview, this.mode());
+    view.webview.onDidReceiveMessage(
+      (message) => this.onMessage(message),
+      null,
+      this.context.subscriptions
+    );
+    view.onDidDispose(() => {
+      this.view = null;
+    });
+    if (this.mode() === "native") this.postAppearance();
+  }
+
+  resetView() {
+    if (!this.view) return;
+    this.webUrl = "";
+    this.webSentUrl = "";
+    if (this.mode() === "web") {
+      this.events?.stop();
+      this.events = null;
+    }
+    this.view.webview.html = this.html(this.view.webview, this.mode());
+    if (this.mode() === "native") this.postAppearance();
+  }
+
+  html(webview, mode) {
+    const media = vscode.Uri.joinPath(this.context.extensionUri, "media");
+    const nonce = crypto.randomBytes(24).toString("base64");
+    const base = mode === "web" ? "web" : "chat";
+    const css = webview.asWebviewUri(vscode.Uri.joinPath(media, `${base}.css`));
+    const js = webview.asWebviewUri(vscode.Uri.joinPath(media, `${base}.js`));
+    const template = fs.readFileSync(
+      vscode.Uri.joinPath(media, `${base}.html`).fsPath,
+      "utf8"
+    );
+    return template
+      .replaceAll("{{cspSource}}", webview.cspSource)
+      .replaceAll("{{nonce}}", nonce)
+      .replaceAll("{{cssUri}}", css.toString())
+      .replaceAll("{{jsUri}}", js.toString());
+  }
+
+  post(type, payload = {}) {
+    this.view?.webview.postMessage({ type, ...payload });
+  }
+
+  postAppearance() {
+    this.post("appearance", {
+      theme: config().get("theme") || "auto",
+      fontFamily: String(config().get("fontFamily") || ""),
+      fontSize: Number(config().get("fontSize") || 13),
+      delivery: config().get("delivery") || "queue",
+    });
+  }
+
+  postStatus(state, detail = "") {
+    this.post("status", { state, detail });
+  }
+
+  async reveal() {
+    await vscode.commands.executeCommand(`${VIEW_ID}.focus`);
+    if (this.mode() === "web") await this.ensureWeb(false);
+    else await this.ensureReady();
+  }
+
+  ensureReady() {
+    if (!this.ready) {
+      this.ready = this.ensureReadyInternal().finally(() => {
+        this.ready = null;
+      });
+    }
+    return this.ready;
+  }
+
+  async ensureReadyInternal() {
+    try {
+      this.serverStopped = false;
+      this.postStatus("starting");
+      await this.server.ensure();
+      this.startEvents();
+      await this.ensureSession();
+      await this.loadHistory();
+      await this.refreshInbox();
+      await this.refreshPermissions();
+      await this.refreshMcpState();
+      this.startPermissionPolling();
+      this.postStatus("connected");
+    } catch (error) {
+      this.output.appendLine(`[chat] ${error.stack || error.message}`);
+      this.postStatus("error", error.message);
+      throw error;
+    }
+  }
+
+  startEvents() {
+    if (this.events) return;
+    this.events = new EventStream(
+      this.server,
+      (event) => this.onEvent(event),
+      (error) => this.output.appendLine(`[sse] ${error.message}`)
+    );
+    this.events.start();
+  }
+
+  baseUrl() {
+    return this.server.url.replace(/\/+$/, "");
+  }
+
+  authToken() {
+    if (!this.server.password) return "";
+    return Buffer.from("opencode:" + this.server.password).toString("base64");
+  }
+
+  withAuth(url) {
+    const token = this.authToken();
+    if (!token) return url;
+    return url + (url.includes("?") ? "&" : "?") + "auth_token=" + enc(token);
+  }
+
+  serverKey() {
+    return Buffer.from(this.baseUrl())
+      .toString("base64")
+      .replace(/=+$/, "")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_");
+  }
+
+  buildBaseUrl() {
+    return this.withAuth(this.baseUrl() + "/");
+  }
+
+  buildSessionUrl(sessionID) {
+    return this.withAuth(
+      `${this.baseUrl()}/server/${this.serverKey()}/session/${enc(sessionID)}`
+    );
+  }
+
+  async ensureWeb(force) {
+    try {
+      this.serverStopped = false;
+      this.postStatus("starting", "starting server…");
+      await this.server.ensure();
+      await this.refreshMcpState();
+      let target;
+      if (!force && this.webUrl) {
+        target = this.webUrl;
+      } else if (this.webUrl) {
+        target = this.withAuth(this.webUrl.split("?")[0]);
+      } else if (config().get("startInSession") !== false) {
+        target = this.buildSessionUrl(await this.sessionForWeb());
+      } else {
+        target = this.buildBaseUrl();
+      }
+      this.webUrl = target;
+      if (!force && this.webSentUrl === target) {
+        this.postStatus("connected", "OpenCode");
+        return;
+      }
+      this.post("webUrl", { url: target });
+      this.webSentUrl = target;
+      this.postStatus("connected", "OpenCode");
+    } catch (error) {
+      this.output.appendLine(`[web] ${error.stack || error.message}`);
+      this.postStatus("error", error.message);
+      throw error;
+    }
+  }
+
+  async sessionForWeb() {
+    if (this.sessionID) {
+      try {
+        const response = await this.server.json(
+          `/api/session/${enc(this.sessionID)}`
+        );
+        if (response?.data?.id && this.sessionMatchesWorkspace(response.data)) {
+          return this.sessionID;
+        }
+      } catch {}
+    }
+    const id = await this.createSessionRaw();
+    this.sessionID = id;
+    await this.context.workspaceState.update(SESSION_KEY, id);
+    return id;
+  }
+
+  async newWebSession() {
+    const id = await this.createSessionRaw();
+    this.sessionID = id;
+    await this.context.workspaceState.update(SESSION_KEY, id);
+    this.webUrl = this.buildSessionUrl(id);
+    this.webSentUrl = "";
+    await this.ensureWeb(false);
+  }
+
+  async ensureSession() {
+    if (this.sessionID) {
+      try {
+        const response = await this.server.json(
+          `/api/session/${enc(this.sessionID)}`
+        );
+        const session = response?.data;
+        if (session?.id && this.sessionMatchesWorkspace(session)) {
+          this.setRunningFromSession(session);
+          return;
+        }
+      } catch {}
+      this.sessionID = "";
+    }
+    await this.createSession();
+  }
+
+  setRunningFromSession(session) {
+    const busy = session?.time?.busy || 0;
+    const idle = session?.time?.idle || 0;
+    this.running = Boolean(busy && busy > idle);
+    this.post("running", { value: this.running });
+  }
+
+  workspaceDirectory() {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    return folder ? folder.uri.fsPath : process.cwd();
+  }
+
+  sessionMatchesWorkspace(session) {
+    const current = this.workspaceDirectory();
+    const directory = session?.location?.directory;
+    if (!current) return true;
+    if (!directory) return false;
+    return path.resolve(directory) === path.resolve(current);
+  }
+
+  async createSessionRaw() {
+    const body = {};
+    const directory = this.workspaceDirectory();
+    if (directory) body.location = { directory };
+    const agent = String(config().get("agent") || "").trim();
+    if (agent) body.agent = agent;
+    const model = String(config().get("model") || "").trim();
+    if (model) {
+      const parts = model.split("/");
+      const providerID = parts.shift();
+      if (providerID && parts.length) {
+        body.model = { providerID, model: parts.join("/") };
+      }
+    }
+    const response = await this.server.json("/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const session = response?.data ?? response;
+    const id = String(session?.id || "");
+    if (!id) throw new Error("OpenCode did not create the session.");
+    return id;
+  }
+
+  async createSession() {
+    const id = await this.createSessionRaw();
+    this.sessionID = id;
+    await this.context.workspaceState.update(SESSION_KEY, id);
+    this.running = false;
+    this.queue = [];
+    this.post("history", { messages: [] });
+    this.post("running", { value: false });
+    this.post("queue", { items: [] });
+    this.post("permission", { items: [] });
+  }
+
+  async loadHistory() {
+    if (!this.sessionID) return;
+    const response = await this.server.json(
+      `/api/session/${enc(this.sessionID)}/message`
+    );
+    const rows = Array.isArray(response?.data) ? response.data : [];
+    const messages = [];
+    for (const row of rows.slice().reverse()) {
+      if (row.type === "user") {
+        messages.push({
+          id: row.id,
+          role: "user",
+          text: String(row.text || ""),
+        });
+      } else if (row.type === "assistant") {
+        const text = (row.content || [])
+          .filter((part) => part && part.type === "text")
+          .map((part) => String(part.text || ""))
+          .join("");
+        messages.push({
+          id: row.id,
+          role: "assistant",
+          text,
+          model: row.model,
+          cost: row.cost,
+        });
+      }
+    }
+    this.post("history", { messages });
+  }
+
+  async refreshInbox() {
+    if (!this.sessionID) return;
+    try {
+      const response = await this.server.json(
+        `/api/session/${enc(this.sessionID)}/inbox`
+      );
+      const rows = Array.isArray(response?.data) ? response.data : [];
+      this.queue = rows.map((row) => ({
+        id: String(row.id || row.inboxID || ""),
+        text: String(row.item?.payload?.text ?? row.text ?? ""),
+        delivery: String(row.delivery || row.item?.delivery || "queue"),
+      }));
+      this.post("queue", { items: this.queue });
+    } catch (error) {
+      this.output.appendLine(`[inbox] ${error.message}`);
+    }
+  }
+
+  startPermissionPolling() {
+    if (this.permissionTimer) return;
+    this.permissionTimer = setInterval(() => {
+      if (this.running) {
+        this.refreshPermissions().catch((error) =>
+          this.output.appendLine(`[permission] ${error.message}`)
+        );
+      }
+    }, 2500);
+  }
+
+  async refreshPermissions() {
+    if (!this.sessionID) return;
+    try {
+      const response = await this.server.json(
+        `/api/session/${enc(this.sessionID)}/permission`
+      );
+      const rows = Array.isArray(response?.data) ? response.data : [];
+      const items = rows.map((row) => ({
+        id: String(row.id || row.requestID || row.requestId || ""),
+        action: String(row.action || row.permission || "tool"),
+        resources: String(
+          row.resources || row.resource || row.path || row.directory || ""
+        ),
+      }));
+      this.post("permission", { items });
+    } catch (error) {
+      this.output.appendLine(`[permission] ${error.message}`);
+    }
+  }
+
+  async replyPermission(requestID, decision) {
+    if (!requestID) return;
+    await this.ensureReady();
+    await this.server.json(
+      `/api/session/${enc(this.sessionID)}/permission/${enc(requestID)}/reply`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision:
+            decision === "always" || decision === "reject" ? decision : "once",
+        }),
+      }
+    );
+    await this.refreshPermissions();
+  }
+
+  async onMessage(message) {
+    if (!message || typeof message.type !== "string") return;
+    try {
+      switch (message.type) {
+        case "ready":
+          if (this.mode() === "web") {
+            this.webSentUrl = "";
+            await this.ensureWeb(false);
+          } else {
+            this.postAppearance();
+            await this.ensureReady();
+          }
+          break;
+        case "reloadWeb":
+          await this.ensureWeb(true);
+          break;
+        case "openInTab":
+          await this.openInTab();
+          break;
+        case "send":
+          if (this.mode() === "native") {
+            await this.send(String(message.text || ""), message.delivery);
+          }
+          break;
+        case "stop":
+          if (this.mode() === "web") await this.stopWeb();
+          else await this.stop();
+          break;
+        case "newSession":
+          if (this.mode() === "web") {
+            await this.newWebSession();
+          } else {
+            await this.createSession();
+            await this.loadHistory();
+            this.postStatus("connected");
+          }
+          break;
+        case "restartServer":
+          await this.restart();
+          break;
+        case "cancelQueue":
+          if (this.mode() === "native") {
+            await this.cancelQueue(String(message.id || ""));
+          }
+          break;
+        case "permissionReply":
+          if (this.mode() === "native") {
+            await this.replyPermission(
+              String(message.id || ""),
+              String(message.decision || "once")
+            );
+          }
+          break;
+        case "mcpToggle":
+          await this.mcpToggle();
+          break;
+        case "stopServer":
+          await this.stopServer();
+          break;
+        case "retry":
+          if (this.mode() === "web") await this.ensureWeb(true);
+          else await this.ensureReady();
+          break;
+        default:
+          break;
+      }
+    } catch (error) {
+      this.output.appendLine(`[chat] ${error.stack || error.message}`);
+      this.post("error", { message: error.message });
+    }
+  }
+
+  async send(text, delivery) {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    await this.ensureReady();
+    this.post("userMessage", {
+      message: { id: "local-" + Date.now(), role: "user", text: trimmed },
+    });
+    const normalized = delivery === "steer" ? "steer" : "queue";
+    await this.server.json(`/api/session/${enc(this.sessionID)}/prompt`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: trimmed, delivery: normalized }),
+    });
+    await this.refreshInbox();
+  }
+
+  async stop() {
+    if (!this.sessionID) return;
+    await this.ensureReady();
+    await this.server.json(`/api/session/${enc(this.sessionID)}/interrupt`, {
+      method: "POST",
+    });
+  }
+
+  async stopWeb() {
+    await this.server.ensure();
+    let id = this.sessionID;
+    try {
+      const response = await this.server.json("/api/session?limit=50");
+      const rows = Array.isArray(response?.data) ? response.data : [];
+      const active = rows.find((session) => {
+        const busy = session?.time?.busy || 0;
+        const idle = session?.time?.idle || 0;
+        return busy && busy > idle;
+      });
+      if (active?.id) id = active.id;
+    } catch {}
+    if (!id) return;
+    await this.server.json(`/api/session/${enc(id)}/interrupt`, {
+      method: "POST",
+    });
+  }
+
+  async openInTab() {
+    await this.server.ensure();
+    const url = this.webUrl || this.buildBaseUrl();
+    try {
+      await vscode.commands.executeCommand("simpleBrowser.show", url);
+    } catch {
+      await vscode.env.openExternal(vscode.Uri.parse(url));
+    }
+  }
+
+  async cancelQueue(id) {
+    if (!this.sessionID || !id) return;
+    await this.server.json(
+      `/api/session/${enc(this.sessionID)}/inbox/${enc(id)}`,
+      { method: "DELETE" }
+    );
+    await this.refreshInbox();
+  }
+
+  async restart() {
+    this.postStatus("starting");
+    this.events?.stop();
+    this.events = null;
+    this.server.stop();
+    this.ready = null;
+    this.webUrl = "";
+    if (this.mode() === "web") await this.ensureWeb(true);
+    else await this.ensureReady();
+  }
+
+  onEvent(event) {
+    const data = event?.data || {};
+    const sessionID = data.sessionID || event?.sessionID;
+    if (sessionID && sessionID !== this.sessionID) return;
+
+    switch (event.type) {
+      case "session.execution.started":
+        this.running = true;
+        this.post("running", { value: true });
+        this.refreshPermissions().catch(() => {});
+        break;
+      case "session.execution.succeeded":
+      case "session.execution.failed":
+        this.running = false;
+        this.post("running", { value: false });
+        this.post("permission", { items: [] });
+        this.refreshInbox().catch(() => {});
+        break;
+      case "session.text.started":
+        this.post("assistantStart", {
+          id: data.assistantMessageID || "assistant",
+        });
+        break;
+      case "session.text.delta":
+        this.post("delta", {
+          id: data.assistantMessageID || "assistant",
+          text: String(data.delta || ""),
+        });
+        break;
+      case "session.text.ended":
+        this.post("assistantEnd", {
+          id: data.assistantMessageID || "assistant",
+          text: String(data.text || ""),
+        });
+        break;
+      case "session.step.ended":
+        this.post("stepInfo", {
+          id: data.assistantMessageID || "assistant",
+          tokens: data.tokens,
+          cost: data.cost,
+        });
+        break;
+      case "session.tool.input.started":
+        this.post("toolStart", {
+          messageID: data.assistantMessageID || "assistant",
+          id: data.id,
+          name: data.name || "tool",
+        });
+        break;
+      case "session.tool.input.ended":
+        this.post("toolInput", {
+          messageID: data.assistantMessageID || "assistant",
+          id: data.id,
+          text: String(data.text || ""),
+        });
+        break;
+      case "session.tool.success":
+      case "session.tool.failed":
+      case "session.tool.denied":
+        this.post("toolEnd", {
+          messageID: data.assistantMessageID || "assistant",
+          id: data.id,
+          ok: event.type === "session.tool.success",
+          text: Array.isArray(data.content)
+            ? data.content
+                .filter((part) => part && part.type === "text")
+                .map((part) => String(part.text || ""))
+                .join("")
+            : String(data.error || data.text || ""),
+        });
+        break;
+      case "session.inbox.enqueued":
+        this.post("queueAdd", {
+          item: {
+            id: String(data.inboxID || ""),
+            text: String(data.item?.payload?.text ?? ""),
+            delivery: String(data.item?.delivery || "queue"),
+          },
+        });
+        break;
+      case "session.inbox.delivered":
+        this.post("queueRemove", { id: String(data.inboxID || "") });
+        break;
+      case "permission.asked":
+        this.refreshPermissions().catch(() => {});
+        break;
+      default:
+        break;
+    }
+  }
+
+  async addSelection() {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) {
+      vscode.window.showInformationMessage(
+        "OpenCode: open a file and select some code."
+      );
+      return;
+    }
+    const selection = editor.selection;
+    if (selection.isEmpty) {
+      vscode.window.showInformationMessage(
+        "OpenCode: select some code first."
+      );
+      return;
+    }
+    const document = editor.document;
+    const text = document.getText(selection);
+    const start = selection.start.line + 1;
+    const end = selection.end.line + 1;
+    const rel = vscode.workspace.asRelativePath(document.uri, false);
+    const language = document.languageId || "";
+    const block = `File: \`${rel}\` (lines ${start}-${end})\n\n\`\`\`${language}\n${text}\n\`\`\`\n`;
+    if (this.mode() === "web") {
+      await this.server.ensure();
+      const id = await this.createSessionRaw();
+      await this.server.json(`/api/session/${enc(id)}/prompt`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: block, delivery: "queue" }),
+      });
+      this.webUrl = this.buildSessionUrl(id);
+      await this.reveal();
+      return;
+    }
+    await this.reveal();
+    this.post("prefill", { text: block });
+  }
+
+  async mcpRows() {
+    if (this.serverStopped) return [];
+    const response = await this.server.json("/api/mcp");
+    return Array.isArray(response?.data) ? response.data : [];
+  }
+
+  async refreshMcpState() {
+    try {
+      const rows = await this.mcpRows();
+      const connected = rows.filter(
+        (row) => row?.status?.status === "connected"
+      ).length;
+      this.post("mcpState", { total: rows.length, connected });
+    } catch (error) {
+      this.output.appendLine(`[mcp] state: ${error.message}`);
+    }
+  }
+
+  async mcpSet(name, action) {
+    await this.server.json(
+      `/api/experimental/mcp/${enc(name)}/${action}`,
+      { method: "POST" }
+    );
+  }
+
+  async mcpAll(action) {
+    const rows = await this.mcpRows();
+    const targets =
+      action === "disconnect"
+        ? rows.filter((row) => row?.status?.status === "connected")
+        : rows.filter((row) => row?.status?.status !== "connected");
+    if (!targets.length) {
+      vscode.window.showInformationMessage(
+        action === "disconnect"
+          ? "OpenCode: no MCP connected."
+          : "OpenCode: no MCPs to connect."
+      );
+      return;
+    }
+    let ok = 0;
+    let failed = 0;
+    for (const row of targets) {
+      try {
+        await this.mcpSet(String(row.name || ""), action);
+        ok += 1;
+      } catch (error) {
+        failed += 1;
+        this.output.appendLine(
+          `[mcp] ${action} ${row.name || "?"}: ${error.message}`
+        );
+      }
+    }
+    const label = action === "disconnect" ? "disconnessi" : "connessi";
+    const message = `OpenCode: ${ok} MCP ${label}${
+      failed ? `, ${failed} falliti` : ""
+    }.`;
+    if (failed) vscode.window.showWarningMessage(message);
+    else vscode.window.showInformationMessage(message);
+    await this.refreshMcpState();
+  }
+
+  async mcpToggle() {
+    if (this.serverStopped) {
+      vscode.window.showInformationMessage(
+        "OpenCode: server stopped. Reopen the chat or press ↻ to restart it."
+      );
+      return;
+    }
+    const rows = await this.mcpRows();
+    const connected = rows.some(
+      (row) => row?.status?.status === "connected"
+    );
+    await this.mcpAll(connected ? "disconnect" : "connect");
+  }
+
+  async mcpStatus() {
+    if (this.serverStopped) {
+      vscode.window.showInformationMessage(
+        "OpenCode: server stopped. No MCP active."
+      );
+      return;
+    }
+    const rows = await this.mcpRows();
+    if (!rows.length) {
+      vscode.window.showInformationMessage(
+        "OpenCode: no MCP configured."
+      );
+      return;
+    }
+    this.output.appendLine("[mcp] status:");
+    for (const row of rows) {
+      const state = row?.status?.status || "?";
+      const error = row?.status?.error ? ` (${row.status.error})` : "";
+      this.output.appendLine(`  ${row.name || "?"}: ${state}${error}`);
+    }
+    const connected = rows.filter(
+      (row) => row?.status?.status === "connected"
+    ).length;
+    vscode.window.showInformationMessage(
+      `OpenCode MCP: ${connected}/${rows.length} connessi. Dettagli in Output → OpenCode Chat.`
+    );
+  }
+
+  async stopServer() {
+    const choice = await vscode.window.showWarningMessage(
+      "Stop the OpenCode server? The chat will disconnect until you restart it.",
+      { modal: true },
+      "Stop server"
+    );
+    if (choice !== "Stop server") return;
+    this.output.appendLine("[server] stop requested");
+    this.events?.stop();
+    this.events = null;
+    if (this.permissionTimer) {
+      clearInterval(this.permissionTimer);
+      this.permissionTimer = null;
+    }
+    this.server.stop();
+    this.ready = null;
+    this.serverStopped = true;
+    this.running = false;
+    this.webUrl = "";
+    this.webSentUrl = "";
+    this.queue = [];
+    this.post("running", { value: false });
+    this.post("queue", { items: [] });
+    this.post("permission", { items: [] });
+    this.post("mcpState", { total: 0, connected: 0 });
+    this.post("serverStopped", {});
+    this.postStatus("stopped", "server stopped");
+  }
+}
+
+function activate(context) {
+  const output = vscode.window.createOutputChannel("OpenCode Chat");
+  const server = new ServerManager(context, output);
+  const provider = new ChatProvider(context, server, output);
+
+  server.onExit = () => {
+    provider.postStatus("error", "Server OpenCode terminato.");
+  };
+
+  context.subscriptions.push(
+    output,
+    vscode.window.registerWebviewViewProvider(VIEW_ID, provider, {
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
+    vscode.commands.registerCommand("opencodeChat.open", () =>
+      provider.reveal().catch((error) => {
+        vscode.window.showErrorMessage("OpenCode: " + error.message);
+      })
+    ),
+    vscode.commands.registerCommand("opencodeChat.newSession", () =>
+      provider.onMessage({ type: "newSession" }).catch((error) => {
+        vscode.window.showErrorMessage("OpenCode: " + error.message);
+      })
+    ),
+    vscode.commands.registerCommand("opencodeChat.addSelection", () =>
+      provider.addSelection().catch((error) => {
+        vscode.window.showErrorMessage("OpenCode: " + error.message);
+      })
+    ),
+    vscode.commands.registerCommand("opencodeChat.mcpToggle", () =>
+      provider.mcpToggle().catch((error) => {
+        vscode.window.showErrorMessage("OpenCode: " + error.message);
+      })
+    ),
+    vscode.commands.registerCommand("opencodeChat.mcpOff", () =>
+      provider.mcpAll("disconnect").catch((error) => {
+        vscode.window.showErrorMessage("OpenCode: " + error.message);
+      })
+    ),
+    vscode.commands.registerCommand("opencodeChat.mcpOn", () =>
+      provider.mcpAll("connect").catch((error) => {
+        vscode.window.showErrorMessage("OpenCode: " + error.message);
+      })
+    ),
+    vscode.commands.registerCommand("opencodeChat.mcpStatus", () =>
+      provider.mcpStatus().catch((error) => {
+        vscode.window.showErrorMessage("OpenCode: " + error.message);
+      })
+    ),
+    vscode.commands.registerCommand("opencodeChat.stopServer", () =>
+      provider.stopServer().catch((error) => {
+        vscode.window.showErrorMessage("OpenCode: " + error.message);
+      })
+    ),
+    vscode.commands.registerCommand("opencodeChat.stop", () =>
+      provider.onMessage({ type: "stop" }).catch((error) => {
+        vscode.window.showErrorMessage("OpenCode: " + error.message);
+      })
+    ),
+    vscode.commands.registerCommand("opencodeChat.restartServer", () =>
+      provider.restart().catch((error) => {
+        vscode.window.showErrorMessage("OpenCode: " + error.message);
+      })
+    ),
+    vscode.commands.registerCommand("opencodeChat.openInTab", () =>
+      provider.openInTab().catch((error) => {
+        vscode.window.showErrorMessage("OpenCode: " + error.message);
+      })
+    ),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration("opencodeChat.ui")) {
+        provider.resetView();
+        return;
+      }
+      if (
+        event.affectsConfiguration("opencodeChat.theme") ||
+        event.affectsConfiguration("opencodeChat.fontFamily") ||
+        event.affectsConfiguration("opencodeChat.fontSize") ||
+        event.affectsConfiguration("opencodeChat.delivery")
+      ) {
+        provider.postAppearance();
+      }
+    }),
+    {
+      dispose() {
+        provider.events?.stop();
+        if (provider.permissionTimer) clearInterval(provider.permissionTimer);
+        server.stop();
+      },
+    }
+  );
+}
+
+function deactivate() {}
+
+module.exports = { activate, deactivate };

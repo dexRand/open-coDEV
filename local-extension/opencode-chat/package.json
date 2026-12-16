@@ -1,0 +1,241 @@
+{
+  "name": "opencode-chat",
+  "displayName": "OpenCode Chat (local)",
+  "description": "Local OpenCode chat: sidebar, stop, queue/steer, selection, MCP on/off, stop server.",
+  "version": "0.2.3",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "activationEvents": [
+    "onView:opencodeChat.view",
+    "onCommand:opencodeChat.open",
+    "onCommand:opencodeChat.addSelection",
+    "onCommand:opencodeChat.mcpToggle",
+    "onCommand:opencodeChat.mcpOff",
+    "onCommand:opencodeChat.mcpOn",
+    "onCommand:opencodeChat.mcpStatus",
+    "onCommand:opencodeChat.stopServer"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "opencodeChat",
+          "title": "OpenCode",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "opencodeChat": [
+        {
+          "type": "webview",
+          "id": "opencodeChat.view",
+          "name": "Chat"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "opencodeChat.open",
+        "title": "OpenCode: Open Chat",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "opencodeChat.newSession",
+        "title": "OpenCode: New Session",
+        "icon": "$(add)"
+      },
+      {
+        "command": "opencodeChat.addSelection",
+        "title": "OpenCode: Add Selection to Chat",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "opencodeChat.stop",
+        "title": "OpenCode: Stop",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "opencodeChat.restartServer",
+        "title": "OpenCode: Restart Server",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "opencodeChat.openInTab",
+        "title": "OpenCode: Open UI in Editor Tab",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "opencodeChat.mcpToggle",
+        "title": "OpenCode: Toggle MCPs",
+        "icon": "$(debug-disconnect)"
+      },
+      {
+        "command": "opencodeChat.mcpOff",
+        "title": "OpenCode: Disconnect MCPs",
+        "icon": "$(circle-slash)"
+      },
+      {
+        "command": "opencodeChat.mcpOn",
+        "title": "OpenCode: Connect MCPs",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "opencodeChat.mcpStatus",
+        "title": "OpenCode: MCP Status",
+        "icon": "$(list-unordered)"
+      },
+      {
+        "command": "opencodeChat.stopServer",
+        "title": "OpenCode: Stop Server",
+        "icon": "$(circle-slash)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "opencodeChat.newSession",
+          "when": "view == opencodeChat.view",
+          "group": "navigation@1"
+        },
+        {
+          "command": "opencodeChat.restartServer",
+          "when": "view == opencodeChat.view",
+          "group": "navigation@2"
+        },
+        {
+          "command": "opencodeChat.mcpToggle",
+          "when": "view == opencodeChat.view",
+          "group": "navigation@3"
+        },
+        {
+          "command": "opencodeChat.mcpStatus",
+          "when": "view == opencodeChat.view",
+          "group": "navigation@4"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "opencodeChat.addSelection",
+          "when": "editorHasSelection",
+          "group": "navigation@1"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "opencodeChat.open",
+        "key": "ctrl+alt+o"
+      },
+      {
+        "command": "opencodeChat.addSelection",
+        "key": "ctrl+alt+s",
+        "when": "editorTextFocus && editorHasSelection"
+      },
+      {
+        "command": "opencodeChat.stop",
+        "key": "ctrl+alt+x"
+      },
+      {
+        "command": "opencodeChat.mcpToggle",
+        "key": "ctrl+alt+m"
+      }
+    ],
+    "configuration": {
+      "title": "OpenCode Chat (local)",
+      "properties": {
+        "opencodeChat.ui": {
+          "type": "string",
+          "enum": [
+            "web",
+            "native"
+          ],
+          "default": "web",
+          "description": "web = full official web UI in an iframe (all features); native = minimal extension chat."
+        },
+        "opencodeChat.startInSession": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open the last session (or a new one) immediately instead of the web UI home."
+        },
+        "opencodeChat.server.command": {
+          "type": "string",
+          "default": "opencode",
+          "description": "OpenCode executable to start."
+        },
+        "opencodeChat.server.url": {
+          "type": "string",
+          "default": "",
+          "description": "Use an existing OpenCode server (e.g. http://127.0.0.1:4096). Empty = start a local one."
+        },
+        "opencodeChat.server.password": {
+          "type": "string",
+          "default": "",
+          "description": "Basic password for the existing server (if required)."
+        },
+        "opencodeChat.server.envFile": {
+          "type": "string",
+          "default": "~/.config/opencode/secrets.env",
+          "description": "KEY=VALUE file loaded before starting opencode serve. Values are never logged."
+        },
+        "opencodeChat.server.autoStart": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically start a local OpenCode server."
+        },
+        "opencodeChat.server.port": {
+          "type": "number",
+          "default": 0,
+          "description": "Fixed port for the local server (0 = random). A fixed port keeps the web UI theme and settings."
+        },
+        "opencodeChat.agent": {
+          "type": "string",
+          "default": "build",
+          "description": "OpenCode agent (build, plan, ...). Empty = default."
+        },
+        "opencodeChat.model": {
+          "type": "string",
+          "default": "",
+          "description": "Provider/model (e.g. deepseek/deepseek-flash). Empty = OpenCode default."
+        },
+        "opencodeChat.delivery": {
+          "type": "string",
+          "enum": [
+            "queue",
+            "steer"
+          ],
+          "default": "queue",
+          "description": "Message behavior while the agent is replying."
+        },
+        "opencodeChat.theme": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "editor",
+            "terminal"
+          ],
+          "default": "auto",
+          "description": "Chat colors: editor theme, terminal theme, or auto (terminal with editor fallback)."
+        },
+        "opencodeChat.fontFamily": {
+          "type": "string",
+          "default": "",
+          "description": "Chat font. Empty = editor font."
+        },
+        "opencodeChat.fontSize": {
+          "type": "number",
+          "default": 13,
+          "description": "Chat font size (px)."
+        }
+      }
+    }
+  }
+}

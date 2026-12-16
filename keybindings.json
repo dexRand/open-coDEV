@@ -1,0 +1,12 @@
+// Keybindings - Code - OSS (minimal schema)
+[
+  // --- AI (local OpenCode Chat) ---
+  { "key": "ctrl+alt+o", "command": "opencodeChat.open" },          // O = OpenCode (open/focus chat)
+  { "key": "ctrl+alt+s", "command": "opencodeChat.addSelection" },  // S = send selection to chat
+  { "key": "ctrl+alt+x", "command": "opencodeChat.stop" },          // X = Stop
+  { "key": "ctrl+alt+m", "command": "opencodeChat.mcpToggle" },     // M = MCP on/off
+
+  // --- C / Python ---
+  { "key": "f6", "command": "workbench.action.tasks.test" }            // C: compile & run / Python: run
+  // F5 = Debug (default), Ctrl+Shift+B = Build / uv sync (default)
+]

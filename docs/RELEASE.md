@@ -1,0 +1,65 @@
+# Release
+
+open-coDEV is distributed as source only. There are no native packages, no
+auto-publish workflow, and no binaries attached to releases.
+
+## Versioning
+
+Semantic Versioning: `MAJOR.MINOR.PATCH`. Before `1.0`, a minor release may
+contain a feature set; patch releases contain fixes and documentation updates.
+
+## Checklist
+
+1. Confirm the work tree is clean and all issues planned for the release are
+   closed or explicitly moved.
+2. Move `[Unreleased]` entries in `CHANGELOG.md` under
+   `[X.Y.Z] - YYYY-MM-DD`; leave a fresh empty `[Unreleased]` section.
+3. Run the full checks:
+
+   ```bash
+   make test
+   ```
+
+4. Verify a temporary-home install:
+
+   ```bash
+   tmp="$(mktemp -d)"
+   HOME="$tmp" ./install.sh --non-interactive --skip-extensions --skip-skills --skip-shell
+   HOME="$tmp" ./install.sh --list-langs --list-skills --list-mcp
+   rm -rf "$tmp"
+   ```
+
+5. Commit the release preparation:
+
+   ```bash
+   git add CHANGELOG.md docs/RELEASE.md
+   git commit -m "Release vX.Y.Z"
+   ```
+
+6. Create and push an annotated tag:
+
+   ```bash
+   git tag -a vX.Y.Z -m "open-coDEV vX.Y.Z"
+   git push origin main --follow-tags
+   ```
+
+7. Create a GitHub release from the tag. Use the `[X.Y.Z]` changelog section as
+   the body and link the relevant issues. Attach no binaries.
+
+8. Verify a clean install from the tag:
+
+   ```bash
+   git clone --branch vX.Y.Z https://github.com/dexRand/open-coDEV.git /tmp/open-codev-release
+   cd /tmp/open-codev-release
+   ./install.sh --list-mcp
+   make test
+   ```
+
+9. Leave the next `[Unreleased]` section ready for the following changes.
+
+## Current release
+
+- **v0.3.0** (2026-12-16) — Shop (catalogs, webview, Languages/MCP/Skills),
+  MCP smoke tests, browser wrapper fix, `ocupdate`, `--with-system-deps`,
+  backup retention, `ocdoctor`, uninstall, and WSL launcher generation.
+  Follow-up (`Unreleased`): CI Debian/Fedora matrix.

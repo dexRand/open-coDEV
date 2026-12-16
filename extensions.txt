@@ -1,0 +1,14 @@
+# Base Code - OSS extensions (Open VSX marketplace)
+# Format: publisher.name (one per line, '#' for comments)
+#
+# Language extensions live in languages/<id>/language.json.
+# The chat is the local extension in local-extension/opencode-chat/
+# (installed by install.sh, no marketplace).
+
+# --- Quality of life ---
+formulahendry.code-runner
+streetsidesoftware.code-spell-checker
+mechatroner.rainbow-csv
+oderwat.indent-rainbow
+shardulm94.trailing-spaces
+ritwickdey.liveserver

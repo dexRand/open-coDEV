@@ -1,0 +1,193 @@
+"""Small helpers shared by open-coDEV scripts (stdlib only)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+
+
+def strip_jsonc(text: str) -> str:
+    """Remove // and /* */ comments outside strings without touching content."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_string = False
+    escape = False
+    while i < n:
+        char = text[i]
+        if in_string:
+            out.append(char)
+            if escape:
+                escape = False
+            elif char == "\\":
+                escape = True
+            elif char == '"':
+                in_string = False
+            i += 1
+            continue
+        if char == '"':
+            in_string = True
+            out.append(char)
+            i += 1
+            continue
+        if char == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if char == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
+def strip_trailing_commas(text: str) -> str:
+    """Remove trailing commas in objects/arrays outside strings."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_string = False
+    escape = False
+    while i < n:
+        char = text[i]
+        if in_string:
+            out.append(char)
+            if escape:
+                escape = False
+            elif char == "\\":
+                escape = True
+            elif char == '"':
+                in_string = False
+            i += 1
+            continue
+        if char == '"':
+            in_string = True
+            out.append(char)
+            i += 1
+            continue
+        if char == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1
+                continue
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
+def load_jsonc(path: str | None, default=None):
+    if not path or not os.path.exists(path):
+        return {} if default is None else default
+    with open(path, encoding="utf-8") as handle:
+        raw = handle.read().strip()
+    if not raw:
+        return {} if default is None else default
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return json.loads(strip_trailing_commas(strip_jsonc(raw)))
+
+
+def write_json(path: str, data, indent: int = 2) -> None:
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    mode = None
+    if os.path.exists(path):
+        try:
+            mode = os.stat(path).st_mode & 0o777
+        except OSError:
+            pass
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=indent, ensure_ascii=False)
+            handle.write("\n")
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def deep_merge(base, override):
+    """Oggetti: merge ricorsivo. Array e scalari: vince override."""
+    if isinstance(base, dict) and isinstance(override, dict):
+        merged = dict(base)
+        for key, value in override.items():
+            merged[key] = deep_merge(merged[key], value) if key in merged else value
+        return merged
+    return override
+
+
+def parse_list(value: str) -> list[str]:
+    return [item for item in re.split(r"[,\s]+", value or "") if item]
+
+
+def language_root() -> str:
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "languages"))
+
+
+LANGUAGE_ORDER = {"c": 0, "python": 1, "java": 2}
+
+
+def read_languages(root: str | None = None) -> dict:
+    root = root or language_root()
+    languages: dict[str, dict] = {}
+    if not os.path.isdir(root):
+        return languages
+    for entry in sorted(os.listdir(root)):
+        manifest = os.path.join(root, entry, "language.json")
+        if not os.path.isfile(manifest):
+            continue
+        meta = load_jsonc(manifest)
+        meta.setdefault("id", entry)
+        languages[meta["id"]] = meta
+    return dict(
+        sorted(
+            languages.items(),
+            key=lambda item: (LANGUAGE_ORDER.get(item[0], 99), item[0]),
+        )
+    )
+
+
+def resolve_selection(
+    defaults: list[str],
+    available: list[str],
+    with_arg: str = "",
+    without_arg: str = "",
+    only_arg: str = "",
+) -> tuple[list[str], list[str]]:
+    """Restituisce (selezionati, sconosciuti)."""
+    if only_arg:
+        requested = parse_list(only_arg)
+        if "all" in requested:
+            requested = list(available)
+    else:
+        requested = list(defaults)
+        with_items = parse_list(with_arg)
+        if "all" in with_items:
+            requested = list(available)
+        else:
+            requested += with_items
+        if without_arg:
+            without_items = parse_list(without_arg)
+            if "all" in without_items:
+                excluded = set(available)
+            else:
+                excluded = set(without_items)
+            requested = [item for item in requested if item not in excluded]
+
+    unknown = [item for item in requested if item not in available]
+    known = [item for item in available if item in set(requested)]
+    return known, unknown

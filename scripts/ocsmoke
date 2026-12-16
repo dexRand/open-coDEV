@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# open-coDEV MCP smoke tests.
+set -euo pipefail
+exec python3 "$HOME/.config/opencode/bin/open-codev-mcp-smoke.py" "$@"

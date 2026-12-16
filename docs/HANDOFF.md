@@ -1,0 +1,323 @@
+# HANDOFF — stato del progetto open-coDEV
+
+Questo file serve a ripartire dopo un compact. Leggilo prima di toccare codice.
+Ultimo aggiornamento: **2026-12-16** (fasi 1–3 completate; release v0.3.0;
+contenuti anonimizzati per la pubblicazione).
+
+## Dove siamo
+
+- Repo locale: `~/open-coDEV`
+- Remote: `git@github.com:dexRand/open-coDEV.git`
+- Branch `main`, un commit pulito, working tree pulito.
+- `opencode` globale: `/usr/bin/opencode` **v2.4.4**. Stessa config per terminale e chat VS Code.
+- Code - OSS: 1.138.0.
+- **Fase 1 completata e installata live**:
+  - language pack C + Python (+ Java opzionale)
+  - 30 skill OpenCode installate
+  - estensione locale di debug Python
+  - settings con deep merge
+  - loader shell + `secrets.env`
+  - comandi `/permissions*`
+- **Fase 2 MCP implementata e applicata live**:
+  - catalogo `mcp/catalog.json`
+  - `scripts/install_mcp.py` con `disabled: true` per prerequisiti mancanti
+  - wrapper filesystem/github/kubernetes/browser
+  - `ocmcp` + comandi VS Code per on/off a runtime
+  - cleanup del vecchio `chrome-devtools` rotto
+- MCP live:
+  - connected: `browser`, `context7`, `filesystem`, `github`, `jcodemunch`,
+    `proxmox`
+  - disabled: `kubernetes` (nessun kubeconfig)
+- GitHub token valido per l'account configurato; per ruotarlo:
+  `./install.sh --with-mcp github --replace-secrets` (input visibile) e poi
+  `opencode service restart`.
+- Node v26.14.0, kubectl v1.37.3, Playwright Chromium sono installati in
+  user-space; `ocdeps status` li mostra.
+- Windows: **solo WSL**; `--with-wsl-launcher` genera `.cmd` + shortcut
+  PowerShell. Non testato su Windows reale (nessun PC disponibile).
+
+## Decisioni bloccate (aggiornate)
+
+- **Linux first**; Windows solo WSL; launcher `.cmd` + PowerShell generato,
+  niente installer nativo Windows.
+- **System packages opt-in**: `--with-system-deps` chiede conferma prima di
+  `sudo`; nessuna installazione silenziosa.
+- **MCP nessuno di default**: solo `--with-mcp` / `--without-mcp` / `--only-mcp`.
+  I prerequisiti mancanti producono `disabled: true`, non un errore.
+- **MCP runtime toggle**: `/mcps` nella web UI, `Ctrl+Alt+M` nella chat VS Code,
+  `ocmcp off|on|status|toggle` per il servizio background.
+- **Browser**: il MCP opzionale `browser` usa Playwright (Chromium/Firefox/
+  WebKit), non Chrome di sistema. Non serve per C/Python/chat/debug.
+- **Lingue default**: **C + Python**; Java opzionale (`--with-lang java`).
+- **Python**:
+  - `uv init` ufficiale (layout `src/<modulo>/`), `--author-from none`
+  - Ruff + BasedPyright + Even Better TOML
+  - **niente Pylance, niente `ms-python.python`**
+  - debug con estensione locale `open-codev-python` che esegue
+    `.venv/bin/python -m debugpy.adapter`
+  - `debugpy` è dev dependency del progetto (`uv add --dev ... debugpy`)
+  - `ms-python.debugpy` **non** è più standalone: dipende da `ms-python.python`
+- **Skill default** (`~/.config/opencode/skills/`):
+  - `find-skills`
+  - pack `addyosmani/agent-skills` (26, include `interview-me`)
+  - `caveman` (`opencode/autoinvoke: false`)
+  - `ponytail` (`opencode/autoinvoke: false`)
+  - `impeccable` (solo SKILL.md + reference; `scripts/`/engine esclusi)
+  - opt-in: `modern-web` (Node), `search-skills` (Python, remoto)
+- **Skill installer**:
+  - commit pinnati in `skills/catalog.json`
+  - lock in `~/.config/opencode/skills.lock.json`
+  - niente hook/plugin/auto-attivazione
+  - niente file eseguibili: bit `x` rimosso, `scripts/`/`bin/`/`hooks/` esclusi
+- **Language pack**:
+  - `languages/<id>/language.json` è l'unica fonte (estensioni, settings,
+    snippet, template, prerequisiti)
+  - niente `extensions.txt` per pack
+  - estensioni base in `extensions.txt` (include `formulahendry.code-runner`)
+- **Settings**: deep merge che **preserva le chiavi utente**; array sostituiti;
+  backup timestamp.
+- **Shell**: default bash colorato in VS Code; loader `secrets.env` per
+  bash/zsh/fish, **solo shell interattive**; blocchi idempotenti con marker.
+- **Segreti**: `~/.config/opencode/secrets.env` (chmod 600); mai nel repo;
+  l'estensione chat li carica prima di `opencode serve` senza loggarli.
+- **Permessi**:
+  - default `build` = guardrail con `ask`
+  - `/permissions/auto` = agente `auto`, niente `ask`, restano hard-deny
+  - `/permissions/guarded` = torna a `build`
+- **Shop**: fase 3, solo Languages + MCP + Skills. **Non** gestisce i permessi.
+
+## Cosa è implementato nel repo
+
+- `languages/c/`: `language.json`, `settings.json`, `snippets/c.json`,
+  `template/` (`main.c`, `.vscode/`, `.gitignore`).
+- `languages/python/`: `language.json`, `settings.json`,
+  `snippets/python.json`, `template/` (`.vscode/`, `.gitignore`).
+- `languages/java/`: pack opzionale senza template.
+- `scripts/lang.py`: lista/risolve pack, estensioni, settings, snippet, template,
+  prerequisiti.
+- `scripts/merge_settings.py`: deep merge base + pack + settings utente.
+- `scripts/install_skills.py`: clone sparse, commit pinnati, copia sicura,
+  autoinvoke off, audit endpoint, lock.
+- `scripts/new-project.sh`: C e Python.
+  - Python: `uv init --author-from none --no-workspace`,
+    `uv add --dev pytest ruff basedpyright debugpy`, `uv sync`,
+    `__main__.py`, guard in `__init__.py`, test smoke tipizzato, `.vscode/`.
+- `local-extension/opencode-python-debug/`: debugger `open-codev-python`.
+- `local-extension/opencode-add-to-chat/`: selezione → chat + CodeLens C/Python.
+- `local-extension/opencode-chat/`: web UI OpenCode, carica `secrets.env`.
+- `dotfiles/shell/`: `bashrc.snippet`, `zshrc.snippet`, `fish.conf`.
+- `dotfiles/opencode-secrets.env.example`.
+- `install.sh`: flag lingua/skill/shell, deep merge, estensioni, segreti,
+  comandi, guardrail, skill.
+- `install.sh --with-system-deps`: propone i pacchetti di sistema con comando
+  per distro, conferma esplicita prima di `sudo`, `--dry-run` e
+  `--non-interactive` senza sudo.
+- `install.sh --uninstall`: rimuove shell block, estensioni locali, MCP gestiti,
+  wrapper, comandi e skill installate; mantiene segreti, settings, progetti e
+  backup. `--remove-extensions` rimuove anche le estensioni marketplace;
+  `--purge` rimuove `secrets.env` e `~/.local/share/open-codev`.
+- `skills/catalog.json`: catalogo con commit e licenze.
+- `mcp/catalog.json` + `mcp/bin/*.sh`: catalogo MCP e wrapper.
+- `scripts/install_mcp.py`: merge config, manifest `mcp-managed.json`,
+  `disabled` automatico, pulizia legacy, wrapper.
+- `scripts/mcp-toggle.sh`: on/off/status/toggle via API OpenCode.
+- `scripts/install_deps.py`: Node LTS/kubectl/Playwright, checksum SHA256,
+  install user-space e lock.
+- `scripts/deps.py` + `scripts/ocdeps`: status/check/update/audit; lock
+  `~/.local/share/open-codev/deps.lock.json`, Playwright pinnato in
+  `~/.config/opencode/mcp/versions.env`.
+- `scripts/secrets.py` + `scripts/ocsecrets`: list/check/set/unset in
+  `secrets.env`, visible input by default, mode 600.
+- `local-extension/open-codev-shop`: webview catalogo + azioni Languages
+  (install/repair/remove, creazione progetto), MCP (enable/disable/repair, token
+  via `secrets.py --stdin`) e Skills (install/remove dal catalogo pinnato),
+  tab Languages/MCP/Skills, ricerca, refresh, CSP locale e catalogo generato.
+- `scripts/update.py` + `scripts/ocupdate`: self-update con dirty-tree guard,
+  fetch/ff-only pull, `--check`, `--dry-run`, `--force`, e rerun di `install.sh`
+  con gli argomenti salvati in `~/.config/opencode/install.args`.
+- `install.sh --mcp-only`: applica solo la sezione MCP (usato dalla Shop);
+  `install_mcp.py list --json`; `secrets.py set --stdin` per input non
+  interattivo senza preview.
+- `scripts/apply_lang.py`: applica/rimuove settings e snippet di un singolo pack;
+  `--check` per lo stato, backup e preservazione delle modifiche utente.
+- `scripts/install_skills.py remove`: rimuove solo le directory elencate nel lock
+  per un catalogo; preserva skill aggiunte dall'utente.
+- `scripts/shop_catalog.py`: genera i cataloghi Shop da `languages/*/language.json`,
+  `mcp/catalog.json` e `skills/catalog.json`; `--check` rileva drift.
+- `scripts/wsl_launcher.py`: genera `open-coDEV.cmd`, `install-shortcut.ps1` e
+  `README.txt` per aprire Code - OSS/VSCodium dentro WSL.
+- `scripts/mcp_smoke.py` + `scripts/ocsmoke`: smoke test tool-level per MCP
+  (filesystem, github, context7, jcodemunch, proxmox, browser), `--only`,
+  `--no-network`, `--json`; skip motivati e nessun segreto stampato.
+- `scripts/doctor.py` + `scripts/ocdoctor`: health check di OpenCode, config,
+  guardrail, permessi `secrets.env`, servizio, handshake MCP, token GitHub,
+  dipendenze, estensioni locali, skill e toolchain. Output umano o `--json`,
+  `--strict`, `--no-network`, `--prune-backups N` (retention dei backup);
+  non stampa mai i segreti.
+- `docs/DEPENDENCIES.md`: policy, update flow, systemd timer, OSV limits.
+- `Makefile`: `deps-status`, `deps-check`, `deps-update`, `deps-audit`.
+- `ocmcp`, `ocdeps`, `ocsecrets` e `ocdoctor` alias/function nei loader
+  bash/zsh/fish.
+- Estensione chat: pulsanti `MCP: on/off` e `Srv off` nella toolbar,
+  `Ctrl+Alt+M`, comandi Connect/Disconnect/Status MCP + Stop Server.
+- README bilingue **snelli**: `README.md` (English) + `README.it.md`
+  (Italiano), con banner, badge, quickstart e link alla documentazione.
+- Documentazione in `docs/`: indice `docs/README.md`, `INSTALL`, `ARCHITECTURE`,
+  `LANGUAGES`, `OPENCODE`, `MCP`, `DEPENDENCIES`, `PRIVACY`, `TROUBLESHOOTING`,
+  `DEVELOPMENT`, `ROADMAP`; piani e handoff restano separati.
+- `LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, `Makefile`.
+- `scripts/test.sh` + `.github/workflows/ci.yml`: shell/Python/JSON checks,
+  dry-run in HOME temporanea, CI su push/PR.
+- `docs/assets/banner.svg`.
+- `install.sh` valida i frammenti shell con `bash -n`/`zsh -n`/`fish -n` prima
+  di installarli (un errore in un loader non rompe più la shell).
+
+## Qualità / best practice (audit 2026-12-04)
+
+- logging coerente in `install.sh`/`new-project.sh`: `info`, `step`, `warn`
+  (stderr), `die` (stderr + exit 2).
+- argomenti con valore obbligatorio validati (`require_arg`), niente `shift 2`
+  fuori range.
+- `python3 >= 3.10` verificato prima di usarlo.
+- scritture atomiche per settings/config/shell block e stage+mv per le
+  estensioni locali; backup timestamp.
+- `write_json` preserva i permessi del file esistente e pulisce i `.tmp`.
+- `load_jsonc` tollera commenti e **trailing comma** (serve per
+  `~/.code-index/config.jsonc` di jCodeMunch).
+- `--dry-run` non scrive nulla (testato anche per le skill).
+- shellcheck + ruff in `scripts/test.sh` e in CI; README link check; dry-run
+  delle skill; conflitti di flag.
+- test.sh pulisce la HOME temporanea con trap e non lascia cache.
+- `--with-mcp` è implementato; `--with-wsl-launcher` genera un launcher Windows
+  in `~/.local/share/open-codev/wsl-launcher/`.
+
+## Test eseguiti (fase 1)
+
+- `make test` (`scripts/test.sh`) OK: shell/Python/JSON checks, `--list-mcp`,
+  dry-run MCP senza scritture, dry-run in HOME temporanea, conflitti di flag,
+  link check su README e tutti i file `docs/*.md`.
+- MCP: `--list-mcp`, `--with-mcp proxmox,context7,jcodemunch`, `--without-mcp`,
+  `--only-mcp`, `disabled` per filesystem senza npx, cleanup chrome-devtools.
+- Toggle live: `mcp-toggle.sh off/on` con `proxmox` (disconnect/connect via API).
+- Estensioni: JavaScript `node --check` + package JSON validi.
+- Dipendenze in HOME temporanea: Node LTS ufficiale con checksum, `npx` locale,
+  wrapper filesystem avviato, Playwright Chromium installato e pinnato,
+  `ocdeps status/check/audit` OK.
+- `bash -n install.sh scripts/new-project.sh` OK.
+- `python3 -m py_compile scripts/*.py` OK.
+- JSON/JSONC validi; `--list-langs`, `--list-skills` OK.
+- Temp HOME: install completo C+Python, `--only-lang python`,
+  `--with-lang java`, `--without-lang c`, `--only-skill caveman`,
+  `--with-mcp` → errore atteso.
+- Idempotenza: secondo `install.sh` non duplica i blocchi shell; chiavi custom
+  di `settings.json` preservate.
+- `secrets.env` creato 600; loader bash/zsh/fish presenti.
+- Estensioni: 11 marketplace + 3 locali; `extensions.json` corretto.
+- Skill: 30 installate, lock 30, nessun file eseguibile/symlink,
+  `impeccable` senza `scripts/`, caveman/ponytail con autoinvoke false.
+- Python project: `uv init` + deps + sync, `uv run demo`,
+  `uv run python -m demo`, pytest verde, ruff pulito, basedpyright 0 errori.
+- Debug: DAP test `initialize → launch → output → exited` con
+  `.venv/bin/python -m debugpy.adapter`; output del programma corretto.
+- Live: install applicato, 33 skill visibili via `/api/skill` (30 + 3 built-in),
+  config OpenCode con `model`/`mcp` preservati, `/permissions*` presenti.
+
+## Fase 2 — MCP (implementata)
+
+- [x] Catalogo `mcp/` + merge `opencode.jsonc` con backup/manifest.
+- [x] `disabled: true` per MCP con prerequisiti mancanti.
+- [x] Segreti via `secrets.env`; wrapper che li caricano.
+- [x] `proxmox`, `context7`, `jcodemunch` pronti e testabili.
+- [x] `github` pronto con Docker + token (token prompt o `--non-interactive`).
+- [x] `filesystem`, `kubernetes`, `browser` configurati con `disabled` finché
+  mancano i prerequisiti; `--with-mcp` installa Node/kubectl/browser Playwright
+  in user space (niente sudo) e li abilita.
+- [x] `chrome-devtools` legacy rimosso; `browser` usa Playwright (Chromium/
+  Firefox/WebKit), non Chrome di sistema.
+- [x] Toggle runtime: `/mcps`, `Ctrl+Alt+M`, `ocmcp`.
+- [x] Update/audit dipendenze: `ocdeps status|check|update|audit`, lock e
+  checksum.
+- [ ] Fornire un kubeconfig per Kubernetes (prerequisito utente).
+- [x] Smoke test MCP tool-level: `ocsmoke` copre filesystem, github, context7,
+  jcodemunch, proxmox e browser (pagina `data:` + snapshot + close).
+
+## Shop (fase 3 — completata)
+
+- Webview, cataloghi, azioni Languages/MCP/Skills, test e docs completati
+  (#2–#7, epic #1).
+- Lo smoke test manuale è in `docs/SHOP.md#manual-smoke-test`.
+- **Non** gestisce la modalità permessi: restano `/permissions/auto|guarded`.
+
+## Fuori scope (Windows/WSL)
+
+- Test reale del launcher su Windows 11/WSLg: `.cmd`, shortcut, drag-and-drop.
+- Icona personalizzata `.ico` (ora il shortcut usa l'icona di `wsl.exe`).
+- Niente installer nativo Windows: si resta su WSL.
+- WSL/Windows è stato escluso su richiesta; il launcher resta generabile.
+
+## GitHub issues (2026-12-04)
+
+Il lavoro residuo è tracciato su GitHub. Chiuse: **#1** (epic Shop),
+**#2–#7** (Shop), **#8** (`--with-system-deps`), **#9** (smoke test MCP),
+**#10** (smoke test browser), **#11** (`ocupdate`), **#12**
+(`ocdoctor --prune-backups`), **#14** (release) e **#15** (CI Debian/Fedora).
+
+- **#13** Kubernetes, bloccata finché non esiste un nodo/kubeconfig.
+
+Release corrente: **v0.3.0** (2026-12-16), vedi `docs/RELEASE.md`.
+- WSL/Windows: escluso su richiesta; il launcher resta generabile ma non è in
+  roadmap attiva.
+
+## Come ripartire
+
+```bash
+cd ~/open-coDEV
+git status
+sed -n '1,220p' docs/HANDOFF.md
+sed -n '1,260p' docs/PLAN-language-packs.md
+sed -n '1,260p' docs/PLAN-mcp-skills.md
+sed -n '1,180p' docs/PLAN-shop.md
+opencode --version
+opencode debug agents
+opencode mcp list
+ocdeps status
+ocdoctor
+```
+
+Poi chiedere all’utente cosa preferisce: **fase 3 (Shop)**, **WSL launcher**,
+oppure installare i prerequisiti per Node/Kubernetes/browser Playwright.
+
+La fase 2 MCP è già implementata; non serve rifarla.
+
+## Note e rischi
+
+- `opencode` è globale; terminale e chat VS Code condividono la config.
+- Dopo modifiche a `secrets.env`: `opencode service restart`.
+- `ocdoctor` non sostituisce i test: verifica handshake e prerequisiti, non
+  esegue tool call su ogni MCP. Il `browser` va provato con una navigazione.
+- Prima di `--uninstall`, fermare il server chat (`Srv off` o
+  `opencode service stop`); l'uninstall non termina processi in esecuzione.
+- `--uninstall` non ripristina `settings.json`/`keybindings.json`: lascia i file
+  correnti e i backup. Per un rollback completo usare i `.bak.*`.
+- `ocdoctor --prune-backups N` tocca solo i backup generati dall'installer
+  (`*.bak.<timestamp>` noti); non elimina file arbitrari.
+- `chrome-devtools` live è stato rimosso; il nuovo `browser` è opt-in e
+  disabilitato senza Node/browser Playwright.
+- `ocmcp` e i comandi VS Code usano l'API sperimentale
+  `/api/experimental/mcp/<name>/connect|disconnect`; se OpenCode la cambia,
+  vanno aggiornati.
+- `ocdeps update` aggiorna solo dipendenze user-space; Node/kubectl di sistema
+  restano al package manager. `ocdeps audit` usa OSV per i pacchetti npm
+  Playwright; Node/kubectl si tengono aggiornati con `ocdeps check`.
+- `impeccable` senza engine: la SKILL.md prevede già il fallback “launcher
+  unavailable”; restano linee guida e reference.
+- `caveman`/`ponytail` hanno `opencode/autoinvoke: false`: non si attivano da
+  soli; l’utente li invoca con `@caveman` / `@ponytail` o esplicitamente.
+- `uv init` di default usa il git user globale; `new-project.sh` forza
+  `--author-from none` per non mettere dati personali nel `pyproject.toml`.
+- `ms-python.debugpy` dipende da `ms-python.python`: **non** usarlo.
+- `python.languageServer: "None"` resta nei settings per evitare Pylance se un
+  domani qualcuno installa `ms-python.python`.
+- Policy hard-deny: best-effort pattern; non sostituiscono backup e buon senso.
+- Backup configurazioni live: `*.bak.<timestamp>` accanto ai file.
+- Repo: remote SSH `git@github.com:dexRand/open-coDEV.git`.

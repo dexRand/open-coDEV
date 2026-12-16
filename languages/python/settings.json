@@ -1,0 +1,17 @@
+{
+  "python.languageServer": "None",
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+  "basedpyright.analysis.typeCheckingMode": "basic",
+  "ruff.enable": true,
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.ruff": "explicit",
+      "source.organizeImports.ruff": "explicit"
+    }
+  },
+  "code-runner.executorMap": {
+    "python": "cd $dir && uv run python \"$fileName\""
+  }
+}

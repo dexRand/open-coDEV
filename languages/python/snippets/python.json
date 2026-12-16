@@ -1,0 +1,49 @@
+{
+  "Python main guard": {
+    "prefix": ["main", "pymain"],
+    "body": [
+      "def main() -> None:",
+      "    ${0:pass}",
+      "",
+      "",
+      "if __name__ == \"__main__\":",
+      "    main()"
+    ],
+    "description": "Python entry point with guard"
+  },
+  "Python if __name__": {
+    "prefix": ["ifmain", "pyguard"],
+    "body": ["if __name__ == \"__main__\":", "    ${0:main()}"],
+    "description": "__main__ guard"
+  },
+  "Python def": {
+    "prefix": ["def", "pydef"],
+    "body": ["def ${1:name}(${2}) -> ${3:None}:", "    ${0:pass}"],
+    "description": "Python function"
+  },
+  "Python async def": {
+    "prefix": ["adef", "pyadef"],
+    "body": ["async def ${1:name}(${2}) -> ${3:None}:", "    ${0:pass}"],
+    "description": "Python async function"
+  },
+  "Python class": {
+    "prefix": ["class", "pyclass"],
+    "body": ["class ${1:Name}:", "    def __init__(self${2}) -> None:", "        ${0:pass}"],
+    "description": "Python class"
+  },
+  "Python for": {
+    "prefix": ["for", "pyfor"],
+    "body": ["for ${1:item} in ${2:items}:", "    ${0:pass}"],
+    "description": "Python for loop"
+  },
+  "Python try/except": {
+    "prefix": ["try", "pytry"],
+    "body": ["try:", "    ${1:pass}", "except ${2:Exception} as exc:", "    ${0:raise}"],
+    "description": "try/except block"
+  },
+  "Python print": {
+    "prefix": ["print", "pprint"],
+    "body": ["print(f\"${1}\")"],
+    "description": "print with f-string"
+  }
+}

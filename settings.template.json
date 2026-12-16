@@ -1,0 +1,13 @@
+{
+  "chat.disableAIFeatures": true,
+  "telemetry.telemetryLevel": "off",
+  "terminal.integrated.defaultProfile.linux": "bash",
+  "opencodeChat.ui": "web",
+  "opencodeChat.startInSession": true,
+  "opencodeChat.theme": "auto",
+  "opencodeChat.delivery": "queue",
+  "opencodeChat.agent": "build",
+  "code-runner.runInTerminal": true,
+  "code-runner.clearPreviousOutput": true,
+  "code-runner.preserveFocus": false
+}

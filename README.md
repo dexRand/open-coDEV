@@ -1,0 +1,90 @@
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="open-coDEV" width="100%">
+</p>
+
+<h1 align="center">open-coDEV</h1>
+
+<p align="center">
+  <strong>English</strong> · <a href="README.it.md">Italiano</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/dexRand/open-coDEV/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/dexRand/open-coDEV/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3fb950">
+  <img alt="Platform: Linux" src="https://img.shields.io/badge/platform-Linux-1793d1?logo=linux&logoColor=white">
+  <img alt="Editor: Code-OSS / VSCodium" src="https://img.shields.io/badge/editor-Code--OSS%20%2F%20VSCodium-007ACC">
+  <img alt="OpenCode 2" src="https://img.shields.io/badge/OpenCode-2-0ea5e9">
+  <img alt="Python 3.13+" src="https://img.shields.io/badge/python-3.13%2B-3776AB?logo=python&logoColor=white">
+</p>
+
+<p align="center">
+  A reproducible <strong>Code - OSS / VSCodium + OpenCode</strong> setup for <strong>C</strong> and <strong>Python</strong>.<br>
+  Right-sidebar chat · project-local debugger · curated skills.
+</p>
+
+---
+
+## What it is
+
+open-coDEV installs the same development stack on every machine:
+
+- **C** with clangd + CodeLLDB; **Python** with uv, Ruff, BasedPyright, and a
+  project-local `debugpy` debugger — no Pylance, no `ms-python.python`.
+- **OpenCode** in the right sidebar, with the official web UI and the same
+  config as the CLI.
+- **Curated skills**, no MCPs enabled by default, and runtime MCP on/off.
+- **Secrets in `secrets.env` (600)** and guardrails for the agent; see [Privacy](docs/PRIVACY.md).
+- **User-space dependencies** for MCPs (Node/kubectl/Playwright) with checksums
+  and `ocdeps` updates.
+
+## Quick start
+
+> **TL;DR — Arch Linux**
+>
+> ```bash
+> sudo pacman -S --needed base-devel gcc clang gdb make git curl python uv
+> curl -fsSL https://opencode.ai/install | bash
+> opencode auth login
+> git clone https://github.com/dexRand/open-coDEV.git ~/open-coDEV
+> cd ~/open-coDEV
+> ./install.sh
+> ```
+
+Other distros, flags, and requirements: **[Install](docs/INSTALL.md)**.
+
+Reopen **all** Code - OSS windows after the installer. Then verify:
+
+```bash
+ocdoctor
+```
+
+It checks extensions, MCPs, secrets, dependencies, and the service. The full
+checklist is in **[Install](docs/INSTALL.md)**.
+
+## Documentation
+
+| Document | Content |
+|---|---|
+| [Install](docs/INSTALL.md) | prerequisites, flags, what gets installed, shell, secrets |
+| [Architecture](docs/ARCHITECTURE.md) | components, process model, diagrams |
+| [Languages](docs/LANGUAGES.md) | C, Python, Java, projects, snippets, debug |
+| [OpenCode](docs/OPENCODE.md) | chat, permissions, skills, stop server |
+| [MCP](docs/MCP.md) | catalog, auto dependencies, Playwright, runtime toggle |
+| [Shop](docs/SHOP.md) | catalog webview for languages, MCPs, skills |
+| [Dependencies](docs/DEPENDENCIES.md) | Node/kubectl/Playwright install, updates, audit |
+| [Privacy](docs/PRIVACY.md) | telemetry, secrets, network behavior |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | common failures and fixes |
+| [Development](docs/DEVELOPMENT.md) | tests, CI, repo structure, contributing |
+| [Release](docs/RELEASE.md) | versioning, release checklist, tags |
+| [Roadmap](docs/ROADMAP.md) | done, next, ideas |
+
+## Status
+
+Phase 1 (languages, skills, shell/secrets, Python debugger), Phase 2 (MCP,
+runtime toggle, dependency management), MCP smoke tests, the open-coDEV Shop
+(catalogs, Languages/MCP/Skills actions), self-update, and the `v0.3.0`
+release are implemented. See [Roadmap](docs/ROADMAP.md).
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

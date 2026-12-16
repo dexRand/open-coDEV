@@ -1,0 +1,36 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "C: build",
+      "type": "shell",
+      "command": "mkdir -p \"${fileDirname}/build\" && gcc -std=c17 -Wall -Wextra -g \"${file}\" -o \"${fileDirname}/build/${fileBasenameNoExtension}\"",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$gcc"],
+      "presentation": {
+        "reveal": "silent",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
+      "label": "C: run",
+      "type": "shell",
+      "command": "\"${fileDirname}/build/${fileBasenameNoExtension}\"",
+      "dependsOn": "C: build",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+# Roadmap
+
+## Done
+
+- [x] **Language packs** — C, Python, optional Java/Spring
+- [x] **Skills** — pinned catalog, lock file, no hooks/executables
+- [x] **Shell/secrets** — bash/zsh/fish loaders, `secrets.env` 600
+- [x] **Python debugger** — local `debugpy` in `.venv`, no `ms-python.python`
+- [x] **Project generator** — C and Python (`uv init` defaults)
+- [x] **MCP catalog** — Proxmox, Context7, jCodeMunch, GitHub, filesystem,
+  Kubernetes, browser
+- [x] **MCP runtime toggle** — `/mcps`, `MCP: on/off`, `Ctrl+Alt+M`, `ocmcp`,
+  `Srv off` to stop the chat server
+- [x] **Dependency management** — Node/kubectl/Playwright user-space install,
+  checksum verification, `ocdeps check/update/audit`
+- [x] **Bilingual README + docs**
+- [x] **Health check** — `ocdoctor` for OpenCode, config, secrets, MCP, token,
+  deps, extensions, skills
+- [x] **Uninstall** — `--uninstall`, `--remove-extensions`, `--purge`; keeps
+  secrets/settings by default
+- [x] **Optional system-deps flag** — `--with-system-deps` with explicit
+  confirmation and dry-run
+- [x] **Backup retention** — `ocdoctor --prune-backups N` for installer backups
+
+## Next
+
+- [x] **WSL launcher** — generated `.cmd` + PowerShell shortcut (static-tested)
+- [x] **open-coDEV Shop** — catalogs, webview, Languages, MCP, and Skills actions
+  (+ tests and docs; epic #1)
+- [x] **Runtime MCP smoke tests** — `ocsmoke` for filesystem, GitHub, Context7,
+  jCodeMunch, Proxmox, and browser
+- [x] **Self-update** — `ocupdate --check|--dry-run|--force` with ff-only pull and
+  saved install flags
+- [x] **Release process** — checklist, first tag `v0.3.0`, source-only GitHub
+  release
+- [x] **CI Debian/Fedora** — container matrix running `scripts/test.sh`
+
+## Ideas
+
+- More language packs (Rust, Go, …)
+- Prebuilt starter templates per language
+- Export/import of MCP presets
+- Local model presets (Ollama/llama.cpp)

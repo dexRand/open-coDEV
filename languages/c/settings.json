@@ -1,0 +1,10 @@
+{
+  "clangd.arguments": [
+    "--completion-style=bundled",
+    "--header-insertion=never",
+    "--function-arg-placeholders=0"
+  ],
+  "code-runner.executorMap": {
+    "c": "cd $dir && mkdir -p build && gcc -std=c17 -Wall -Wextra -g \"$fileName\" -o build/$fileNameWithoutExt && clear && ./build/$fileNameWithoutExt"
+  }
+}

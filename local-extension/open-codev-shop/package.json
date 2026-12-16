@@ -1,0 +1,67 @@
+{
+  "name": "open-codev-shop",
+  "displayName": "open-coDEV Shop",
+  "description": "Local catalog for open-coDEV languages, MCP servers, and skills.",
+  "publisher": "local",
+  "version": "0.4.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onView:openCodev.shop",
+    "onCommand:openCodev.openShop"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "openCodev.openShop",
+        "title": "open-coDEV: Open Shop"
+      },
+      {
+        "command": "openCodev.refresh",
+        "title": "open-coDEV: Refresh Shop"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "openCodev",
+          "title": "open-coDEV",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "openCodev": [
+        {
+          "type": "webview",
+          "id": "openCodev.shop",
+          "name": "Shop"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "openCodev.refresh",
+          "when": "view == openCodev.shop",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "open-coDEV Shop",
+      "properties": {
+        "openCodev.repoPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the open-coDEV repository (contains install.sh, languages/, and scripts/). Leave empty to auto-detect."
+        }
+      }
+    }
+  }
+}

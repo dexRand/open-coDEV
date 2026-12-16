@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# open-coDEV self-update.
+set -euo pipefail
+exec python3 "$HOME/.config/opencode/bin/open-codev-update.py" "$@"

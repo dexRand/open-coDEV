@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install linters
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fish zsh shellcheck
+          python -m pip install --upgrade "ruff==0.17.6"
+
+      - name: Run checks
+        run: ./scripts/test.sh
+
+  test-distro:
+    name: test (${{ matrix.distro }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: debian
+            image: debian:bookworm
+            install: |
+              apt-get update
+              apt-get install -y --no-install-recommends git python3 python3-pip fish zsh shellcheck ca-certificates
+              python3 -m pip install --break-system-packages "ruff==0.17.6"
+          - distro: fedora
+            image: fedora:latest
+            install: |
+              dnf install -y git python3 python3-pip fish zsh shellcheck ca-certificates
+              python3 -m pip install --break-system-packages "ruff==0.17.6"
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Install test tools (${{ matrix.distro }})
+        run: ${{ matrix.install }}
+
+      - uses: actions/checkout@v4
+
+      - name: Run checks (${{ matrix.distro }})
+        run: ./scripts/test.sh

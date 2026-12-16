@@ -1,0 +1,115 @@
+// Merge these keys into your ~/.config/opencode/opencode.jsonc
+// (keep the rest of your configuration: model, mcp, etc.)
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // No automatic session sharing
+  "share": "disabled",
+
+  // "notify" = check for updates (version only, not content)
+  // "disable" = zero update calls
+  "update": "notify",
+
+  // Block web search and ask before every fetch
+  "websearch": false,
+
+  // Agent guardrails. Rules are ordered: the last match wins.
+  "permissions": [
+    // --- Access outside the project ---
+    { "action": "external_directory", "resource": "*", "effect": "ask" },
+    { "action": "external_directory", "resource": "/etc/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "/var/log/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "/tmp/*", "effect": "allow" },
+
+    // --- Shell: permissive base, with explicit blocks ---
+    { "action": "shell", "resource": "*", "effect": "allow" },
+    { "action": "shell", "resource": "sudo *", "effect": "ask" },
+    { "action": "shell", "resource": "rm *", "effect": "ask" },
+    { "action": "shell", "resource": "dd *", "effect": "ask" },
+    { "action": "shell", "resource": "git push *", "effect": "ask" },
+    { "action": "shell", "resource": "pacman -*", "effect": "ask" },
+    { "action": "shell", "resource": "pacman -Q*", "effect": "allow" },
+    { "action": "shell", "resource": "pacman -Ss*", "effect": "allow" },
+    { "action": "shell", "resource": "pacman -Si*", "effect": "allow" },
+    { "action": "shell", "resource": "systemctl *", "effect": "ask" },
+    { "action": "shell", "resource": "systemctl status *", "effect": "allow" },
+    { "action": "shell", "resource": "chmod -R *", "effect": "ask" },
+    { "action": "shell", "resource": "chown -R *", "effect": "ask" },
+
+    // --- Edit: workspace allowed, system dirs ask ---
+    { "action": "edit", "resource": "*", "effect": "allow" },
+    { "action": "edit", "resource": "/etc/*", "effect": "ask" },
+    { "action": "edit", "resource": "/boot/*", "effect": "ask" },
+    { "action": "edit", "resource": "/usr/*", "effect": "ask" },
+
+    // --- MCP filesystem: reads allowed, writes ask ---
+    { "action": "fs_*", "resource": "*", "effect": "allow" },
+    { "action": "fs_write_*", "resource": "*", "effect": "ask" },
+    { "action": "fs_append_*", "resource": "*", "effect": "ask" },
+    { "action": "fs_edit_*", "resource": "*", "effect": "ask" },
+    { "action": "fs_create_*", "resource": "*", "effect": "ask" },
+    { "action": "fs_move_*", "resource": "*", "effect": "ask" },
+    { "action": "fs_copy_*", "resource": "*", "effect": "ask" },
+
+    // --- Network ---
+    { "action": "websearch", "resource": "*", "effect": "deny" },
+    { "action": "webfetch", "resource": "*", "effect": "ask" }
+  ],
+
+  // "auto" agent: removes guardrails (asks nothing except the commands below).
+  // Select it in chat with /agent or from the picker.
+  "agents": {
+    "auto": {
+      "description": "Auto: no guardrails except catastrophic commands (hard deny)",
+      "mode": "primary",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "allow" }
+      ]
+    }
+  },
+
+  // Hard deny: cannot be approved or overridden by any agent.
+  "policies": [
+    { "action": "tool.use", "resource": "shell:rm -rf /", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf --no-preserve-root /", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /etc*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /usr*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /var/lib*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /boot*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /root*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /home", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /home/", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /lib*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /bin*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /sbin*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /proc*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /sys*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /dev*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /mnt*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf /media*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf ~", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:rm -rf $HOME", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:sudo rm -rf /", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:sudo rm -rf /etc*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:sudo rm -rf /usr*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:sudo rm -rf /var/lib*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:sudo rm -rf /boot*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:mkfs *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:dd *of=/dev/*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:shutdown *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:reboot *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:poweroff *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:systemctl poweroff*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:systemctl reboot*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:systemctl halt*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:sudo shutdown *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:sudo reboot *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:sudo poweroff *", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:chmod -R 777 /", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:chmod -R 777 /etc*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:chmod -R 777 /usr*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:chown -R * /", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:chown -R * /etc*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:chown -R * /usr*", "effect": "deny" }
+  ]
+}

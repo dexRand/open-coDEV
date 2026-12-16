@@ -1,0 +1,14 @@
+{
+  "id": "c",
+  "name": "C",
+  "description": "clangd, Code Runner, and LLDB debug for C17.",
+  "default": true,
+  "extensions": [
+    "llvm-vs-code-extensions.vscode-clangd",
+    "vadimcn.vscode-lldb"
+  ],
+  "settings": "settings.json",
+  "snippets": ["snippets/c.json"],
+  "template": "template",
+  "prerequisites": ["gcc", "clangd", "gdb"]
+}

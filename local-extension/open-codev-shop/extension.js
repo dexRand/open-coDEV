@@ -1,0 +1,909 @@
+const { execFile, spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { promisify } = require('util');
+const vscode = require('vscode');
+
+const execFileAsync = promisify(execFile);
+
+const CATALOGS = {
+  languages: 'languages.json',
+  mcp: 'mcp.json',
+  skills: 'skills.json',
+};
+
+function readCatalog(extensionUri, name) {
+  const file = path.join(extensionUri.fsPath, 'catalog', CATALOGS[name]);
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+function readCatalogs(extensionUri) {
+  return {
+    languages: readCatalog(extensionUri, 'languages'),
+    mcp: readCatalog(extensionUri, 'mcp'),
+    skills: readCatalog(extensionUri, 'skills'),
+  };
+}
+
+function nonce() {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let value = '';
+  for (let i = 0; i < 32; i += 1) {
+    value += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return value;
+}
+
+function expandPath(value) {
+  if (!value) {
+    return '';
+  }
+  if (value === '~') {
+    return os.homedir();
+  }
+  if (value.startsWith('~/') || value.startsWith('~\\')) {
+    return path.join(os.homedir(), value.slice(2));
+  }
+  return value;
+}
+
+function repoCandidates() {
+  const candidates = [];
+  const configured = vscode.workspace.getConfiguration('openCodev').get('repoPath');
+  if (configured) {
+    candidates.push(expandPath(configured));
+  }
+  for (const folder of vscode.workspace.workspaceFolders || []) {
+    candidates.push(folder.uri.fsPath);
+  }
+  candidates.push(path.join(os.homedir(), 'open-coDEV'));
+  return candidates;
+}
+
+function findRepo() {
+  for (const candidate of repoCandidates()) {
+    if (
+      candidate &&
+      fs.existsSync(path.join(candidate, 'languages')) &&
+      fs.existsSync(path.join(candidate, 'scripts', 'apply_lang.py'))
+    ) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+function userDir(context) {
+  return path.dirname(path.dirname(context.globalStorageUri.fsPath));
+}
+
+function childEnv() {
+  const extras = [
+    path.join(os.homedir(), '.local', 'bin'),
+    path.join(os.homedir(), '.local', 'share', 'open-codev', 'node', 'current', 'bin'),
+  ];
+  return {
+    ...process.env,
+    PATH: [...extras, process.env.PATH || ''].join(path.delimiter),
+  };
+}
+
+async function runApply(root, args) {
+  const script = path.join(root, 'scripts', 'apply_lang.py');
+  const { stdout } = await execFileAsync('python3', [script, ...args], {
+    cwd: root,
+    env: childEnv(),
+    maxBuffer: 1024 * 1024,
+  });
+  return JSON.parse(stdout);
+}
+
+async function runExec(command, args, options = {}) {
+  const { stdout, stderr } = await execFileAsync(command, args, {
+    cwd: options.cwd,
+    env: options.env || childEnv(),
+    timeout: options.timeout || 60000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  return { stdout, stderr };
+}
+
+function runWithInput(command, args, input, options = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env || childEnv(),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM');
+      reject(new Error('command timed out'));
+    }, options.timeout || 10000);
+    child.stdin.on('error', () => {});
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) {
+        resolve({ stdout, stderr });
+      } else {
+        reject(new Error(stderr.trim() || `exit code ${code}`));
+      }
+    });
+    child.stdin.end(String(input));
+  });
+}
+
+function readSkillsLock() {
+  const file = path.join(os.homedir(), '.config', 'opencode', 'skills.lock.json');
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return {
+      skills: data && typeof data.skills === 'object' ? data.skills : {},
+      error: '',
+    };
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      return { skills: {}, error: '' };
+    }
+    return {
+      skills: {},
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function readManagedMcp() {
+  try {
+    const file = path.join(os.homedir(), '.config', 'opencode', 'mcp-managed.json');
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return data && typeof data.managed === 'object' ? data.managed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function mcpRuntimeStates() {
+  try {
+    const { stdout } = await runExec('opencode', ['mcp', 'list'], { timeout: 30000 });
+    const states = {};
+    for (const line of stdout.split('\n')) {
+      const match = line
+        .trim()
+        .match(/^\S+\s+([A-Za-z0-9_-]+)\s+(connected|disabled|error|failed)\b/);
+      if (match) {
+        states[match[1]] = match[2];
+      }
+    }
+    return { states, error: '' };
+  } catch (error) {
+    return {
+      states: {},
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+async function mcpCatalogStatus(root) {
+  const { stdout } = await runExec(
+    'python3',
+    [path.join(root, 'scripts', 'install_mcp.py'), 'list', '--json'],
+    { cwd: root, timeout: 20000 }
+  );
+  return JSON.parse(stdout);
+}
+
+async function waitForExtension(id, timeout = 6000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (vscode.extensions.getExtension(id)) {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return Boolean(vscode.extensions.getExtension(id));
+}
+
+class ShopProvider {
+  constructor(context) {
+    this.context = context;
+    this.extensionUri = context.extensionUri;
+    this.view = undefined;
+    this.catalogs = undefined;
+    this.output = vscode.window.createOutputChannel('open-coDEV Shop');
+  }
+
+  resolveWebviewView(view) {
+    this.view = view;
+    view.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media')],
+    };
+    view.webview.html = this.html(view.webview);
+    view.webview.onDidReceiveMessage(async (message) => {
+      try {
+        if (message.type === 'ready' || message.type === 'refresh') {
+          await this.postData();
+        } else if (message.type === 'installLanguage') {
+          await this.installLanguage(message.id);
+        } else if (message.type === 'removeLanguage') {
+          await this.removeLanguage(message.id);
+        } else if (message.type === 'createProject') {
+          await this.createProject(message.id);
+        } else if (message.type === 'enableMcp') {
+          await this.enableMcp(message.id);
+        } else if (message.type === 'disableMcp') {
+          await this.disableMcp(message.id);
+        } else if (message.type === 'setSecret') {
+          await this.setSecret(message.id, message.secret);
+        } else if (message.type === 'installSkill') {
+          await this.installSkill(message.id);
+        } else if (message.type === 'removeSkill') {
+          await this.removeSkill(message.id);
+        }
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        this.output.appendLine(`error: ${text}`);
+        this.post({ type: 'actionError', message: text });
+      }
+    });
+  }
+
+  post(message) {
+    if (this.view) {
+      this.view.webview.postMessage(message);
+    }
+  }
+
+  html(webview) {
+    const token = nonce();
+    const styleUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this.extensionUri, 'media', 'shop.css')
+    );
+    const scriptUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this.extensionUri, 'media', 'shop.js')
+    );
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data:; style-src ${webview.cspSource}; script-src 'nonce-${token}';">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="${styleUri}">
+  <title>open-coDEV Shop</title>
+</head>
+<body>
+  <header class="shop-header">
+    <div>
+      <h1>open-coDEV</h1>
+      <p class="subtitle">Languages, MCP servers, and skills available in this repo.</p>
+    </div>
+    <button id="refresh" class="icon-button" title="Refresh catalog" aria-label="Refresh catalog">&#x21bb;</button>
+  </header>
+  <div class="toolbar">
+    <nav id="tabs" class="tabs" role="tablist" aria-label="Shop sections">
+      <button class="tab" data-tab="languages" role="tab" aria-selected="true">Languages <span class="count" data-count="languages">0</span></button>
+      <button class="tab" data-tab="mcp" role="tab" aria-selected="false">MCP <span class="count" data-count="mcp">0</span></button>
+      <button class="tab" data-tab="skills" role="tab" aria-selected="false">Skills <span class="count" data-count="skills">0</span></button>
+    </nav>
+    <input id="search" class="search" type="search" placeholder="Filter..." aria-label="Filter catalog">
+  </div>
+  <main id="content" class="content" aria-live="polite">
+    <div class="empty">Loading catalogs...</div>
+  </main>
+  <footer class="footer">
+    Catalogs are generated from the repository manifests.
+  </footer>
+  <script nonce="${token}" src="${scriptUri}"></script>
+</body>
+</html>`;
+  }
+
+  async languageStatus(item) {
+    const missingExtensions = (item.extensions || []).filter(
+      (id) => !vscode.extensions.getExtension(id)
+    );
+    const root = findRepo();
+    let settingsMissing = [];
+    let snippetsMissing = [];
+    let checkError = '';
+    if (root) {
+      try {
+        const result = await runApply(root, [
+          '--lang',
+          item.id,
+          '--user-dir',
+          userDir(this.context),
+          '--check',
+          '--json',
+        ]);
+        settingsMissing = result.settingsMissing || [];
+        snippetsMissing = result.snippetsMissing || [];
+      } catch (error) {
+        checkError = error instanceof Error ? error.message : String(error);
+      }
+    }
+    let status = 'missing';
+    if (missingExtensions.length === 0) {
+      if (!root) {
+        status = 'partial';
+      } else if (settingsMissing.length === 0 && snippetsMissing.length === 0 && !checkError) {
+        status = 'installed';
+      } else {
+        status = 'partial';
+      }
+    }
+    return {
+      ...item,
+      missingExtensions,
+      settingsMissing,
+      snippetsMissing,
+      checkError,
+      repo: Boolean(root),
+      status,
+      canCreate: Boolean(item.template),
+    };
+  }
+
+  async mcpStatus() {
+    const base = (this.catalogs && this.catalogs.mcp && this.catalogs.mcp.servers) || [];
+    const root = findRepo();
+    if (!root) {
+      return base.map((item) => ({
+        ...item,
+        configured: false,
+        runtime: 'not configured',
+        state: 'available',
+        missing: [],
+        disabledReason: [],
+        requiredSecrets: [],
+        secretActions: [],
+        runtimeError: '',
+      }));
+    }
+    let catalog = [];
+    let runtime = { states: {}, error: '' };
+    try {
+      [catalog, runtime] = await Promise.all([
+        mcpCatalogStatus(root),
+        mcpRuntimeStates(),
+      ]);
+    } catch (error) {
+      runtime = {
+        states: {},
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    const byId = new Map((catalog || []).map((item) => [item.id, item]));
+    const managed = readManagedMcp();
+    return base.map((item) => {
+      const check = byId.get(item.id) || item;
+      const info = managed[item.id];
+      const configured = Boolean(info);
+      const runtimeState = runtime.states[item.id] || '';
+      let state = 'available';
+      if (configured) {
+        if (runtimeState === 'connected') {
+          state = 'connected';
+        } else if (runtimeState === 'disabled') {
+          state = 'disabled';
+        } else if (runtimeState === 'error' || runtimeState === 'failed') {
+          state = 'error';
+        } else {
+          state = 'configured';
+        }
+      }
+      const required = (check.requires || [])
+        .filter((value) => typeof value === 'string' && value.startsWith('secret:'))
+        .map((value) => value.slice(7));
+      const tokenLike = (check.secrets || []).filter((name) => /_(KEY|TOKEN)$/.test(name));
+      const secretActions = Array.from(new Set([...required, ...tokenLike])).map((name) => ({
+        name,
+        label: name === 'CONTEXT7_API_KEY' ? 'Set API key' : 'Set token',
+        required: required.includes(name),
+      }));
+      return {
+        ...item,
+        ...check,
+        configured,
+        runtime: runtimeState || (configured ? 'configured' : 'not configured'),
+        state,
+        missing: check.missing || [],
+        disabledReason:
+          info && Array.isArray(info.missing) ? info.missing : [],
+        requiredSecrets: required,
+        secretActions,
+        runtimeError: runtime.error,
+      };
+    });
+  }
+
+  skillsStatus() {
+    const base =
+      (this.catalogs && this.catalogs.skills && this.catalogs.skills.skills) || [];
+    const lock = readSkillsLock();
+    const skillsDir = path.join(os.homedir(), '.config', 'opencode', 'skills');
+    const hasRepo = Boolean(findRepo());
+    return base.map((item) => {
+      const managed = item.kind === 'skill' || item.kind === 'pack';
+      const entries = Object.values(lock.skills).filter(
+        (entry) => entry && entry.pack === item.id
+      );
+      const missingDirs = entries
+        .filter(
+          (entry) =>
+            !entry.id || !fs.existsSync(path.join(skillsDir, String(entry.id)))
+        )
+        .map((entry) => entry.id);
+      let status = 'missing';
+      if (!managed) {
+        status = 'external';
+      } else if (entries.length > 0) {
+        status = missingDirs.length ? 'partial' : 'installed';
+      }
+      return {
+        ...item,
+        managed,
+        installedCount: entries.length,
+        missingDirs,
+        status,
+        lockError: lock.error,
+        repo: hasRepo,
+      };
+    });
+  }
+
+  async postData() {
+    if (!this.view) {
+      return;
+    }
+    try {
+      this.catalogs = readCatalogs(this.extensionUri);
+      const [languages, mcp] = await Promise.all([
+        Promise.all(
+          this.catalogs.languages.languages.map((item) => this.languageStatus(item))
+        ),
+        this.mcpStatus(),
+      ]);
+      const skills = this.skillsStatus();
+      this.post({
+        type: 'data',
+        data: {
+          ...this.catalogs,
+          languages: { ...this.catalogs.languages, languages },
+          mcp: { ...this.catalogs.mcp, servers: mcp },
+          skills: { ...this.catalogs.skills, skills },
+        },
+        repo: findRepo() || null,
+      });
+    } catch (error) {
+      this.post({
+        type: 'error',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  language(id) {
+    if (!this.catalogs) {
+      return undefined;
+    }
+    return this.catalogs.languages.languages.find((item) => item.id === id);
+  }
+
+  async installLanguage(id) {
+    const item = this.language(id);
+    const root = findRepo();
+    if (!item || !root) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    const installed = [];
+    for (const extension of item.extensions || []) {
+      if (!vscode.extensions.getExtension(extension)) {
+        await vscode.commands.executeCommand(
+          'workbench.extensions.installExtension',
+          extension
+        );
+        await waitForExtension(extension);
+        installed.push(extension);
+      }
+    }
+    const result = await runApply(root, [
+      '--lang',
+      id,
+      '--user-dir',
+      userDir(this.context),
+      '--json',
+    ]);
+    this.output.appendLine(`install ${id}: ${result.actions.join('; ')}`);
+    this.post({
+      type: 'notice',
+      message: `Installed ${item.name}: ${installed.length} extension(s), settings and snippets applied.`,
+    });
+    await this.postData();
+    if (installed.length) {
+      vscode.window.showInformationMessage(
+        'open-coDEV: reload the window if the new extensions do not appear yet.'
+      );
+    }
+  }
+
+  async removeLanguage(id) {
+    const item = this.language(id);
+    const root = findRepo();
+    if (!item || !root) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    const answer = await vscode.window.showWarningMessage(
+      `Remove the ${item.name} pack? Extensions are uninstalled; settings and snippets are removed only when unchanged. Projects are never deleted.`,
+      { modal: true },
+      'Remove'
+    );
+    if (answer !== 'Remove') {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    for (const extension of item.extensions || []) {
+      if (vscode.extensions.getExtension(extension)) {
+        await vscode.commands.executeCommand(
+          'workbench.extensions.uninstallExtension',
+          extension
+        );
+      }
+    }
+    const result = await runApply(root, [
+      '--lang',
+      id,
+      '--user-dir',
+      userDir(this.context),
+      '--remove',
+      '--json',
+    ]);
+    this.output.appendLine(`remove ${id}: ${result.actions.join('; ')}`);
+    if (result.skipped.length) {
+      this.output.appendLine(`remove ${id} kept: ${result.skipped.join('; ')}`);
+    }
+    this.post({
+      type: 'notice',
+      message: `Removed ${item.name}. Settings/snippets that you changed were kept.`,
+    });
+    await this.postData();
+  }
+
+  async createProject(id) {
+    const item = this.language(id);
+    const root = findRepo();
+    if (!item || !root) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    if (!item.template) {
+      throw new Error(`${item.name} has no project template`);
+    }
+    const defaultUri =
+      (vscode.workspace.workspaceFolders || [])[0]?.uri || vscode.Uri.file(os.homedir());
+    const folder = await vscode.window.showOpenDialog({
+      canSelectFiles: false,
+      canSelectFolders: true,
+      canSelectMany: false,
+      defaultUri,
+      openLabel: 'Create project here',
+    });
+    if (!folder || !folder.length) {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    const name = await vscode.window.showInputBox({
+      prompt: `Project name for the ${item.name} template`,
+      validateInput: (value) =>
+        /^[A-Za-z][A-Za-z0-9._-]*$/.test(value)
+          ? undefined
+          : 'Use letters, numbers, dot, underscore, or hyphen',
+    });
+    if (!name) {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    const target = path.join(folder[0].fsPath, name);
+    const script = path.join(root, 'scripts', 'new-project.sh');
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: `open-coDEV: creating ${name}`,
+        cancellable: false,
+      },
+      async () => {
+        try {
+          const { stdout, stderr } = await execFileAsync(
+            'bash',
+            [script, '--lang', id, name],
+            { cwd: folder[0].fsPath, env: childEnv(), maxBuffer: 4 * 1024 * 1024 }
+          );
+          if (stdout) {
+            this.output.appendLine(stdout.trim());
+          }
+          if (stderr) {
+            this.output.appendLine(stderr.trim());
+          }
+        } catch (error) {
+          const detail =
+            error && typeof error === 'object' && 'stderr' in error
+              ? String(error.stderr)
+              : String(error);
+          this.output.appendLine(detail);
+          this.output.show(true);
+          throw new Error(`project creation failed: ${detail.split('\n')[0]}`);
+        }
+      }
+    );
+    const open = await vscode.window.showInformationMessage(
+      `Created ${name} at ${target}`,
+      'Open project'
+    );
+    if (open === 'Open project') {
+      await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(target), true);
+    }
+    await this.postData();
+  }
+
+  mcpEntry(id) {
+    const servers = (this.catalogs && this.catalogs.mcp && this.catalogs.mcp.servers) || [];
+    return servers.find((item) => item.id === id);
+  }
+
+  skillEntry(id) {
+    const skills =
+      (this.catalogs && this.catalogs.skills && this.catalogs.skills.skills) || [];
+    return skills.find((item) => item.id === id);
+  }
+
+  async installSkill(id) {
+    const root = findRepo();
+    const item = this.skillEntry(id);
+    if (!root || !item) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    if (item.kind !== 'skill' && item.kind !== 'pack') {
+      throw new Error(`${item.name} is external opt-in and is not installed by this installer`);
+    }
+    const dest = path.join(os.homedir(), '.config', 'opencode', 'skills');
+    const lock = path.join(os.homedir(), '.config', 'opencode', 'skills.lock.json');
+    const { stdout, stderr } = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: `open-coDEV: installing ${item.name}`,
+        cancellable: false,
+      },
+      () =>
+        runExec(
+          'python3',
+          [
+            path.join(root, 'scripts', 'install_skills.py'),
+            'install',
+            '--ids',
+            id,
+            '--dest',
+            dest,
+            '--lock',
+            lock,
+            '--strict',
+          ],
+          { cwd: root, timeout: 10 * 60 * 1000 }
+        )
+    );
+    if (stdout) {
+      this.output.appendLine(stdout.trim());
+    }
+    if (stderr) {
+      this.output.appendLine(stderr.trim());
+    }
+    this.post({
+      type: 'notice',
+      message: `${item.name}: installed from the pinned catalog.`,
+    });
+    await this.postData();
+  }
+
+  async removeSkill(id) {
+    const root = findRepo();
+    const item = this.skillEntry(id);
+    if (!root || !item) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    const status = this.skillsStatus().find((entry) => entry.id === id) || item;
+    const answer = await vscode.window.showWarningMessage(
+      `Remove ${item.name}? This removes the skill directories listed in the lock for this catalog entry. User-added skills are untouched.`,
+      { modal: true },
+      'Remove'
+    );
+    if (answer !== 'Remove') {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    const dest = path.join(os.homedir(), '.config', 'opencode', 'skills');
+    const lock = path.join(os.homedir(), '.config', 'opencode', 'skills.lock.json');
+    const { stdout, stderr } = await runExec(
+      'python3',
+      [
+        path.join(root, 'scripts', 'install_skills.py'),
+        'remove',
+        '--ids',
+        id,
+        '--dest',
+        dest,
+        '--lock',
+        lock,
+      ],
+      { cwd: root, timeout: 60000 }
+    );
+    if (stdout) {
+      this.output.appendLine(stdout.trim());
+    }
+    if (stderr) {
+      this.output.appendLine(stderr.trim());
+    }
+    this.post({
+      type: 'notice',
+      message: `${item.name}: removed ${status.installedCount || 0} skill(s) from the lock.`,
+    });
+    await this.postData();
+  }
+
+  async promptSecret(name) {
+    const value = await vscode.window.showInputBox({
+      prompt: `Value for ${name}`,
+      password: true,
+      ignoreFocusOut: true,
+      validateInput: (input) => (input && input.trim() ? undefined : 'Value cannot be empty'),
+    });
+    if (value === undefined) {
+      this.post({ type: 'actionCancelled' });
+      return undefined;
+    }
+    return value.trim();
+  }
+
+  async writeSecret(root, name, value) {
+    const script = path.join(root, 'scripts', 'secrets.py');
+    await runWithInput(
+      'python3',
+      [script, 'set', name, '--stdin'],
+      `${value}\n`,
+      { cwd: root }
+    );
+  }
+
+  async enableMcp(id) {
+    const root = findRepo();
+    const item = this.mcpEntry(id);
+    if (!root || !item) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    const status = (await this.mcpStatus()).find((entry) => entry.id === id) || item;
+    for (const secret of status.requiredSecrets || []) {
+      const rejected = (status.disabledReason || []).some((reason) =>
+        String(reason).startsWith(`${secret} (`)
+      );
+      const missing = (status.missing || []).includes(secret);
+      if (missing || rejected) {
+        const value = await this.promptSecret(secret);
+        if (value === undefined) {
+          return;
+        }
+        await this.writeSecret(root, secret, value);
+      }
+    }
+    const script = path.join(root, 'install.sh');
+    const { stdout, stderr } = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: `open-coDEV: enabling ${item.name}`,
+        cancellable: false,
+      },
+      () =>
+        runExec(
+          'bash',
+          [script, '--mcp-only', '--with-mcp', id, '--non-interactive'],
+          { cwd: root, timeout: 15 * 60 * 1000 }
+        )
+    );
+    if (stdout) {
+      this.output.appendLine(stdout.trim());
+    }
+    if (stderr) {
+      this.output.appendLine(stderr.trim());
+    }
+    const disabledMatch = stdout.match(
+      /: configured but disabled \(missing: ([^)]+)\)/
+    );
+    const message = disabledMatch
+      ? `${item.name}: configured but disabled (${disabledMatch[1]}). See the card for details.`
+      : `${item.name}: MCP config updated. Restart the chat server (Srv off, then ↻) to load it.`;
+    this.post({ type: 'notice', message });
+    await this.postData();
+  }
+
+  async disableMcp(id) {
+    const root = findRepo();
+    const item = this.mcpEntry(id);
+    if (!root || !item) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    const script = path.join(root, 'install.sh');
+    const { stdout, stderr } = await runExec(
+      'bash',
+      [script, '--mcp-only', '--without-mcp', id, '--non-interactive'],
+      { cwd: root, timeout: 60000 }
+    );
+    if (stdout) {
+      this.output.appendLine(stdout.trim());
+    }
+    if (stderr) {
+      this.output.appendLine(stderr.trim());
+    }
+    this.post({
+      type: 'notice',
+      message: `${item.name}: MCP config removed. Restart the chat server (Srv off, then ↻) to unload it.`,
+    });
+    await this.postData();
+  }
+
+  async setSecret(id, secret) {
+    const root = findRepo();
+    const item = this.mcpEntry(id);
+    if (!root || !item) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    const status = (await this.mcpStatus()).find((entry) => entry.id === id) || item;
+    const action = (status.secretActions || []).find((entry) => entry.name === secret);
+    if (!action) {
+      throw new Error(`unknown secret for ${id}: ${secret}`);
+    }
+    const value = await this.promptSecret(secret);
+    if (value === undefined) {
+      return;
+    }
+    await this.writeSecret(root, secret, value);
+    this.post({
+      type: 'notice',
+      message: `${secret} saved through the secrets helper. Click Enable/Repair to apply it.`,
+    });
+    await this.postData();
+  }
+
+  refresh() {
+    this.postData();
+  }
+}
+
+function activate(context) {
+  const provider = new ShopProvider(context);
+  context.subscriptions.push(provider.output);
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider('openCodev.shop', provider, {
+      webviewOptions: { retainContextWhenHidden: true },
+    })
+  );
+  context.subscriptions.push(
+    vscode.commands.registerCommand('openCodev.openShop', async () => {
+      await vscode.commands.executeCommand('workbench.view.extension.openCodev');
+    })
+  );
+  context.subscriptions.push(
+    vscode.commands.registerCommand('openCodev.refresh', () => provider.refresh())
+  );
+}
+
+function deactivate() {}
+
+module.exports = { activate, deactivate };

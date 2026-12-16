@@ -1,0 +1,668 @@
+#!/usr/bin/env bash
+# Static and functional checks. Used locally and by GitHub Actions.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+export PYTHONDONTWRITEBYTECODE=1
+TMP_HOME="$(mktemp -d)"
+trap 'if [[ -n "${TMP_HOME:-}" ]]; then rm -rf "$TMP_HOME"; fi' EXIT
+
+echo "==> shell syntax"
+bash -n install.sh
+bash -n scripts/new-project.sh
+bash -n scripts/test.sh
+bash -n scripts/mcp-toggle.sh
+bash -n scripts/ocdeps
+bash -n scripts/ocsecrets
+bash -n scripts/ocdoctor
+bash -n scripts/ocsmoke
+bash -n scripts/ocupdate
+for script in mcp/bin/*.sh; do
+  bash -n "$script"
+done
+bash -n dotfiles/shell/bashrc.snippet
+if command -v zsh >/dev/null 2>&1; then
+  zsh -n dotfiles/shell/zshrc.snippet
+else
+  echo "    zsh not installed, skipping"
+fi
+if command -v fish >/dev/null 2>&1; then
+  fish -n dotfiles/shell/fish.conf
+else
+  echo "    fish not installed, skipping"
+fi
+
+echo "==> shellcheck"
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck -x install.sh scripts/new-project.sh scripts/test.sh scripts/mcp-toggle.sh scripts/ocdeps scripts/ocsecrets scripts/ocdoctor scripts/ocsmoke scripts/ocupdate mcp/bin/*.sh
+else
+  echo "    shellcheck not installed, skipping"
+fi
+
+echo "==> ruff"
+if command -v ruff >/dev/null 2>&1; then
+  ruff check --no-cache scripts
+else
+  echo "    ruff not installed, skipping"
+fi
+
+echo "==> python syntax"
+python3 - <<'PY'
+import glob
+
+for path in sorted(glob.glob("scripts/*.py")):
+    with open(path, encoding="utf-8") as handle:
+        compile(handle.read(), path, "exec")
+print("    python syntax OK")
+PY
+
+echo "==> JSON / JSONC"
+python3 - <<'PY'
+import glob
+import json
+import sys
+
+sys.path.insert(0, "scripts")
+from oc_lib import load_jsonc
+
+json_files = (
+    glob.glob("languages/*/language.json")
+    + glob.glob("languages/*/settings.json")
+    + [
+        "settings.template.json",
+        "skills/catalog.json",
+        "mcp/catalog.json",
+        "local-extension/opencode-chat/package.json",
+        "local-extension/opencode-add-to-chat/package.json",
+        "local-extension/opencode-python-debug/package.json",
+        "local-extension/open-codev-shop/package.json",
+    ]
+    + glob.glob("local-extension/open-codev-shop/catalog/*.json")
+)
+for path in json_files:
+    with open(path, encoding="utf-8") as handle:
+        json.load(handle)
+
+jsonc_files = (
+    glob.glob("languages/*/snippets/*.json")
+    + ["dotfiles/opencode-privacy.jsonc", "keybindings.json"]
+)
+for path in jsonc_files:
+    load_jsonc(path)
+
+print("    JSON / JSONC OK")
+PY
+
+echo "==> README links"
+python3 - <<'PY'
+import pathlib
+import re
+import sys
+
+files = [pathlib.Path("README.md"), pathlib.Path("README.it.md")]
+files += sorted(pathlib.Path("docs").rglob("*.md"))
+for path in files:
+    text = path.read_text(encoding="utf-8")
+    links = re.findall(r"\]\(([^)]+)\)", text)
+    links += re.findall(r'(?:src|href)="([^"]+)"', text)
+    for link in links:
+        if link.startswith(("http://", "https://", "#", "mailto:")):
+            continue
+        target = link.split("#", 1)[0]
+        if not target or target.startswith("/"):
+            continue
+        if not (path.parent / target).resolve().exists():
+            print(f"    {path}: missing link: {link}")
+            sys.exit(1)
+print("    README/docs links OK")
+PY
+
+echo "==> skill dry-run"
+SKILL_DEST="$TMP_HOME/skills"
+SKILL_LOCK="$TMP_HOME/skills.lock.json"
+python3 scripts/install_skills.py install --ids find-skills --dest "$SKILL_DEST" --lock "$SKILL_LOCK" --dry-run >/dev/null
+if [[ -e "$SKILL_DEST" || -e "$SKILL_LOCK" ]]; then
+  echo "    skill dry-run wrote files"
+  exit 1
+fi
+
+echo "==> CLI lists"
+./install.sh --list-langs >/dev/null
+./install.sh --list-skills >/dev/null
+./install.sh --list-mcp >/dev/null
+
+echo "==> MCP dry-run does not write"
+HOME="$TMP_HOME" ./install.sh --dry-run --skip-extensions --skip-skills --skip-shell --with-mcp context7 >/dev/null
+HOME="$TMP_HOME" ./install.sh --dry-run --skip-extensions --skip-skills --skip-shell --with-mcp filesystem >/dev/null
+if [[ -e "$TMP_HOME/.config/opencode/opencode.jsonc" ]]; then
+  echo "    MCP dry-run wrote the config"
+  exit 1
+fi
+HOME="$TMP_HOME" python3 scripts/deps.py status >/dev/null
+HOME="$TMP_HOME" python3 scripts/secrets.py list >/dev/null
+printf 'secret_via_stdin_12345\n' | HOME="$TMP_HOME" python3 scripts/secrets.py set TEST_STDIN --stdin >/dev/null
+HOME="$TMP_HOME" python3 scripts/secrets.py check TEST_STDIN >/dev/null
+python3 scripts/install_mcp.py list --json >/dev/null
+HOME="$TMP_HOME" ./install.sh --mcp-only --with-mcp context7 --dry-run >/dev/null
+if [[ -e "$TMP_HOME/.config/opencode/opencode.jsonc" ]]; then
+  echo "    MCP-only dry-run wrote the config"
+  exit 1
+fi
+
+echo "==> doctor"
+if HOME="$TMP_HOME" python3 scripts/doctor.py --no-network --json >"$TMP_HOME/doctor.json"; then
+  echo "    expected doctor to report the missing config"
+  exit 1
+fi
+python3 - "$TMP_HOME/doctor.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    report = json.load(handle)
+assert report["checks"], "doctor produced no checks"
+assert report["summary"]["error"] >= 1, "doctor did not flag the missing config"
+print("    doctor output OK")
+PY
+
+echo "==> mcp smoke"
+SMOKE_HOME="$TMP_HOME/smoke"
+mkdir -p "$SMOKE_HOME"
+cat > "$SMOKE_HOME/fake_mcp.py" <<'PY'
+import json
+import sys
+
+fail = "fail" in sys.argv
+for line in sys.stdin:
+    message = json.loads(line)
+    method = message.get("method")
+    if method == "initialize":
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "id": message["id"],
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "serverInfo": {"name": "fake", "version": "1"},
+            },
+        }), flush=True)
+    elif method == "tools/call":
+        if fail:
+            result = {"isError": True, "content": [{"type": "text", "text": "fake failure"}]}
+        else:
+            result = {"content": [{"type": "text", "text": "ok"}]}
+        print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+PY
+cat > "$SMOKE_HOME/config.jsonc" <<JSON
+{"mcp": {"servers": {"filesystem": {"type": "local", "command": ["python3", "$SMOKE_HOME/fake_mcp.py"]}, "context7": {"type": "remote", "url": "http://127.0.0.1:1"}}}}
+JSON
+printf '{"managed": {}}' > "$SMOKE_HOME/manifest.json"
+: > "$SMOKE_HOME/secrets.env"
+python3 scripts/mcp_smoke.py --config "$SMOKE_HOME/config.jsonc" \
+  --manifest "$SMOKE_HOME/manifest.json" --secrets "$SMOKE_HOME/secrets.env" \
+  --only filesystem --timeout 5 --json > "$SMOKE_HOME/ok.json"
+python3 - "$SMOKE_HOME/ok.json" <<'PY'
+import json
+import sys
+
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+assert report["summary"]["ok"] == 1, report
+assert report["results"][0]["server"] == "filesystem"
+PY
+python3 scripts/mcp_smoke.py --config "$SMOKE_HOME/config.jsonc" \
+  --manifest "$SMOKE_HOME/manifest.json" --secrets "$SMOKE_HOME/secrets.env" \
+  --only context7 --no-network --json > "$SMOKE_HOME/skip.json"
+python3 - "$SMOKE_HOME/skip.json" <<'PY'
+import json
+import sys
+
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+assert report["summary"]["skipped"] == 1, report
+assert report["results"][0]["detail"] == "--no-network"
+PY
+cat > "$SMOKE_HOME/config-fail.jsonc" <<JSON
+{"mcp": {"servers": {"filesystem": {"type": "local", "command": ["python3", "$SMOKE_HOME/fake_mcp.py", "fail"]}}}}
+JSON
+if python3 scripts/mcp_smoke.py --config "$SMOKE_HOME/config-fail.jsonc" \
+  --manifest "$SMOKE_HOME/manifest.json" --secrets "$SMOKE_HOME/secrets.env" \
+  --only filesystem --timeout 5 --json > "$SMOKE_HOME/fail.json"; then
+  echo "    expected smoke test failure"
+  exit 1
+fi
+python3 - "$SMOKE_HOME/fail.json" <<'PY'
+import json
+import sys
+
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+assert report["summary"]["failed"] == 1, report
+assert "fake failure" in report["results"][0]["detail"]
+PY
+python3 - <<'PY'
+text = open("mcp/bin/browser.sh", encoding="utf-8").read()
+assert 'chromium|firefox|webkit) args+=(--browser "$browser")' in text
+PY
+
+echo "==> shop webview"
+NODE_BIN="$(command -v node 2>/dev/null || true)"
+if [[ -z "$NODE_BIN" && -x "$HOME/.local/share/open-codev/node/current/bin/node" ]]; then
+  NODE_BIN="$HOME/.local/share/open-codev/node/current/bin/node"
+fi
+if [[ -n "$NODE_BIN" ]]; then
+  "$NODE_BIN" --check local-extension/open-codev-shop/extension.js
+  "$NODE_BIN" --check local-extension/open-codev-shop/media/shop.js
+else
+  echo "    node not installed, skipping JS syntax"
+fi
+python3 - <<'PY'
+import json
+
+with open("local-extension/open-codev-shop/package.json", encoding="utf-8") as handle:
+    package = json.load(handle)
+contributes = package["contributes"]
+assert contributes["viewsContainers"]["activitybar"][0]["id"] == "openCodev"
+assert contributes["views"]["openCodev"][0]["type"] == "webview"
+commands = {item["command"] for item in contributes["commands"]}
+assert {"openCodev.openShop", "openCodev.refresh"} <= commands
+config = contributes["configuration"]["properties"]
+assert "openCodev.repoPath" in config
+with open("local-extension/open-codev-shop/extension.js", encoding="utf-8") as handle:
+    source = handle.read()
+assert "default-src 'none'" in source
+assert "nonce-" in source
+assert "https://" not in source
+assert "apply_lang.py" in source
+assert "installLanguage" in source
+assert "createProject" in source
+assert "enableMcp" in source
+assert "disableMcp" in source
+assert "setSecret" in source
+assert "installSkill" in source
+assert "removeSkill" in source
+assert "skills.lock.json" in source
+assert "install_mcp.py" in source
+for asset in (
+    "local-extension/open-codev-shop/media/shop.js",
+    "local-extension/open-codev-shop/media/shop.css",
+):
+    with open(asset, encoding="utf-8") as handle:
+        content = handle.read()
+    assert "http://" not in content and "https://" not in content, asset
+with open("local-extension/open-codev-shop/media/shop.js", encoding="utf-8") as handle:
+    webview = handle.read()
+assert "data-action" in webview
+assert "installLanguage" in webview
+assert "createProject" in webview
+assert "enableMcp" in webview
+assert "disableMcp" in webview
+assert "setSecret" in webview
+assert "installSkill" in webview
+assert "removeSkill" in webview
+print("    webview contract OK")
+PY
+
+echo "==> language apply/remove"
+LANG_USER="$TMP_HOME/lang-user"
+python3 scripts/apply_lang.py --lang c --user-dir "$LANG_USER" --json \
+  >"$TMP_HOME/lang-c.json"
+python3 scripts/apply_lang.py --lang python --user-dir "$LANG_USER" --json \
+  >"$TMP_HOME/lang-python.json"
+python3 - "$LANG_USER" <<'PY'
+import json
+import os
+import sys
+
+root = sys.argv[1]
+settings = json.load(open(os.path.join(root, "settings.json"), encoding="utf-8"))
+assert "clangd.arguments" in settings
+assert settings["code-runner.executorMap"]["c"]
+assert settings["code-runner.executorMap"]["python"]
+for name in ("c.json", "python.json"):
+    assert os.path.exists(os.path.join(root, "snippets", name))
+PY
+python3 scripts/apply_lang.py --lang c --user-dir "$LANG_USER" --remove --json \
+  >"$TMP_HOME/lang-remove-c.json"
+python3 - "$LANG_USER" <<'PY'
+import json
+import os
+import sys
+
+root = sys.argv[1]
+settings = json.load(open(os.path.join(root, "settings.json"), encoding="utf-8"))
+assert "clangd.arguments" not in settings
+assert "c" not in settings["code-runner.executorMap"]
+assert "python" in settings["code-runner.executorMap"]
+assert not os.path.exists(os.path.join(root, "snippets", "c.json"))
+assert os.path.exists(os.path.join(root, "snippets", "python.json"))
+PY
+echo "// custom" >> "$LANG_USER/snippets/python.json"
+python3 - "$LANG_USER" <<'PY'
+import json
+import os
+import sys
+
+path = os.path.join(sys.argv[1], "settings.json")
+settings = json.load(open(path, encoding="utf-8"))
+settings["python.languageServer"] = "Pylance"
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(settings, handle, indent=4)
+PY
+python3 scripts/apply_lang.py --lang python --user-dir "$LANG_USER" --remove --json \
+  >"$TMP_HOME/lang-remove-python.json"
+python3 - "$LANG_USER" <<'PY'
+import json
+import os
+import sys
+
+root = sys.argv[1]
+settings = json.load(open(os.path.join(root, "settings.json"), encoding="utf-8"))
+assert settings["python.languageServer"] == "Pylance"
+assert os.path.exists(os.path.join(root, "snippets", "python.json"))
+PY
+DRY_USER="$TMP_HOME/lang-dry"
+python3 scripts/apply_lang.py --lang c --user-dir "$DRY_USER" --dry-run --json >/dev/null
+if [[ -e "$DRY_USER/settings.json" ]]; then
+  echo "    language dry-run wrote settings"
+  exit 1
+fi
+
+echo "==> skills remove"
+SKILL_RM="$TMP_HOME/skills-rm"
+mkdir -p "$SKILL_RM/dest/caveman" "$SKILL_RM/dest/user-skill"
+printf '{"skills": {"caveman": {"pack": "caveman"}, "user-skill": {"pack": "other"}}}' \
+  > "$SKILL_RM/lock.json"
+python3 scripts/install_skills.py remove --ids caveman \
+  --dest "$SKILL_RM/dest" --lock "$SKILL_RM/lock.json" --dry-run >/dev/null
+[[ -d "$SKILL_RM/dest/caveman" ]]
+python3 scripts/install_skills.py remove --ids caveman \
+  --dest "$SKILL_RM/dest" --lock "$SKILL_RM/lock.json" >/dev/null
+[[ ! -e "$SKILL_RM/dest/caveman" ]]
+[[ -d "$SKILL_RM/dest/user-skill" ]]
+python3 - "$SKILL_RM/lock.json" <<'PY'
+import json
+import sys
+
+lock = json.load(open(sys.argv[1], encoding="utf-8"))
+assert "caveman" not in lock["skills"]
+assert "user-skill" in lock["skills"]
+PY
+
+echo "==> shop catalogs"
+python3 scripts/shop_catalog.py --check >/dev/null
+python3 - <<'PY'
+import json
+
+skills = json.load(open("local-extension/open-codev-shop/catalog/skills.json", encoding="utf-8"))
+by_id = {item["id"]: item for item in skills["skills"]}
+assert by_id["caveman"]["autoinvoke"] is False
+assert by_id["modern-web"]["kind"] == "cli"
+assert by_id["modern-web"]["note"]
+PY
+SHOP_ROOT="$TMP_HOME/shop-root"
+mkdir -p "$SHOP_ROOT/languages/a" "$SHOP_ROOT/languages/b" "$SHOP_ROOT/mcp" "$SHOP_ROOT/skills"
+printf '{"id": "dup", "name": "A"}' > "$SHOP_ROOT/languages/a/language.json"
+printf '{"id": "dup", "name": "B"}' > "$SHOP_ROOT/languages/b/language.json"
+printf '{"servers": []}' > "$SHOP_ROOT/mcp/catalog.json"
+printf '{"skills": []}' > "$SHOP_ROOT/skills/catalog.json"
+if python3 scripts/shop_catalog.py --root "$SHOP_ROOT" --dest "$TMP_HOME/shop-out" >/dev/null 2>&1; then
+  echo "    expected duplicate language id to fail"
+  exit 1
+fi
+rm -rf "$SHOP_ROOT/languages/a" "$SHOP_ROOT/languages/b"
+if python3 scripts/shop_catalog.py --root "$SHOP_ROOT" --dest "$TMP_HOME/shop-out" >/dev/null 2>&1; then
+  echo "    expected missing language manifests to fail"
+  exit 1
+fi
+
+echo "==> backup retention"
+BK_HOME="$TMP_HOME/backups"
+mkdir -p "$BK_HOME/.config/opencode"
+for ts in 100 200 300; do
+  echo x > "$BK_HOME/.config/opencode/opencode.jsonc.bak.$ts"
+done
+python3 - "$BK_HOME" <<'PY'
+import os
+import sys
+
+root = sys.argv[1]
+for ts in (100, 200, 300):
+    path = os.path.join(root, ".config/opencode", f"opencode.jsonc.bak.{ts}")
+    os.utime(path, (ts, ts))
+PY
+echo keep > "$BK_HOME/.config/opencode/notes.bak.100"
+HOME="$BK_HOME" python3 scripts/doctor.py --no-network --json \
+  --prune-backups 2 --dry-run >"$TMP_HOME/backup-dry.json" || true
+python3 - "$TMP_HOME/backup-dry.json" "$BK_HOME" <<'PY'
+import json
+import os
+import sys
+
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+assert report["prune"]["dry_run"] is True
+assert len(report["prune"]["removed"]) == 1, report["prune"]
+root = sys.argv[2]
+for ts in (100, 200, 300):
+    assert os.path.exists(os.path.join(root, ".config/opencode", f"opencode.jsonc.bak.{ts}"))
+PY
+HOME="$BK_HOME" python3 scripts/doctor.py --no-network --json \
+  --prune-backups 2 >"$TMP_HOME/backup-real.json" || true
+python3 - "$BK_HOME" <<'PY'
+import os
+import sys
+
+root = sys.argv[1]
+assert not os.path.exists(os.path.join(root, ".config/opencode/opencode.jsonc.bak.100"))
+assert os.path.exists(os.path.join(root, ".config/opencode/opencode.jsonc.bak.200"))
+assert os.path.exists(os.path.join(root, ".config/opencode/opencode.jsonc.bak.300"))
+assert os.path.exists(os.path.join(root, ".config/opencode/notes.bak.100"))
+PY
+for i in $(seq 1 21); do
+  echo x > "$BK_HOME/.config/opencode/opencode.jsonc.bak.$((1000 + i))"
+done
+HOME="$BK_HOME" python3 scripts/doctor.py --no-network --json \
+  >"$TMP_HOME/backup-warn.json" || true
+python3 - "$TMP_HOME/backup-warn.json" <<'PY'
+import json
+import sys
+
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+checks = {check["name"]: check for check in report["checks"]}
+assert checks["backups"]["status"] == "warn", checks.get("backups")
+PY
+
+echo "==> uninstall"
+UN_HOME="$TMP_HOME/uninstall"
+mkdir -p "$UN_HOME/.config/opencode/bin" "$UN_HOME/.config/opencode/mcp" \
+  "$UN_HOME/.config/opencode/commands/permissions" \
+  "$UN_HOME/.config/opencode/skills/keep-skill" \
+  "$UN_HOME/.config/opencode/skills/managed-skill" \
+  "$UN_HOME/.vscode-oss/extensions/local.opencode-chat-1.0.0" \
+  "$UN_HOME/.local/share/open-codev"
+cat > "$UN_HOME/.config/opencode/opencode.jsonc" <<'JSON'
+{
+  "model": "user/model",
+  "share": "disabled",
+  "update": "notify",
+  "websearch": false,
+  "mcp": {"servers": {"github": {"type": "local"}, "mine": {"type": "local"}}}
+}
+JSON
+cat > "$UN_HOME/.config/opencode/mcp-managed.json" <<'JSON'
+{"managed": {"github": {"disabled": false}}}
+JSON
+cat > "$UN_HOME/.config/opencode/skills.lock.json" <<'JSON'
+{"skills": {"managed-skill": {"commit": "abc"}}}
+JSON
+printf 'SECRET=1\n' > "$UN_HOME/.config/opencode/secrets.env"
+chmod 600 "$UN_HOME/.config/opencode/secrets.env"
+touch "$UN_HOME/.config/opencode/bin/ocdoctor" \
+  "$UN_HOME/.config/opencode/mcp/github.sh" \
+  "$UN_HOME/.config/opencode/commands/permissions.md" \
+  "$UN_HOME/.config/opencode/commands/permissions/auto.md" \
+  "$UN_HOME/.config/opencode/skills/keep-skill/SKILL.md" \
+  "$UN_HOME/.config/opencode/skills/managed-skill/SKILL.md"
+cat > "$UN_HOME/.vscode-oss/extensions/extensions.json" <<'JSON'
+[{"identifier": {"id": "local.opencode-chat"}}, {"identifier": {"id": "user.keep"}}]
+JSON
+cat > "$UN_HOME/.bashrc" <<'EOF'
+# user line
+# >>> open-coDEV >>>
+alias ocdeps='x'
+# <<< open-coDEV <<<
+# after line
+EOF
+cp "$UN_HOME/.bashrc" "$UN_HOME/.zshrc"
+mkdir -p "$UN_HOME/.config/fish/conf.d"
+touch "$UN_HOME/.config/fish/conf.d/open-coDEV.fish"
+touch "$UN_HOME/.local/share/open-codev/deps.lock.json"
+mkdir -p "$UN_HOME/.local/share/open-codev/wsl-launcher"
+touch "$UN_HOME/.local/share/open-codev/wsl-launcher/open-coDEV.cmd"
+HOME="$UN_HOME" EDITOR_CLI=code-does-not-exist ./install.sh --uninstall >/dev/null
+if grep -q '# >>> open-coDEV >>>' "$UN_HOME/.bashrc"; then
+  echo "    uninstall left the shell block"
+  exit 1
+fi
+grep -q '# user line' "$UN_HOME/.bashrc"
+grep -q '# after line' "$UN_HOME/.bashrc"
+[[ -f "$UN_HOME/.config/opencode/secrets.env" ]]
+[[ -d "$UN_HOME/.local/share/open-codev" ]]
+[[ ! -e "$UN_HOME/.local/share/open-codev/wsl-launcher" ]]
+[[ ! -e "$UN_HOME/.config/opencode/mcp" ]]
+[[ ! -e "$UN_HOME/.config/opencode/mcp-managed.json" ]]
+[[ ! -e "$UN_HOME/.config/opencode/skills/managed-skill" ]]
+[[ -d "$UN_HOME/.config/opencode/skills/keep-skill" ]]
+[[ ! -e "$UN_HOME/.vscode-oss/extensions/local.opencode-chat-1.0.0" ]]
+python3 - "$UN_HOME/.config/opencode/opencode.jsonc" "$UN_HOME/.vscode-oss/extensions/extensions.json" <<'PY'
+import json
+import sys
+
+config = json.load(open(sys.argv[1], encoding="utf-8"))
+servers = config.get("mcp", {}).get("servers", {})
+assert "github" not in servers, "managed MCP was not removed"
+assert "mine" in servers, "user MCP was removed"
+assert "share" not in config, "default privacy key was not removed"
+extensions = json.load(open(sys.argv[2], encoding="utf-8"))
+ids = {item["identifier"]["id"] for item in extensions}
+assert ids == {"user.keep"}, extensions
+print("    uninstall cleanup OK")
+PY
+HOME="$UN_HOME" EDITOR_CLI=code-does-not-exist ./install.sh --uninstall --purge >/dev/null
+[[ ! -e "$UN_HOME/.config/opencode/secrets.env" ]]
+[[ ! -e "$UN_HOME/.local/share/open-codev" ]]
+
+echo "==> WSL launcher"
+WSL_HOME="$TMP_HOME/wsl"
+HOME="$WSL_HOME" ./install.sh --with-wsl-launcher --wsl-distro TestDistro \
+  --dry-run --skip-extensions --skip-skills --skip-shell >/dev/null
+if [[ -e "$WSL_HOME/.local/share/open-codev/wsl-launcher" ]]; then
+  echo "    WSL dry-run wrote files"
+  exit 1
+fi
+HOME="$WSL_HOME" ./install.sh --with-wsl-launcher --wsl-distro TestDistro \
+  --non-interactive --skip-extensions --skip-skills --skip-shell >/dev/null
+python3 - "$WSL_HOME/.local/share/open-codev/wsl-launcher" <<'PY'
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+cmd = root / "open-coDEV.cmd"
+ps1 = root / "install-shortcut.ps1"
+readme = root / "README.txt"
+for path in (cmd, ps1, readme):
+    assert path.is_file(), path
+raw = cmd.read_bytes()
+assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+text = raw.decode("utf-8")
+assert 'set "DISTRO=TestDistro"' in text
+assert 'set "EDITOR=code-oss"' in text
+assert "wsl.exe" in text and "wslpath" in text
+assert "WScript.Shell" in ps1.read_text(encoding="utf-8")
+assert r"\\wsl$\TestDistro" in readme.read_text(encoding="utf-8")
+print("    WSL launcher output OK")
+PY
+if ./install.sh --wsl-distro TestDistro --dry-run --skip-extensions \
+  --skip-skills --skip-shell >/dev/null 2>&1; then
+  echo "    expected --wsl-distro without --with-wsl-launcher to fail"
+  exit 1
+fi
+
+echo "==> system dependencies dry-run"
+FAKE_BIN="$TMP_HOME/fakebin"
+mkdir -p "$FAKE_BIN"
+ln -sf "$(command -v python3)" "$FAKE_BIN/python3"
+for file in /usr/bin/*; do
+  name="$(basename "$file")"
+  case "$name" in
+    gcc|gcc-*|cc) continue ;;
+  esac
+  if [[ -x "$file" && ! -d "$file" ]]; then
+    ln -sf "$file" "$FAKE_BIN/$name" 2>/dev/null || true
+  fi
+done
+SYSTEM_HOME="$TMP_HOME/system-deps"
+PATH="$FAKE_BIN" HOME="$SYSTEM_HOME" ./install.sh --with-system-deps \
+  --dry-run --skip-extensions --skip-skills --skip-shell >"$TMP_HOME/system.log" 2>&1
+grep -Eq 'system packages: (sudo )?(pacman|apt-get|dnf|zypper|apk)' "$TMP_HOME/system.log"
+grep -q 'uv:' "$TMP_HOME/system.log"
+if [[ -e "$SYSTEM_HOME/.config/opencode/opencode.jsonc" ]]; then
+  echo "    system-deps dry-run wrote files"
+  exit 1
+fi
+PATH="$FAKE_BIN" HOME="$SYSTEM_HOME" ./install.sh --with-system-deps \
+  --non-interactive --skip-extensions --skip-skills --skip-shell >"$TMP_HOME/system-ni.log" 2>&1
+grep -q 'skipping system package installation in --non-interactive' "$TMP_HOME/system-ni.log"
+
+echo "==> ocupdate"
+UPD="$TMP_HOME/update"
+mkdir -p "$UPD/home/.config/opencode"
+git init --bare -b main "$UPD/remote.git" >/dev/null 2>&1
+git clone "$UPD/remote.git" "$UPD/work" >/dev/null 2>&1
+git -C "$UPD/work" config user.email test@example.com
+git -C "$UPD/work" config user.name Test
+cat > "$UPD/work/install.sh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > install-ran.txt
+SH
+git -C "$UPD/work" add install.sh
+git -C "$UPD/work" commit -m initial >/dev/null
+git -C "$UPD/work" push -u origin main >/dev/null 2>&1
+printf '%s\n' '--skip-skills' '--non-interactive' \
+  > "$UPD/home/.config/opencode/install.args"
+HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --check >/dev/null
+echo dirty >> "$UPD/work/install.sh"
+if HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" >/dev/null 2>&1; then
+  echo "    expected ocupdate to refuse a dirty tree"
+  exit 1
+fi
+git -C "$UPD/work" checkout -- install.sh
+git clone "$UPD/remote.git" "$UPD/up" >/dev/null 2>&1
+git -C "$UPD/up" config user.email test@example.com
+git -C "$UPD/up" config user.name Test
+echo new > "$UPD/up/newfile.txt"
+git -C "$UPD/up" add newfile.txt
+git -C "$UPD/up" commit -m update >/dev/null
+git -C "$UPD/up" push >/dev/null 2>&1
+if HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --check >/dev/null; then
+  echo "    expected --check to report an available update"
+  exit 1
+fi
+[[ ! -e "$UPD/work/newfile.txt" ]]
+HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --dry-run >/dev/null
+[[ ! -e "$UPD/work/newfile.txt" ]]
+HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" >/dev/null
+[[ -f "$UPD/work/newfile.txt" ]]
+grep -q -- '--skip-skills --non-interactive' "$UPD/work/install-ran.txt"
+
+echo "==> dry-run in a temporary HOME"
+HOME="$TMP_HOME" ./install.sh --dry-run --skip-extensions --skip-skills --skip-shell >/dev/null
+HOME="$TMP_HOME" ./install.sh --only-lang python --dry-run --skip-extensions --skip-skills --skip-shell >/dev/null
+HOME="$TMP_HOME" ./install.sh --with-lang java --dry-run --skip-extensions --skip-skills --skip-shell >/dev/null
+
+echo "==> expected conflict error"
+if HOME="$TMP_HOME" ./install.sh --only-lang python --with-lang c --dry-run >/dev/null 2>&1; then
+  echo "    expected --only-lang/--with-lang to fail"
+  exit 1
+fi
+
+echo "all checks passed"

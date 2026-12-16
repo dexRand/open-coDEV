@@ -1,0 +1,27 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Python: debug (uv)",
+      "type": "open-codev-python",
+      "request": "launch",
+      "program": "${file}",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "preLaunchTask": "Python: uv sync",
+      "justMyCode": true
+    },
+    {
+      "name": "Python: debug module",
+      "type": "open-codev-python",
+      "request": "launch",
+      "module": "{{MODULE}}",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "preLaunchTask": "Python: uv sync",
+      "justMyCode": true
+    }
+  ]
+}
