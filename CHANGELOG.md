@@ -38,6 +38,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Default chat mode is now `native` (`opencodeChat.ui: "native"`): OpenCode 2.6's
+  full web UI can segfault the `DedicatedWorker` inside the VS Code/Electron
+  webview and freeze the window. The web UI remains available by setting
+  `opencodeChat.ui` to `web` or opening it in a browser.
 - Chat MCP control: the toolbar button (`MCP 1/3`) opens a panel with one
   switch per MCP server plus *All on* / *All off*, and `Ctrl+Alt+M` opens a
   checklist instead of turning every MCP off. Servers switched off are

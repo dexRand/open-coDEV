@@ -2,7 +2,7 @@
   "name": "opencode-chat",
   "displayName": "OpenCode Chat (local)",
   "description": "Local OpenCode chat: sidebar, stop, queue/steer, selection, per-server MCP switches, stop server.",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -158,8 +158,8 @@
             "web",
             "native"
           ],
-          "default": "web",
-          "description": "web = full official web UI in an iframe (all features); native = minimal extension chat."
+          "default": "native",
+          "description": "native = minimal extension chat (default, safe in the VS Code webview); web = full official web UI in an iframe"
         },
         "opencodeChat.startInSession": {
           "type": "boolean",

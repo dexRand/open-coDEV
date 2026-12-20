@@ -2,7 +2,7 @@
   "chat.disableAIFeatures": true,
   "telemetry.telemetryLevel": "off",
   "terminal.integrated.defaultProfile.linux": "bash",
-  "opencodeChat.ui": "web",
+  "opencodeChat.ui": "native",
   "opencodeChat.startInSession": true,
   "opencodeChat.theme": "auto",
   "opencodeChat.delivery": "queue",

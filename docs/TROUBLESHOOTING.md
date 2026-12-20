@@ -15,6 +15,11 @@ dependencies, extensions, skills) without printing secret values.
   `~/.config/opencode/opencode.jsonc`.
 - **Web UI shows “Connect to a server”** → press `↻` or run
   `OpenCode: Restart Server`.
+- **Code - OSS “window is not responding” when the chat opens** → OpenCode 2.6's
+  full web UI can crash the Electron webview worker (`DedicatedWorker` segfault).
+  Use `opencodeChat.ui = "native"` (now the installer default) or open the web
+  UI in a normal browser; switch back to `web` only when OpenCode fixes the
+  embedded webview crash.
 - **Web UI does not load in the webview** → use
   `OpenCode: Open UI in Editor Tab`.
 - **Chat does not start** → check `opencodeChat.server.command`, that
