@@ -522,6 +522,11 @@ class ChatProvider {
   }
 
   buildSessionUrl(sessionID) {
+    const version = String(this.server.version || "").replace(/^v/, "");
+    const [major, minor] = version.split(".").map((part) => Number.parseInt(part, 10));
+    if (Number.isFinite(major) && (major > 2 || (major === 2 && minor >= 6))) {
+      return this.withAuth(`${this.baseUrl()}/?session=${enc(sessionID)}`);
+    }
     return this.withAuth(
       `${this.baseUrl()}/server/${this.serverKey()}/session/${enc(sessionID)}`
     );

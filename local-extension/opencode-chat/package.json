@@ -2,7 +2,7 @@
   "name": "opencode-chat",
   "displayName": "OpenCode Chat (local)",
   "description": "Local OpenCode chat: sidebar, stop, queue/steer, selection, per-server MCP switches, stop server.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -75,7 +75,7 @@
       },
       {
         "command": "opencodeChat.mcpToggle",
-        "title": "OpenCode: Choose MCP Servers…",
+        "title": "OpenCode: Choose MCP Servers\u2026",
         "icon": "$(plug)"
       },
       {

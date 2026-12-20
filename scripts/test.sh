@@ -1035,7 +1035,7 @@ printf '%s\n' '--skip-skills' '--non-interactive' \
 HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --check >/dev/null
 # Without --repo, from another directory: the path saved by install.sh wins.
 printf '%s\n' "$UPD/work" > "$UPD/home/.config/opencode/open-codev.repo"
-(cd / && HOME="$UPD/home" python3 "$ROOT/scripts/update.py" --check) | grep -qx "repo: $UPD/work"
+grep -qx "repo: $UPD/work" < <(cd / && HOME="$UPD/home" python3 "$ROOT/scripts/update.py" --check)
 rm "$UPD/home/.config/opencode/open-codev.repo"
 echo dirty >> "$UPD/work/install.sh"
 if HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" >/dev/null 2>&1; then
