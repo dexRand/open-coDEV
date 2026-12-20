@@ -150,7 +150,15 @@ class ServerManager {
         const response = await fetch(this.url + "/api/info", {
           headers: this.headers(),
         });
-        if (response.ok) return this;
+        if (response.ok) {
+          try {
+            const info = await response.json();
+            this.version = String(info?.version || this.version || "");
+          } catch {
+            // keep the previous version
+          }
+          return this;
+        }
       } catch {
         this.stop();
       }
@@ -555,6 +563,9 @@ class ChatProvider {
         this.postStatus("connected", "OpenCode");
         return;
       }
+      this.output.appendLine(
+        `[web] target: ${target.replace(/([?&])auth_token=[^&]*/, "$1auth_token=***")}`
+      );
       this.post("webUrl", { url: target });
       this.webSentUrl = target;
       this.postStatus("connected", "OpenCode");
