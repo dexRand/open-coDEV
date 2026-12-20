@@ -17,9 +17,11 @@ dependencies, extensions, skills) without printing secret values.
   `OpenCode: Restart Server`.
 - **Code - OSS “window is not responding” when the chat opens** → OpenCode 2.6's
   full web UI can crash the Electron webview worker (`DedicatedWorker` segfault).
-  Use `opencodeChat.ui = "native"` (now the installer default) or open the web
-  UI in a normal browser; switch back to `web` only when OpenCode fixes the
-  embedded webview crash.
+  Either use `opencodeChat.ui = "native"`, or keep the full web UI/session view
+  and pin the chat server to OpenCode 2.5.1:
+  `opencodeChat.server.command = "/path/to/opencode-2.5.1/opencode"`.
+  The system `opencode` CLI/TUI can remain on 2.6+; only the embedded chat server
+  uses the pinned command.
 - **Web UI does not load in the webview** → use
   `OpenCode: Open UI in Editor Tab`.
 - **Chat does not start** → check `opencodeChat.server.command`, that
