@@ -33,9 +33,11 @@ contenuti anonimizzati per la pubblicazione).
   `opencode service restart`.
 - Node v26.14.0, kubectl v1.37.3, Playwright Chromium sono installati in
   user-space; `ocdeps status` li mostra.
-- Windows: **solo WSL**; `--with-wsl-launcher` dentro WSL installa il launcher
-  in `%LOCALAPPDATA%\open-coDEV` e crea gli shortcut Desktop/Start Menu via
-  interop. Testato su Windows 11 + WSLg (WSL 2.2.4).
+- Windows: **solo WSL**; dentro WSL l'editor è **VSCodium per Windows** con
+  l'estensione Open Remote - WSL (estensioni, terminale e OpenCode nella
+  distro). `--with-wsl-launcher` installa il launcher in
+  `%LOCALAPPDATA%\open-coDEV` e crea gli shortcut Desktop/Start Menu via
+  interop. Testato su Windows 11, WSL 2.2.4, due monitor con DPI diversi.
 
 ## Decisioni bloccate (aggiornate)
 
@@ -167,7 +169,12 @@ contenuti anonimizzati per la pubblicazione).
 - `scripts/shop_catalog.py`: genera i cataloghi Shop da `languages/*/language.json`,
   `mcp/catalog.json` e `skills/catalog.json`; `--check` rileva drift.
 - `scripts/wsl_launcher.py`: genera `open-coDEV.cmd`, `install-shortcut.ps1` e
-  `README.txt` per aprire Code - OSS/VSCodium dentro WSL.
+  `README.txt`; `--mode windows` apre VSCodium per Windows via
+  `scripts/wsl_editor.py`, `--mode linux` l'editor Linux via WSLg.
+- `scripts/wsl_editor.py` (`open-codev-wsl-editor.py`, alias `ocode`): trova o
+  installa (winget) VSCodium per Windows, installa `jeanp413.open-remote-wsl`,
+  scarica il server WSL giusto e lo avvia in una sessione propria prima di
+  aprire la finestra (`open --keep` dallo shortcut).
 - `scripts/mcp_smoke.py` + `scripts/ocsmoke`: smoke test tool-level per MCP
   (filesystem, github, context7, jcodemunch, proxmox, browser), `--only`,
   `--no-network`, `--json`; skip motivati e nessun segreto stampato.
@@ -277,14 +284,26 @@ contenuti anonimizzati per la pubblicazione).
 
 ## Windows/WSL
 
-- Fatto: rilevamento WSL (`OPEN_CODEV_WSL=0|1` per i test), scelta editor Linux
-  (`code-oss`/`codium`/`code`) ignorando lo shim di VS Code Windows sotto
-  `/mnt/`, check `wsl` in `ocdoctor`, launcher con `wslg.exe --cd` e shell
-  login interattiva, install/uninstall su Windows da WSL.
+- Fatto: rilevamento WSL (`OPEN_CODEV_WSL=0|1` per i test), check `wsl` in
+  `ocdoctor`, launcher con `wslg.exe --cd` e shell login interattiva,
+  install/uninstall su Windows da WSL.
+- Editor (issue #16): default VSCodium per Windows + Open Remote - WSL
+  (`--wsl-editor windows`). Con un editor Linux via WSLg la title bar custom
+  non massimizza/ripristina: da Electron 43 (electron#52012) la finestra
+  frameless massimizzata tiene l'ombra di 32 px e WSLg la mostra
+  (microsoft/wslg#1015); nessun flag lo evita. `--wsl-editor linux` (o
+  `EDITOR_CLI`) tiene l'editor Linux, ignorando lo shim di VS Code Windows.
+- Il server WSL lo avvia `ocode`/lo shortcut, non l'estensione: avviato da lei
+  muore con la prima finestra e al riavvio lei aspetta solo 2,5 s (pannello
+  OpenCode vuoto). Lo shortcut tiene un `wslg.exe` nascosto finché il server
+  gira, così WSL non spegne la distro.
+- Interop: se systemd-binfmt toglie `WSLInterop`, l'installer propone (sudo)
+  `/etc/binfmt.d/WSLInterop.conf`; `ocdoctor` stampa la correzione.
 - `wslg.exe` tiene le virgolette attorno a `-d`: il nome distro resta senza
   virgolette nel `.cmd` (è validato).
 - Fuori scope: icona `.ico` personalizzata; installer nativo Windows; VS Code
-  Windows + Remote-WSL (estensione proprietaria Microsoft).
+  Windows + Remote-WSL di Microsoft (estensione proprietaria: si usa VSCodium
+  con Open Remote - WSL, MIT).
 
 ## GitHub issues (2026-12-04)
 

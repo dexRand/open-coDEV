@@ -27,6 +27,9 @@
 
 - [x] **WSL launcher** — `.cmd` + shortcuts installed on Windows from WSL, Linux
   editor detection, `ocdoctor` WSL checks (tested on Windows 11 + WSLg)
+- [x] **WSL editor (#16)** — VSCodium for Windows + Open Remote - WSL by default
+  (a WSLg editor cannot maximize/restore its custom title bar), `ocode`,
+  server started by the launcher, WSL interop fix
 - [x] **open-coDEV Shop** — catalogs, webview, Languages, MCP, and Skills actions
   (+ tests and docs; epic #1)
 - [x] **Runtime MCP smoke tests** — `ocsmoke` for filesystem, GitHub, Context7,
