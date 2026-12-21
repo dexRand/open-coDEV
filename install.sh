@@ -47,6 +47,7 @@ PURGE=0
 REMOVE_EXTENSIONS=0
 WITH_WSL_LAUNCHER=0
 WSL_DISTRO=""
+WSL_EDITOR=""
 WITH_SYSTEM_DEPS=0
 MCP_ONLY_MODE=0
 
@@ -87,6 +88,9 @@ WSL:
   --with-wsl-launcher         Generate a Windows .cmd launcher; inside WSL also
                               install it with Desktop/Start Menu shortcuts
   --wsl-distro <name>         WSL distro name (default: $WSL_DISTRO_NAME or Ubuntu)
+  --wsl-editor <windows|linux>
+                              Inside WSL: VSCodium for Windows + Open Remote - WSL
+                              (default), or a Linux editor shown through WSLg
 
 System packages:
   --with-system-deps          Offer to install gcc/clang/gdb/make/uv with sudo
@@ -147,6 +151,7 @@ while (($#)); do
     --purge) PURGE=1; shift ;;
     --with-wsl-launcher) WITH_WSL_LAUNCHER=1; shift ;;
     --wsl-distro) require_arg "$1" "$#"; WSL_DISTRO="$2"; shift 2 ;;
+    --wsl-editor) require_arg "$1" "$#"; WSL_EDITOR="$2"; shift 2 ;;
     --with-system-deps) WITH_SYSTEM_DEPS=1; shift ;;
     --mcp-only) MCP_ONLY_MODE=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -162,6 +167,10 @@ esac
 case "$MCP_BROWSER" in
   chromium|firefox|webkit) ;;
   *) die "--browser must be chromium|firefox|webkit" ;;
+esac
+case "$WSL_EDITOR" in
+  ""|windows|linux) ;;
+  *) die "--wsl-editor must be windows|linux" ;;
 esac
 if ((UNINSTALL)); then
   if [[ -n "$LANGS_WITH$LANGS_WITHOUT$LANGS_ONLY$SKILLS_WITH$SKILLS_WITHOUT$SKILLS_ONLY$MCP_WITH$MCP_WITHOUT$MCP_ONLY" ]]; then
@@ -227,7 +236,30 @@ is_wsl && IN_WSL=1
 # The Linux code/codium CLI asks "[y/N]" inside WSL unless this is set; the
 # installer must not block on it.
 ((IN_WSL)) && export DONT_PROMPT_WSL_INSTALL=1
-if [[ -z "$EDITOR_CLI" ]]; then
+
+# Inside WSL the editor is VSCodium for Windows with Open Remote - WSL: a Linux
+# editor shown through WSLg cannot maximize/restore its custom title bar
+# (issue #16). --wsl-editor linux or an explicit EDITOR_CLI keeps the Linux one.
+WSL_EDITOR_MODE=""
+if ((IN_WSL)); then
+  if [[ "$WSL_EDITOR" == windows && -n "$EDITOR_CLI" ]]; then
+    die "EDITOR_CLI cannot be combined with --wsl-editor windows"
+  elif [[ -n "$WSL_EDITOR" ]]; then
+    WSL_EDITOR_MODE="$WSL_EDITOR"
+  elif [[ -n "$EDITOR_CLI" ]]; then
+    WSL_EDITOR_MODE="linux"
+  else
+    WSL_EDITOR_MODE="windows"
+  fi
+elif [[ -n "$WSL_EDITOR" ]]; then
+  die "--wsl-editor works only inside WSL"
+fi
+WSL_EDITOR_HELPER="$SCRIPT_DIR/scripts/wsl_editor.py"
+WIN_EDITOR_EXE=""
+if [[ "$WSL_EDITOR_MODE" == windows ]]; then
+  # Filled in by use_windows_editor once the Windows editor is set up.
+  EDITOR_CLI="codium-server"
+elif [[ -z "$EDITOR_CLI" ]]; then
   EDITOR_CLI="code-oss"
   for candidate in code-oss codium code; do
     if command -v "$candidate" >/dev/null 2>&1 && ! windows_shim "$candidate"; then
@@ -240,7 +272,9 @@ EDITOR_IS_SHIM=0
 windows_shim "$EDITOR_CLI" && EDITOR_IS_SHIM=1
 
 editor_hint() {
-  if ((IN_WSL)); then
+  if [[ "$WSL_EDITOR_MODE" == windows ]]; then
+    printf '%s' "Run ./install.sh again to set up VSCodium for Windows, or use --wsl-editor linux"
+  elif ((IN_WSL)); then
     printf '%s' "Inside WSL open-coDEV needs a Linux editor run through WSLg; install VSCodium in WSL (docs/INSTALL.md, section WSL) or use --skip-extensions"
   else
     printf '%s' "Use EDITOR_CLI=<command> ./install.sh or --skip-extensions"
@@ -267,6 +301,60 @@ case "$CLI_NAME" in
     EXTENSIONS_DIR="$HOME/.vscode-oss/extensions"
     ;;
 esac
+
+if [[ "$WSL_EDITOR_MODE" == windows ]]; then
+  # Defaults until use_windows_editor reads the real ones.
+  USER_DIR="%APPDATA%/VSCodium/User"
+  EXTENSIONS_DIR="$HOME/.vscodium-server/extensions"
+fi
+
+# Reads the KEY=VALUE lines of scripts/wsl_editor.py (locate --env, setup).
+use_windows_editor() {
+  local key value
+  while IFS='=' read -r key value; do
+    case "$key" in
+      EXE) WIN_EDITOR_EXE="$value" ;;
+      USER_DIR) USER_DIR="$value" ;;
+      SERVER_CLI) EDITOR_CLI="$value" ;;
+      EXTENSIONS_DIR) EXTENSIONS_DIR="$value" ;;
+    esac
+  done <<<"$1"
+}
+
+# systemd-binfmt can drop the WSLInterop handler, so Windows programs no longer
+# start from WSL (microsoft/WSL#8843). Offer the documented fix, with sudo.
+WSL_INTEROP_CONF="/etc/binfmt.d/WSLInterop.conf"
+WSL_INTEROP_LINE=":WSLInterop:M::MZ::/init:PF"
+wsl_interop_ok() {
+  case "${OPEN_CODEV_WSL_INTEROP:-}" in
+    1) return 0 ;;
+    0) return 1 ;;
+  esac
+  compgen -G "/proc/sys/fs/binfmt_misc/WSLInterop*" >/dev/null
+}
+offer_wsl_interop_fix() {
+  wsl_interop_ok && return 0
+  warn "WSL interop is off: Windows programs cannot start from WSL"
+  if [[ ! -d /run/systemd/system ]]; then
+    info "    Run 'wsl --shutdown' from Windows and open WSL again (docs/TROUBLESHOOTING.md)."
+    return 1
+  fi
+  info "    Fix: write $WSL_INTEROP_CONF ($WSL_INTEROP_LINE) and restart systemd-binfmt"
+  if ((DRY_RUN)); then
+    info "    ~ would offer to apply it with sudo"
+    return 1
+  fi
+  if ((NON_INTERACTIVE)) || [[ ! -t 0 ]]; then
+    info "    Apply it with: echo '$WSL_INTEROP_LINE' | sudo tee $WSL_INTEROP_CONF && sudo systemctl restart systemd-binfmt"
+    return 1
+  fi
+  local answer=""
+  read -r -p "Apply it now with sudo? [y/N] " answer || true
+  [[ "$answer" =~ ^[Yy]$ ]] || return 1
+  printf '%s\n' "$WSL_INTEROP_LINE" | sudo tee "$WSL_INTEROP_CONF" >/dev/null || return 1
+  sudo systemctl restart systemd-binfmt || return 1
+  wsl_interop_ok
+}
 
 OPENCODE_DIR="$HOME/.config/opencode"
 OPENCODE_CFG="$OPENCODE_DIR/opencode.jsonc"
@@ -471,7 +559,7 @@ PY
   for name in mcp-toggle.sh ocdeps open-codev-deps.py install_deps.py \
     ocsecrets open-codev-secrets.py ocdoctor open-codev-doctor.py \
     ocsmoke open-codev-mcp-smoke.py ocupdate open-codev-update.py \
-    open-codev-wsl-window.py; do
+    open-codev-wsl-window.py open-codev-wsl-editor.py; do
     uninstall_remove_file "$OPENCODE_DIR/bin/$name"
   done
   ((DRY_RUN)) || rmdir "$OPENCODE_DIR/bin" 2>/dev/null || true
@@ -553,6 +641,9 @@ PY
 }
 
 if ((UNINSTALL)); then
+  if [[ "$WSL_EDITOR_MODE" == windows ]]; then
+    WIN_ENV="$(python3 "$WSL_EDITOR_HELPER" locate --env 2>/dev/null)" && use_windows_editor "$WIN_ENV"
+  fi
   uninstall_open_codev
   exit 0
 fi
@@ -581,6 +672,38 @@ fi
 
 if ((EDITOR_IS_SHIM)); then
   die "'$EDITOR_CLI' is the Windows editor ($(command -v "$EDITOR_CLI")): it does not read the Linux settings and extensions written here. $(editor_hint)"
+fi
+
+if [[ "$WSL_EDITOR_MODE" == windows ]]; then
+  step "Editor: VSCodium for Windows + Open Remote - WSL"
+  offer_wsl_interop_fix || ((DRY_RUN)) || \
+    die "WSL interop is needed to use VSCodium for Windows; fix it or use --wsl-editor linux"
+  WIN_SETUP_ARGS=()
+  ((DRY_RUN)) && WIN_SETUP_ARGS+=(--dry-run)
+  if ! wsl_interop_ok; then
+    info "    ~ would set up VSCodium for Windows once interop works"
+  elif ! python3 "$WSL_EDITOR_HELPER" locate >/dev/null 2>&1; then
+    info "    VSCodium for Windows is not installed."
+    if ((DRY_RUN)); then
+      WIN_SETUP_ARGS+=(--install-editor)
+    elif ((NON_INTERACTIVE)) || [[ ! -t 0 ]]; then
+      die "install it (winget install -e --id VSCodium.VSCodium --scope user) and run ./install.sh again, or use --wsl-editor linux"
+    else
+      answer=""
+      read -r -p "Install it now with winget (per user, no admin)? [Y/n] " answer || true
+      [[ -z "$answer" || "$answer" =~ ^[Yy]$ ]] || \
+        die "VSCodium for Windows is needed; install it, or use --wsl-editor linux"
+      WIN_SETUP_ARGS+=(--install-editor)
+    fi
+  fi
+  if wsl_interop_ok; then
+    WIN_ENV="$(python3 "$WSL_EDITOR_HELPER" setup "${WIN_SETUP_ARGS[@]}")" || \
+      die "could not set up VSCodium for Windows (see above); --wsl-editor linux keeps the Linux editor"
+    use_windows_editor "$WIN_ENV"
+  fi
+  info "    editor:     ${WIN_EDITOR_EXE:-VSCodium for Windows}"
+  info "    settings:   $USER_DIR"
+  info "    extensions: $EXTENSIONS_DIR (WSL)"
 fi
 
 # ---------- language / skill selection ----------
@@ -1152,8 +1275,18 @@ else
   while IFS= read -r path; do
     [[ -n "$path" ]] && PACK_SETTINGS+=("$path")
   done < <(python3 "$SCRIPT_DIR/scripts/lang.py" settings --only-lang "$LANGS_CSV")
+  MERGE_ARGS=(--defaults "$SCRIPT_DIR/settings.defaults.json")
+  if [[ "$WSL_EDITOR_MODE" == windows ]]; then
+    # Keep what the Linux editor had (chat UI, theme, fonts...) on the move.
+    for dir in "$HOME/.config/VSCodium/User" "$HOME/.config/Code - OSS/User" "$HOME/.config/Code/User"; do
+      if [[ -f "$dir/settings.json" ]]; then
+        MERGE_ARGS+=(--import "$dir/settings.json")
+        break
+      fi
+    done
+  fi
   python3 "$SCRIPT_DIR/scripts/merge_settings.py" \
-    --defaults "$SCRIPT_DIR/settings.defaults.json" \
+    "${MERGE_ARGS[@]}" \
     "$USER_DIR/settings.json" \
     "$SCRIPT_DIR/settings.template.json" \
     "${PACK_SETTINGS[@]}"
@@ -1218,6 +1351,7 @@ else
   install -m 755 "$SCRIPT_DIR/scripts/ocupdate" "$OPENCODE_DIR/bin/ocupdate"
   install -m 755 "$SCRIPT_DIR/scripts/update.py" "$OPENCODE_DIR/bin/open-codev-update.py"
   install -m 755 "$SCRIPT_DIR/scripts/wsl_window_fix.py" "$OPENCODE_DIR/bin/open-codev-wsl-window.py"
+  install -m 755 "$SCRIPT_DIR/scripts/wsl_editor.py" "$OPENCODE_DIR/bin/open-codev-wsl-editor.py"
   info "    installed: $OPENCODE_DIR/bin/mcp-toggle.sh"
   info "    installed: $OPENCODE_DIR/bin/ocdeps"
   info "    installed: $OPENCODE_DIR/bin/ocsecrets"
@@ -1263,11 +1397,14 @@ if ((WITH_WSL_LAUNCHER)); then
     python3 "$SCRIPT_DIR/scripts/wsl_launcher.py" generate \
       --dest "$WSL_DEST" \
       --distro "$WSL_DISTRO" \
-      --editor "$(basename "$EDITOR_CLI")"
+      --editor "$(basename "$EDITOR_CLI")" \
+      --mode "${WSL_EDITOR_MODE:-linux}"
     if ((IN_WSL)); then
+      offer_wsl_interop_fix || true
       python3 "$SCRIPT_DIR/scripts/wsl_launcher.py" install-windows \
         --distro "$WSL_DISTRO" \
-        --editor "$(basename "$EDITOR_CLI")" || \
+        --editor "$(basename "$EDITOR_CLI")" \
+        --mode "${WSL_EDITOR_MODE:-linux}" || \
         warn "could not install on Windows; copy $WSL_DEST to Windows and run install-shortcut.ps1"
     else
       info "    copy the folder to Windows and run install-shortcut.ps1"
@@ -1303,7 +1440,14 @@ if ((WITH_WSL_LAUNCHER)); then
 fi
 info "    Commands:  /permissions, /permissions/auto, /permissions/guarded"
 echo
-info "    Close all Code - OSS windows and reopen (Reload Window is not enough)."
+if [[ "$WSL_EDITOR_MODE" == windows ]]; then
+  info "    Close all VSCodium windows and reopen (Reload Window is not enough)."
+  info "    Open a WSL folder: the open-coDEV shortcut (--with-wsl-launcher), or"
+  info "    'ocode [folder]' in a WSL terminal. Not 'codium .': it would open the"
+  info "    folder on the Windows side, without the WSL extensions."
+else
+  info "    Close all Code - OSS windows and reopen (Reload Window is not enough)."
+fi
 info "    - Local OpenCode chat:  Ctrl+Alt+O"
 info "    - Stop:                  Ctrl+Alt+X"
 if lang_selected c; then

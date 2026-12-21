@@ -2,7 +2,7 @@
   "name": "opencode-chat",
   "displayName": "OpenCode Chat (local)",
   "description": "Local OpenCode chat: sidebar, stop, queue/steer, selection, per-server MCP switches, stop server.",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -160,6 +160,11 @@
           ],
           "default": "native",
           "description": "native = minimal extension chat (default, safe in the VS Code webview); web = full official web UI in an iframe"
+        },
+        "opencodeChat.webOnNewServers": {
+          "type": "boolean",
+          "default": false,
+          "description": "With ui = web: keep the full web UI in the webview on OpenCode 2.6+ too, instead of falling back to the native chat. It can freeze the editor; the \u29c9 button opens the web UI in the system browser instead."
         },
         "opencodeChat.startInSession": {
           "type": "boolean",

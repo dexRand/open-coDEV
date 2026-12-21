@@ -35,8 +35,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `wsl.exe -l -q`. Tested on Windows 11 + WSLg (shortcut, drag-and-drop of a
   folder with spaces, `&`, `'`, parentheses, `^`, and accents).
 - `ocdoctor` reports a `wsl` line (WSLg, interop, systemd) inside WSL.
+- WSL: `ocode [folder]` opens a WSL folder in VSCodium for Windows through
+  Open Remote - WSL (`scripts/wsl_editor.py`, installed as
+  `open-codev-wsl-editor.py`); the shortcut uses it too.
+- WSL interop: when systemd dropped the `WSLInterop` handler, the installer
+  offers (with sudo confirmation) to write `/etc/binfmt.d/WSLInterop.conf`
+  (`:WSLInterop:M::MZ::/init:PF`) and restart `systemd-binfmt`; `ocdoctor`
+  prints the fix when interop is off.
+- Chat: `opencodeChat.webOnNewServers` keeps the web UI in the webview on
+  OpenCode 2.6+ instead of the automatic native fallback (also offered as
+  *Try web UI anyway* in the fallback warning).
 
 ### Changed
+
+- WSL editor (issue #16): inside WSL the installer now uses **VSCodium for
+  Windows** with the `jeanp413.open-remote-wsl` extension instead of a Linux
+  editor shown through WSLg, where Electron 43 frameless windows keep their
+  32 px shadow when maximized (content shifted, close button off screen, mouse
+  offset; microsoft/wslg#1015). It installs VSCodium with winget after asking
+  (per user, no admin), installs the extension, pre-downloads the matching WSL
+  server (avoids "Could not establish connection to WSL distro" on the first
+  start), installs the extensions in the WSL server, writes settings and
+  keybindings to the Windows profile, and imports missing Linux editor
+  settings (not `window.*`). `ocdoctor` checks the Windows editor, the
+  extension, and the server. `--wsl-editor linux` (or `EDITOR_CLI`) keeps the
+  Linux editor; maximize/restore and quit/reopen were measured on two monitors
+  with different DPI.
+- Chat `⧉` button: on OpenCode 2.6+ it opens the web UI in the system browser
+  (`vscode.env.openExternal`), since Simple Browser is a webview too.
 
 - Chat web UI compatibility: OpenCode 2.6's full web UI can segfault the
   `DedicatedWorker` inside the VS Code/Electron webview and freeze the window.

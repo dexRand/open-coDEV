@@ -858,6 +858,151 @@ PATH="$WIN_BIN:$PATH" HOME="$WIN_HOME" OPEN_CODEV_WSL=1 EDITOR_CLI=codium \
 [[ ! -e "$WIN_ROOT/LocalAppData/open-coDEV" ]]
 echo "    Windows install/uninstall OK"
 
+echo "==> WSL editor: VSCodium for Windows (fake interop)"
+VW="$TMP_HOME/vw"
+VW_BIN="$VW/bin"
+VW_PROFILE="$VW/Users/T"
+VW_LOCAL="$VW_PROFILE/AppData/Local"
+VW_ROAMING="$VW_PROFILE/AppData/Roaming"
+VW_HOME="$VW/home"
+mkdir -p "$VW_BIN" "$VW_LOCAL" "$VW_ROAMING" "$VW/ProgramFiles" "$VW_HOME/.config/VSCodium/User"
+cp "$WIN_BIN/wsl.exe" "$VW_BIN/wsl.exe"
+# VSCodium tree as the user installer lays it out; winget.exe creates it.
+cat > "$VW_BIN/winget.exe" <<SH
+#!/usr/bin/env bash
+app="$VW_LOCAL/Programs/VSCodium"
+mkdir -p "\$app/bin" "\$app/resources/app"
+: > "\$app/VSCodium.exe"
+: > "\$app/bin/codium.cmd"
+printf '{"commit": "c0ffee", "version": "1.2.34"}\n' > "\$app/resources/app/product.json"
+printf '%s\n' "\$*" >> "$VW/winget.log"
+SH
+cat > "$VW_BIN/powershell.exe" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *"'ApplicationData'"*) printf 'C:\\\\L\\r\\nC:\\\\R\\r\\nC:\\\\P\\r\\n' ;;
+  *Start-Process*) printf '%s\n' "\${@: -1}" >> "$VW/start.log" ;;
+  *-Command*) printf 'C:\\\\L\\r\\n' ;;
+  *-File*) printf 'Created shortcut\\r\\n' ;;
+esac
+SH
+cat > "$VW_BIN/wslpath" <<SH
+#!/usr/bin/env bash
+if [[ "\$1" == -w ]]; then printf 'W:%s\n' "\$2"; exit 0; fi
+case "\$2" in
+  'C:\\L') printf '%s\n' "$VW_LOCAL" ;;
+  'C:\\R') printf '%s\n' "$VW_ROAMING" ;;
+  'C:\\P') printf '%s\n' "$VW/ProgramFiles" ;;
+  'C:\\L\\open-coDEV') printf '%s\n' "$VW_LOCAL/open-coDEV" ;;
+  *) exit 1 ;;
+esac
+SH
+# codium.cmd through cmd.exe: list/install the Windows-side extensions.
+cat > "$VW_BIN/cmd.exe" <<SH
+#!/usr/bin/env bash
+shift 3
+case "\$1" in
+  --list-extensions) cat "$VW/win-ext.txt" 2>/dev/null || true ;;
+  --install-extension) printf '%s\n' "\$2" >> "$VW/win-ext.txt"
+    mkdir -p "$VW_PROFILE/.vscode-oss/extensions/\$2-0.0.5-universal" ;;
+esac
+SH
+chmod +x "$VW_BIN"/*
+# The server archive: one top folder, like vscodium-reh-linux-*.tar.gz.
+mkdir -p "$VW/reh/vscodium-reh/bin"
+cat > "$VW/reh/vscodium-reh/bin/codium-server" <<'SH'
+#!/usr/bin/env bash
+ext="$HOME/.vscodium-server/extensions"
+case "$1" in
+  --install-extension) mkdir -p "$ext/$2-9.9.9" ;;
+  --uninstall-extension) rm -rf "$ext/$2"-* ;;
+  --list-extensions) for dir in "$ext"/*/; do [[ -d "$dir" ]] && basename "${dir%-*}"; done ;;
+esac
+SH
+chmod +x "$VW/reh/vscodium-reh/bin/codium-server"
+tar -czf "$VW/reh-1.2.34.tar.gz" -C "$VW/reh" vscodium-reh
+VW_ENV=(PATH="$VW_BIN:$PATH" HOME="$VW_HOME" OPEN_CODEV_WSL=1 OPEN_CODEV_WSL_INTEROP=1
+  WSL_DISTRO_NAME=TestDistro OPEN_CODEV_VSCODIUM_SERVER_URL="file://$VW/reh-{version}.tar.gz")
+printf '{"opencodeChat.ui": "web", "window.zoomLevel": 2}\n' > "$VW_HOME/.config/VSCodium/User/settings.json"
+# Missing editor + --non-interactive: stop with the winget command, write nothing.
+if env "${VW_ENV[@]}" ./install.sh --non-interactive --skip-skills --skip-shell \
+  >"$VW/missing.log" 2>&1; then
+  echo "    expected a missing VSCodium for Windows to stop the install"
+  exit 1
+fi
+grep -q 'winget install -e --id VSCodium.VSCodium' "$VW/missing.log"
+[[ ! -e "$VW_HOME/.config/opencode/wsl-editor.json" ]]
+# Interop off: the install stops and explains the fix.
+if env "${VW_ENV[@]}" OPEN_CODEV_WSL_INTEROP=0 ./install.sh --non-interactive --skip-skills \
+  --skip-shell >"$VW/interop.log" 2>&1; then
+  echo "    expected the install to stop without WSL interop"
+  exit 1
+fi
+grep -q 'WSL interop is off' "$VW/interop.log"
+# The helper installs the editor (winget), the WSL extension and the server.
+env "${VW_ENV[@]}" python3 scripts/wsl_editor.py setup --install-editor >"$VW/setup.out" 2>"$VW/setup.err"
+grep -q -- '--id VSCodium.VSCodium --scope user' "$VW/winget.log"
+grep -qx "SERVER_CLI=$VW_HOME/.vscodium-server/bin/c0ffee/bin/codium-server" "$VW/setup.out"
+grep -qx "USER_DIR=$VW_ROAMING/VSCodium/User" "$VW/setup.out"
+[[ -x "$VW_HOME/.vscodium-server/bin/c0ffee/bin/codium-server" ]]
+grep -qx 'jeanp413.open-remote-wsl' "$VW/win-ext.txt"
+# Full install: settings in the Windows profile, extensions in the WSL server.
+env "${VW_ENV[@]}" ./install.sh --non-interactive --skip-skills --skip-shell --with-wsl-launcher \
+  >"$VW/install.log" 2>&1 || { cat "$VW/install.log"; exit 1; }
+python3 - "$VW" "$VW_HOME" "$VW_ROAMING" "$VW_LOCAL" <<'PY'
+import json
+import pathlib
+import sys
+
+vw, home, roaming, local = (pathlib.Path(item) for item in sys.argv[1:])
+user = roaming / "VSCodium" / "User"
+settings = json.loads((user / "settings.json").read_text(encoding="utf-8"))
+assert settings["opencodeChat.ui"] == "web", "Linux editor setting imported"
+assert "window.zoomLevel" not in settings, "window.* stays with the Linux editor"
+assert settings["opencodeChat.agent"] == "build", "template merged"
+assert (user / "keybindings.json").is_file()
+ext = home / ".vscodium-server" / "extensions"
+assert list(ext.glob("local.opencode-chat-*")), "local extensions in the WSL server"
+assert (ext / "shardulm94.trailing-spaces-9.9.9").is_dir(), "marketplace via server CLI"
+assert "local.opencode-chat" in (ext / "extensions.json").read_text(encoding="utf-8")
+assert not (home / ".config" / "VSCodium" / "User" / "keybindings.json").exists()
+assert (home / ".config/opencode/bin/open-codev-wsl-editor.py").is_file()
+cmd = (local / "open-coDEV" / "open-coDEV.cmd").read_text(encoding="utf-8")
+assert "open-codev-wsl-editor.py open" in cmd and 'set "EDITOR=' not in cmd, cmd
+assert 'set "DISTRO=TestDistro"' in cmd
+print("    Windows editor install OK")
+PY
+grep -q 'imported 1 keys' "$VW/install.log"
+# Open: Windows starts the editor (Start-Process), the folder stays a WSL path.
+mkdir -p "$VW/dir with space"
+env "${VW_ENV[@]}" python3 scripts/wsl_editor.py open "$VW/dir with space"
+grep -q "Start-Process -FilePath 'W:$VW_LOCAL/Programs/VSCodium/VSCodium.exe'" "$VW/start.log"
+grep -qF -- "'--remote','wsl+TestDistro','\"$VW/dir with space\"'" "$VW/start.log"
+env "${VW_ENV[@]}" python3 scripts/doctor.py --no-network --json >"$VW/doctor.json" || true
+env "${VW_ENV[@]}" OPEN_CODEV_WSL_INTEROP=0 python3 scripts/doctor.py --no-network --json \
+  >"$VW/doctor-nointerop.json" || true
+python3 - "$VW/doctor.json" "$VW/doctor-nointerop.json" <<'PY'
+import json
+import sys
+
+def checks(path):
+    return {item["name"]: item for item in json.load(open(path, encoding="utf-8"))["checks"]}
+
+ok, off = checks(sys.argv[1]), checks(sys.argv[2])
+assert ok["extensions"]["status"] == "ok", ok["extensions"]
+assert "VSCodium for Windows" in ok["wsl"]["message"], ok["wsl"]
+assert off["wsl"]["status"] == "warn", off["wsl"]
+assert "WSLInterop" in off["wsl"]["message"] or "wsl --shutdown" in off["wsl"]["message"], off["wsl"]
+print("    Windows editor doctor OK")
+PY
+env "${VW_ENV[@]}" ./install.sh --uninstall >"$VW/uninstall.log" 2>&1
+[[ ! -e "$VW_HOME/.config/opencode/bin/open-codev-wsl-editor.py" ]]
+if compgen -G "$VW_HOME/.vscodium-server/extensions/local.opencode-chat-*" >/dev/null; then
+  echo "    uninstall left the local extensions in the WSL server"
+  exit 1
+fi
+echo "    Windows editor open/doctor/uninstall OK"
+
 echo "==> editor detection"
 EDIT_BIN="$TMP_HOME/editbin"
 mkdir -p "$EDIT_BIN"
@@ -898,7 +1043,7 @@ if [[ -n "$SHIM_DIR" ]]; then
   fi
   grep -q 'is the Windows editor' "$TMP_HOME/shim.log"
   PATH="$EDIT_BIN:$SHIM_DIR" HOME="$TMP_HOME/shim" OPEN_CODEV_WSL=1 \
-    ./install.sh --dry-run --skip-extensions --skip-skills --skip-shell \
+    ./install.sh --wsl-editor linux --dry-run --skip-extensions --skip-skills --skip-shell \
     >"$TMP_HOME/shim-auto.log" 2>&1
   grep -q '/.config/Code - OSS/User/settings.json' "$TMP_HOME/shim-auto.log"
   PATH="$EDIT_BIN:$SHIM_DIR" HOME="$TMP_HOME/shim" OPEN_CODEV_WSL=1 \

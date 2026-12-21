@@ -13,6 +13,8 @@ case $- in
     alias ocdoctor='$HOME/.config/opencode/bin/ocdoctor'
     alias ocsmoke='$HOME/.config/opencode/bin/ocsmoke'
     alias ocupdate='$HOME/.config/opencode/bin/ocupdate'
+    # WSL: open a folder in VSCodium for Windows through Remote WSL.
+    alias ocode='python3 $HOME/.config/opencode/bin/open-codev-wsl-editor.py open'
     if command -v dircolors >/dev/null 2>&1; then
       eval "$(dircolors -b)"
     fi

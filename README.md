@@ -59,14 +59,11 @@ open-coDEV installs the same development stack on every machine:
 >    wsl --install -d Ubuntu
 >    ```
 >
-> 2. In the Ubuntu terminal, install the toolchain, VSCodium, and OpenCode 2:
+> 2. In the Ubuntu terminal, install the toolchain and OpenCode 2:
 >
 >    ```bash
 >    sudo apt update && sudo apt install -y build-essential clang clangd gdb make git curl python3 libatomic1
 >    curl -LsSf https://astral.sh/uv/install.sh | sh
->    wget -qO - https://gitlab.com/paulcarroty/vscodium-deb-rpm-repo/raw/master/pub.gpg | gpg --dearmor | sudo dd of=/usr/share/keyrings/vscodium-archive-keyring.gpg
->    printf 'Types: deb\nURIs: https://download.vscodium.com/debs\nSuites: vscodium\nComponents: main\nArchitectures: amd64 arm64\nSigned-by: /usr/share/keyrings/vscodium-archive-keyring.gpg\n' | sudo tee /etc/apt/sources.list.d/vscodium.sources
->    sudo apt update && sudo apt install -y codium
 >    curl -fsSL https://opencode.ai/v2/install | bash
 >    ```
 >
@@ -79,8 +76,11 @@ open-coDEV installs the same development stack on every machine:
 >    ./install.sh --with-wsl-launcher
 >    ```
 >
-> Open VSCodium from the **open-coDEV** shortcut on the Windows Desktop or
-> Start Menu; drag a folder onto it to open that folder. Details:
+> The installer sets up **VSCodium for Windows** (with winget, after asking)
+> and the *Open Remote - WSL* extension: the window is a normal Windows window,
+> while extensions, terminal, and OpenCode run in Ubuntu. Open it from the
+> **open-coDEV** shortcut on the Windows Desktop or Start Menu (drag a folder
+> onto it to open that folder), or with `ocode [folder]` in Ubuntu. Details:
 > **[Install → WSL](docs/INSTALL.md#wsl)**.
 
 Other distros, flags, and requirements: **[Install](docs/INSTALL.md)**.

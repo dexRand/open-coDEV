@@ -382,6 +382,29 @@ def windows_shim(path: str) -> bool:
     return path.startswith("/mnt/")
 
 
+WSL_EDITOR_CONFIG = os.path.expanduser("~/.config/opencode/wsl-editor.json")
+WSL_INTEROP_FIX = (
+    "echo ':WSLInterop:M::MZ::/init:PF' | sudo tee /etc/binfmt.d/WSLInterop.conf "
+    "&& sudo systemctl restart systemd-binfmt"
+)
+
+
+def interop_enabled() -> bool:
+    override = os.environ.get("OPEN_CODEV_WSL_INTEROP")
+    if override in ("0", "1"):
+        return override == "1"
+    return bool(glob("/proc/sys/fs/binfmt_misc/WSLInterop*"))
+
+
+def windows_editor() -> dict | None:
+    """The VSCodium for Windows set up by install.sh inside WSL, if any."""
+    try:
+        data = load_jsonc(WSL_EDITOR_CONFIG)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data.get("exe") else None
+
+
 def check_wsl(report: Report, context: dict) -> None:
     if not in_wsl():
         return
@@ -390,27 +413,60 @@ def check_wsl(report: Report, context: dict) -> None:
     gui = os.path.isdir("/mnt/wslg") or bool(
         os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")
     )
-    interop = bool(glob("/proc/sys/fs/binfmt_misc/WSLInterop*"))
+    interop = interop_enabled()
     systemd = os.path.isdir("/run/systemd/system")
+    windows = windows_editor() is not None
     parts = [
         distro,
+        f"editor {'VSCodium for Windows' if windows else 'Linux (WSLg)'}",
         f"WSLg {'yes' if gui else 'no'}",
         f"interop {'yes' if interop else 'no'}",
         f"systemd {'yes' if systemd else 'no'}",
     ]
-    if not gui:
+    if not interop:
+        # systemd-binfmt can drop the handler (microsoft/WSL#8843).
+        fix = f"fix: {WSL_INTEROP_FIX}" if systemd else "fix: wsl --shutdown from Windows"
+        what = "VSCodium for Windows cannot start" if windows else "Windows launcher cannot be installed"
+        report.add("wsl", "warn" if windows else "info", "; ".join(parts) + f" ({what}; {fix})")
+    elif not gui and not windows:
         report.add("wsl", "warn", "; ".join(parts) + " (Linux GUI editors cannot open)")
-    elif not interop:
-        report.add("wsl", "info", "; ".join(parts) + " (Windows launcher cannot be installed)")
     else:
         report.add("wsl", "ok", "; ".join(parts))
+
+
+def windows_editor_cli(report: Report, editor: dict) -> str | None:
+    """Server CLI of VSCodium for Windows + Open Remote - WSL, after checks."""
+    exe = editor.get("exe", "")
+    if not os.path.isfile(exe):
+        report.add("extensions", "warn", f"VSCodium for Windows not found ({exe}); run ./install.sh")
+        return None
+    product = os.path.join(os.path.dirname(exe), "resources", "app", "product.json")
+    try:
+        commit = str(load_jsonc(product).get("commit") or "")
+    except (OSError, ValueError):
+        commit = ""
+    user_dir = editor.get("user_dir", "")
+    profile = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(user_dir))))
+    if not glob(os.path.join(profile, ".vscode-oss", "extensions", "jeanp413.open-remote-wsl-*")):
+        report.add("extensions", "warn", "jeanp413.open-remote-wsl missing in VSCodium for Windows; run ./install.sh")
+        return None
+    cli = os.path.expanduser(f"~/.vscodium-server/bin/{commit}/bin/codium-server")
+    if not commit or not os.path.isfile(cli):
+        report.add("extensions", "warn", "no WSL server for this VSCodium yet; run ./install.sh or ocode")
+        return None
+    return cli
 
 
 def check_extensions(report: Report, context: dict) -> None:
     binary = None
     shims: list[str] = []
     wsl = in_wsl()
-    for candidate in ("code-oss", "code", "codium"):
+    editor = windows_editor() if wsl else None
+    if editor:
+        binary = windows_editor_cli(report, editor)
+        if not binary:
+            return
+    for candidate in () if binary else ("code-oss", "code", "codium"):
         found = shutil.which(candidate)
         if found and wsl and windows_shim(found):
             shims.append(found)

@@ -105,6 +105,8 @@ open-coDEV/
 │   ├── update.py               # ocupdate implementation
 │   ├── ocupdate                # self-update wrapper
 │   ├── wsl_launcher.py         # Windows launcher: generate, install/uninstall via interop
+│   ├── wsl_editor.py           # WSL: VSCodium for Windows + Open Remote - WSL (setup, server, ocode)
+│   ├── wsl_window_fix.py       # WSL + Linux editor: shrink a saved window WSLg cannot maximize
 │   ├── shop_catalog.py         # Shop catalog generator
 │   ├── apply_lang.py           # single-pack settings/snippets apply/remove
 │   ├── mcp-toggle.sh           # MCP on/off at runtime

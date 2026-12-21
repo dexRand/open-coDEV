@@ -75,10 +75,16 @@ const messages = [];
 const posted = [];
 let settings = {};
 const configListeners = [];
+const opened = [];
 
 const vscode = {
   workspace: {
-    getConfiguration: () => ({ get: (key) => settings[key] }),
+    getConfiguration: () => ({
+      get: (key) => settings[key],
+      update: async (key, value) => {
+        settings[key] = value;
+      },
+    }),
     workspaceFolders: [{ uri: { fsPath: tmp } }],
     onDidChangeConfiguration: (listener) => {
       configListeners.push(listener);
@@ -107,9 +113,16 @@ const vscode = {
       commands[id] = fn;
       return { dispose() {} };
     },
-    executeCommand: async () => {},
+    executeCommand: async (id, ...args) => {
+      opened.push([id, ...args]);
+    },
   },
-  env: { openExternal: async () => {} },
+  env: {
+    openExternal: async (uri) => {
+      opened.push(["external", uri]);
+    },
+  },
+  ConfigurationTarget: { Global: 1 },
   Uri: {
     joinPath: (base, ...parts) => ({ fsPath: path.join(base.fsPath, ...parts) }),
     parse: (value) => value,
@@ -226,6 +239,41 @@ async function main() {
   infoVersion = "2.5.1";
   await provider.ensureWeb(false).catch(() => {});
   assert.strictEqual(provider.mode(), "web", "2.5.1 keeps the web UI");
+
+  // 6b. The \u29c9 button: Simple Browser on 2.5, the system browser on 2.6+
+  //     (Simple Browser is a webview and can crash the same way).
+  opened.length = 0;
+  await provider.openInTab();
+  assert.strictEqual(opened[0][0], "simpleBrowser.show", "2.5 opens Simple Browser");
+  provider.server.version = "";
+  provider.server.url = "";
+  infoVersion = "2.6.0";
+  opened.length = 0;
+  await provider.openInTab();
+  assert.deepStrictEqual(opened.map((item) => item[0]), ["external"], "2.6 opens the system browser");
+  assert.ok(String(opened[0][1]).startsWith(url), "external URL points at the chat server");
+
+  // 6c. opencodeChat.webOnNewServers keeps the web UI on 2.6+; the warning's
+  //     "Try web UI anyway" button sets it.
+  provider.server.url = "";
+  provider.forcedNative = false;
+  infoVersion = "2.6.0";
+  warningAnswer = (rest) => (rest.includes("Try web UI anyway") ? "Try web UI anyway" : undefined);
+  await provider.ensureWeb(true).catch(() => {});
+  assert.strictEqual(provider.mode(), "native", "2.6 falls back first");
+  assert.strictEqual(settings.webOnNewServers, true, "button enables webOnNewServers");
+  configListeners.forEach((listener) =>
+    listener({ affectsConfiguration: (key) => key === "opencodeChat.webOnNewServers" })
+  );
+  assert.strictEqual(provider.mode(), "web", "the setting change retries the web UI");
+  posted.length = 0;
+  settings.startInSession = false; // the fake server has no session API
+  await provider.ensureWeb(true).catch(() => {});
+  assert.strictEqual(provider.mode(), "web", "webOnNewServers keeps the web UI on 2.6");
+  assert.ok(posted.some((item) => item.type === "webUrl"), "web UI sent on 2.6 when allowed");
+  settings.webOnNewServers = false;
+  delete settings.startInSession;
+  warningAnswer = null;
 
   // 7. Srv off offers to stop the background service too.
   let offered = [];

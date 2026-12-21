@@ -11,6 +11,8 @@ if [[ -o interactive ]]; then
   alias ocdoctor='$HOME/.config/opencode/bin/ocdoctor'
   alias ocsmoke='$HOME/.config/opencode/bin/ocsmoke'
   alias ocupdate='$HOME/.config/opencode/bin/ocupdate'
+  # WSL: open a folder in VSCodium for Windows through Remote WSL.
+  alias ocode='python3 $HOME/.config/opencode/bin/open-codev-wsl-editor.py open'
   # Inside WSL, `codium .` / `code-oss .` skip the "install in Windows" prompt.
   export DONT_PROMPT_WSL_INSTALL=1
 

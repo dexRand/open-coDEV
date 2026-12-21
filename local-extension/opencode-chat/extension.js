@@ -397,7 +397,8 @@ class ChatProvider {
   /* OpenCode 2.6's full web UI can segfault the webview's DedicatedWorker and
      freeze the window. Settings written by older installs still say "web", so
      guard here: switch to the native view for this session and explain how to
-     keep the web UI (pin opencodeChat.server.command to OpenCode 2.5.1). */
+     keep the web UI (pin opencodeChat.server.command to OpenCode 2.5.1, or
+     set opencodeChat.webOnNewServers to try it anyway). */
   async fallbackToNative() {
     this.forcedNative = true;
     this.output.appendLine(
@@ -406,14 +407,18 @@ class ChatProvider {
     this.resetView();
     const pick = await vscode.window.showWarningMessage(
       `OpenCode ${this.server.version}: the full web UI can freeze the editor, so the chat uses the native view. ` +
-        "To keep the web UI, set opencodeChat.server.command to an OpenCode 2.5.1 binary.",
-      "Open setting"
+        "To keep the web UI, set opencodeChat.server.command to an OpenCode 2.5.1 binary, " +
+        "or try it anyway with opencodeChat.webOnNewServers. The \u29c9 button opens it in your browser.",
+      "Open setting",
+      "Try web UI anyway"
     );
     if (pick === "Open setting") {
       await vscode.commands.executeCommand(
         "workbench.action.openSettings",
         "opencodeChat.server.command"
       );
+    } else if (pick === "Try web UI anyway") {
+      await config().update("webOnNewServers", true, vscode.ConfigurationTarget.Global);
     }
   }
 
@@ -577,7 +582,7 @@ class ChatProvider {
       this.serverStopped = false;
       this.postStatus("starting", "starting server…");
       await this.server.ensure();
-      if (this.serverAtLeast(2, 6)) {
+      if (this.serverAtLeast(2, 6) && !config().get("webOnNewServers")) {
         await this.fallbackToNative();
         return;
       }
@@ -936,6 +941,12 @@ class ChatProvider {
   async openInTab() {
     await this.server.ensure();
     const url = this.webUrl || this.buildBaseUrl();
+    // OpenCode 2.6+ web UI can crash a webview, and Simple Browser is one:
+    // use the system browser (remote windows forward the localhost port).
+    if (this.serverAtLeast(2, 6)) {
+      await vscode.env.openExternal(vscode.Uri.parse(url));
+      return;
+    }
     try {
       await vscode.commands.executeCommand("simpleBrowser.show", url);
     } catch {
@@ -1454,6 +1465,7 @@ function activate(context) {
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (
         event.affectsConfiguration("opencodeChat.ui") ||
+        event.affectsConfiguration("opencodeChat.webOnNewServers") ||
         event.affectsConfiguration("opencodeChat.server.command") ||
         event.affectsConfiguration("opencodeChat.server.url")
       ) {

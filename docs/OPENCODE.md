@@ -6,7 +6,10 @@ uses the same agent, provider, and config as the CLI.
 
 ## Modes
 
-Default: `opencodeChat.ui: "web"`.
+Default: `opencodeChat.ui: "native"`; set `"web"` for the sessions list and
+the full UI. On an OpenCode 2.6+ server the web mode falls back to the native
+view (its web UI can freeze the webview) unless
+`opencodeChat.webOnNewServers` is `true`.
 
 - **web** — official OpenCode web UI embedded in an iframe in the secondary
   sidebar: sessions, tabs, tool cards, diffs, model/agent picker, permissions,
@@ -29,6 +32,7 @@ Default: `opencodeChat.ui: "web"`.
 | Setting | Meaning |
 |---|---|
 | `opencodeChat.ui` | `web` or `native` |
+| `opencodeChat.webOnNewServers` | keep the web UI in the webview on OpenCode 2.6+ too (can freeze the editor) |
 | `opencodeChat.startInSession` | open the last session for the folder |
 | `opencodeChat.server.command` | OpenCode executable |
 | `opencodeChat.server.url` | use an existing server instead of spawning one |
@@ -49,7 +53,7 @@ The web and native toolbars expose:
 | `MCP 1/3` | open the MCP panel: one switch per server, *All on* / *All off* |
 | `Srv off` | stop the chat's `opencode serve` process (optionally the background service too) |
 | `↻` | restart/reload the chat server |
-| `⧉` | open the web UI in an editor tab |
+| `⧉` | open the web UI in an editor tab (Simple Browser); on OpenCode 2.6+ in the system browser |
 
 Keyboard: `Ctrl+Alt+M` opens a checklist of MCP servers; checked ones stay
 connected. The choice is remembered for the workspace and re-applied when the

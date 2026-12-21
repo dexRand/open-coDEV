@@ -135,6 +135,7 @@ EDITOR_CLI=codium ./install.sh   # VSCodium
 | `--with-system-deps` | Offer to install gcc/clang/gdb/make/uv with `sudo` |
 | `--with-wsl-launcher` | Generate the Windows `.cmd` launcher; inside WSL also install it with Desktop/Start Menu shortcuts |
 | `--wsl-distro <name>` | WSL distro name (default: `$WSL_DISTRO_NAME` or `Ubuntu`) |
+| `--wsl-editor <windows\|linux>` | Inside WSL: VSCodium for Windows + Open Remote - WSL (default), or a Linux editor shown through WSLg ([WSL](#wsl)) |
 | `--dry-run` | Show what it would do, without writing |
 | `-h`, `--help` | Show help |
 
@@ -365,7 +366,8 @@ and `~/.local/share/open-codev`; the Playwright browser cache is kept.
 - **Arch**: the `code` package is Code - OSS (provides `code-oss` and `code`)
 - **Debian/Ubuntu/Fedora/openSUSE/Alpine**: use **VSCodium** from
   <https://vscodium.com> (Open VSX) or VS Code (`code`)
-- **Windows/macOS**: VSCodium or VS Code; for open-coDEV use **WSL** (see below)
+- **Windows/macOS**: for open-coDEV on Windows use **WSL** (see below): the
+  installer sets up VSCodium for Windows with Open Remote - WSL
 
 ```bash
 EDITOR_CLI=codium ./install.sh
@@ -373,12 +375,62 @@ EDITOR_CLI=codium ./install.sh
 
 ## WSL
 
-open-coDEV runs **inside the WSL distro**, with a Linux editor shown on the
-Windows desktop through WSLg. There is no native Windows installer.
+open-coDEV runs **inside the WSL distro**. By default the editor is
+**VSCodium for Windows** with the
+[Open Remote - WSL](https://open-vsx.org/extension/jeanp413/open-remote-wsl)
+extension: the window is a normal Windows window, while the extensions, the
+terminal, the debugger, and OpenCode run in the distro (the "WSL server").
 
-Requirements: Windows 11 (or Windows 10 with WSL from the Microsoft Store) with
-WSLg, and a Linux editor inside the distro. On Ubuntu/Debian install VSCodium
-from its apt repository (see <https://vscodium.com/#install>):
+Why not a Linux editor shown through WSLg? Under WSLg an Electron editor with
+the custom title bar cannot maximize or restore correctly: since Electron 43
+(electron/electron#52012) a maximized frameless window keeps its 32 px shadow,
+and WSLg shows it, so the content moves right/down, the close button goes off
+screen, and the mouse no longer matches what is drawn
+([microsoft/wslg#1015](https://github.com/microsoft/wslg/issues/1015),
+open-coDEV issue #16). The native title bar avoids it but looks out of place.
+
+Requirements: Windows 11 (or Windows 10 with WSL from the Microsoft Store) and
+WSL interop (on by default). Then, inside WSL:
+
+```bash
+./install.sh --with-wsl-launcher
+```
+
+The installer:
+
+- finds VSCodium for Windows (`%LOCALAPPDATA%\Programs\VSCodium` or
+  `%ProgramFiles%\VSCodium`); if it is missing it asks to install it with
+  `winget install -e --id VSCodium.VSCodium --scope user` (per user, no admin;
+  with `--non-interactive` it stops and prints that command)
+- installs `jeanp413.open-remote-wsl` in VSCodium for Windows
+- downloads the WSL server that matches that VSCodium
+  (`~/.vscodium-server/bin/<commit>`), so the first connection does not fail
+  with "Could not establish connection to WSL distro"
+- installs the extensions in the WSL server (`~/.vscodium-server/extensions`)
+  with its own CLI, and writes settings, keybindings, and snippets to the
+  Windows profile (`%APPDATA%\VSCodium\User`). Settings of a Linux VSCodium or
+  Code - OSS that the Windows profile does not have yet (chat UI, theme,
+  fonts...) are copied over once; `window.*` keys are not
+- saves the editor location in `~/.config/opencode/wsl-editor.json`
+
+Open a WSL folder from:
+
+- the **open-coDEV** shortcut (`--with-wsl-launcher`, see below);
+- `ocode [folder]` in a WSL terminal (default: the current folder). Do not use
+  `codium .` from WSL: the Windows `codium` would open the folder on the
+  Windows side, without the WSL extensions.
+
+When VSCodium for Windows updates, the next `ocode` or shortcut start downloads
+the matching WSL server first. `ocdoctor` shows the editor in the `wsl` line and
+checks the Windows editor, the WSL extension, and the server under
+`extensions`.
+
+### Linux editor (WSLg)
+
+`--wsl-editor linux`, or an explicit `EDITOR_CLI`, keeps a Linux editor inside
+the distro shown through WSLg, with the title bar limits above (use
+`"window.titleBarStyle": "native"` if maximize matters). On Ubuntu/Debian
+install VSCodium from its apt repository (see <https://vscodium.com/#install>):
 
 ```bash
 wget -qO - https://gitlab.com/paulcarroty/vscodium-deb-rpm-repo/raw/master/pub.gpg \
@@ -386,22 +438,19 @@ wget -qO - https://gitlab.com/paulcarroty/vscodium-deb-rpm-repo/raw/master/pub.g
 printf 'Types: deb\nURIs: https://download.vscodium.com/debs\nSuites: vscodium\nComponents: main\nArchitectures: amd64 arm64\nSigned-by: /usr/share/keyrings/vscodium-archive-keyring.gpg\n' \
   | sudo tee /etc/apt/sources.list.d/vscodium.sources
 sudo apt update && sudo apt install codium
+./install.sh --wsl-editor linux --with-wsl-launcher
 ```
 
 The `.sources` file is for Ubuntu 24.04+ / Debian 13+; older releases use the
 one-line `vscodium.list` shown on <https://vscodium.com/#install>.
 
-Then, inside WSL:
+In this mode the installer picks the Linux editor (`code-oss`, `codium`, or
+`code`) and ignores the Windows VS Code that WSL puts in `PATH`
+(`/mnt/c/.../code`), which cannot read the Linux settings and extensions; with
+`EDITOR_CLI=code` it stops with an error. Before each start the launcher shrinks
+a saved window that WSLg cannot maximize (`open-codev-wsl-window.py`).
 
-```bash
-./install.sh --with-wsl-launcher
-```
-
-The installer picks the Linux editor (`code-oss`, `codium`, or `code`). It
-ignores the Windows VS Code that WSL puts in `PATH` (`/mnt/c/.../code`), which
-cannot read the Linux settings and extensions. If you force it with
-`EDITOR_CLI=code`, the installer stops with an error. `ocdoctor` shows a `wsl`
-line (WSLg, interop, systemd) and warns when only the Windows editor is found.
+### Windows shortcut
 
 With `--with-wsl-launcher`, inside WSL the installer:
 
@@ -411,17 +460,36 @@ With `--with-wsl-launcher`, inside WSL the installer:
   and `README.txt` to `%LOCALAPPDATA%\open-coDEV`
 - creates an `open-coDEV` shortcut on the Desktop and in the Start Menu
 
-Open the shortcut to start the editor in the WSL home. Drag a Windows folder
-onto it to open that folder. The launcher uses `wslg.exe` (no console window),
-or `wsl.exe` when `wslg.exe` is missing. It passes the folder with
-`--cd`, and starts the editor from an interactive login shell, so `PATH`
-(`opencode`, `uv`, …) matches a WSL terminal. Windows cannot pass folder names
+Open the shortcut to open the WSL home. Drag a Windows folder onto it to open
+that folder. The launcher uses `wslg.exe` (no console window), or `wsl.exe`
+when `wslg.exe` is missing, passes the folder with `--cd`, and runs from an
+interactive login shell, so `PATH` (`opencode`, `uv`, …) matches a WSL
+terminal. With VSCodium for Windows it runs `ocode`'s helper, which has
+Windows start the editor (`Start-Process`). Windows cannot pass folder names
 that contain `%` to a `.cmd` file.
 
 A copy is always generated in `~/.local/share/open-codev/wsl-launcher/`. Outside
 WSL (or without interop) copy that folder to Windows yourself and run
 `install-shortcut.ps1`. `./install.sh --uninstall` inside WSL removes the
-shortcuts that point to the launcher and the `%LOCALAPPDATA%\open-coDEV` folder.
+shortcuts that point to the launcher and the `%LOCALAPPDATA%\open-coDEV` folder,
+and the open-coDEV extensions from the WSL server. VSCodium for Windows and
+Open Remote - WSL stay installed: remove them from Windows if you want.
+
+### WSL interop
+
+Windows programs start from WSL through the `WSLInterop` binfmt handler. With
+systemd, `systemd-binfmt` can drop it (microsoft/WSL#8843), so `ocdoctor`
+shows `interop no`. Inside WSL with systemd the installer offers (with sudo
+confirmation) to write `/etc/binfmt.d/WSLInterop.conf` with
+`:WSLInterop:M::MZ::/init:PF` and restart `systemd-binfmt`; by hand:
+
+```bash
+echo ':WSLInterop:M::MZ::/init:PF' | sudo tee /etc/binfmt.d/WSLInterop.conf
+sudo systemctl restart systemd-binfmt
+```
+
+Without systemd, `wsl --shutdown` from Windows and a new WSL terminal restore
+it.
 
 ## Next
 

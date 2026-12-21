@@ -18,7 +18,9 @@ dependencies, extensions, skills) without printing secret values.
 - **Code - OSS “window is not responding” when the chat opens** → OpenCode 2.6's
   full web UI can crash the Electron webview worker (`DedicatedWorker` segfault).
   With `opencodeChat.ui = "web"` and a 2.6+ server the chat now switches to the
-  native view by itself and says why. To keep the full web UI/session view, pin
+  native view by itself and says why. `⧉` then opens the web UI in the system
+  browser, and *Try web UI anyway* (or `opencodeChat.webOnNewServers: true`)
+  keeps it in the webview at your own risk. To keep the full web UI/session view, pin
   the chat server to OpenCode 2.5.1 in its own folder (the official script
   always installs into `$HOME/.opencode/bin`, so give it a separate `HOME`):
 
@@ -110,16 +112,42 @@ dependencies, extensions, skills) without printing secret values.
 
 ## WSL
 
-- **"'code' is the Windows editor"** → inside WSL, `code` is often the Windows
-  VS Code. Install VSCodium in the distro ([Install → WSL](INSTALL.md#wsl)) and
-  run `./install.sh` without `EDITOR_CLI`.
+- **Linux editor (WSLg): maximize/restore broken** → after □ or Snap the window
+  looks windowed while the buttons show "maximized", or after restore the close
+  button is off screen and the mouse is offset. Electron 43 frameless windows
+  keep their 32 px shadow when maximized and WSLg shows it
+  ([microsoft/wslg#1015](https://github.com/microsoft/wslg/issues/1015)); no
+  flag or setting removes it. Use the default VSCodium for Windows
+  (`./install.sh` without `--wsl-editor linux`), or
+  `"window.titleBarStyle": "native"`. Win+Down recovers a stuck window.
+- **"Could not establish connection to WSL distro"** → usually the first start
+  after a VSCodium for Windows update, while the WSL server is still starting.
+  Press *Retry*. Opening from the shortcut or `ocode` downloads the matching
+  server first, so it should not come back; `ocdoctor` checks it.
+- **Sessions or settings missing in VSCodium for Windows** → it has its own
+  profile (`%APPDATA%\VSCodium\User`). `./install.sh` copies the Linux editor
+  settings it lacks (for example `opencodeChat.ui: "web"` for the sessions
+  list); set others in *Preferences → Settings*. OpenCode sessions live in the
+  WSL OpenCode server, not in the editor, so they are all still there.
+- **`codium .` in WSL opens a Windows window without the WSL extensions** →
+  use `ocode .` (or the shortcut): it opens the folder through Open Remote - WSL.
+- **"WSL interop is off"** / **`interop no`** in `ocdoctor` → Windows programs
+  cannot start from WSL. With systemd: `echo ':WSLInterop:M::MZ::/init:PF' |
+  sudo tee /etc/binfmt.d/WSLInterop.conf && sudo systemctl restart
+  systemd-binfmt` (`./install.sh` offers it); otherwise `wsl --shutdown` from
+  Windows ([Install → WSL interop](INSTALL.md#wsl-interop)).
+- **"'code' is the Windows editor"** → with `--wsl-editor linux`, `code` is
+  often the Windows VS Code. Install VSCodium in the distro
+  ([Install → WSL](INSTALL.md#linux-editor-wslg)) or use the default VSCodium
+  for Windows.
 - **`WSL_E_DISTRO_NOT_FOUND` when opening the shortcut** → the launcher has an
   old or wrong distro name. Re-run `./install.sh --with-wsl-launcher` inside the
   distro, or pass `--wsl-distro NAME` with a name from `wsl.exe -l -q`.
-- **Shortcut does nothing** → check `ocdoctor`: `wsl` needs `WSLg yes`, and the
-  editor must start from a WSL terminal (`codium .`).
-- **Windows launcher not installed** → `interop no` in `ocdoctor`: enable
-  `[interop]` in `/etc/wsl.conf`, or copy
+- **Shortcut does nothing** → check `ocdoctor`. With VSCodium for Windows,
+  `ocode` in a WSL terminal must open it; with `--wsl-editor linux`, `wsl`
+  needs `WSLg yes` and the editor must start from a WSL terminal (`codium .`).
+- **Windows launcher not installed** → `interop no` in `ocdoctor`: see the
+  interop item above, enable `[interop]` in `/etc/wsl.conf`, or copy
   `~/.local/share/open-codev/wsl-launcher` to Windows and run
   `install-shortcut.ps1`.
 - **"OpenCode … is too old"** / **"V2 permissions are not supported by
