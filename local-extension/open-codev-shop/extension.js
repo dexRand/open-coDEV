@@ -424,6 +424,7 @@ class ShopProvider {
         requiredSecrets: [],
         secretActions: [],
         runtimeError: '',
+        repo: false,
       }));
     }
     let catalog = [];
@@ -479,6 +480,8 @@ class ShopProvider {
         requiredSecrets: required,
         secretActions,
         runtimeError: runtime.error,
+        // The card shows Enable/Repair/Disable only when the repo is known.
+        repo: true,
       };
     });
   }

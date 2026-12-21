@@ -62,7 +62,7 @@ open-coDEV installa lo stesso stack di sviluppo su ogni macchina:
 > 2. Nel terminale Ubuntu installa toolchain, VSCodium e OpenCode 2:
 >
 >    ```bash
->    sudo apt update && sudo apt install -y build-essential clang clangd gdb make git curl python3
+>    sudo apt update && sudo apt install -y build-essential clang clangd gdb make git curl python3 libatomic1
 >    curl -LsSf https://astral.sh/uv/install.sh | sh
 >    wget -qO - https://gitlab.com/paulcarroty/vscodium-deb-rpm-repo/raw/master/pub.gpg | gpg --dearmor | sudo dd of=/usr/share/keyrings/vscodium-archive-keyring.gpg
 >    printf 'Types: deb\nURIs: https://download.vscodium.com/debs\nSuites: vscodium\nComponents: main\nArchitectures: amd64 arm64\nSigned-by: /usr/share/keyrings/vscodium-archive-keyring.gpg\n' | sudo tee /etc/apt/sources.list.d/vscodium.sources

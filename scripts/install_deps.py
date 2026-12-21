@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -215,6 +216,41 @@ def latest_npm_version(package: str) -> str:
     return str(latest_npm(package).get("version", ""))
 
 
+# Shared libraries the official Node build needs beyond glibc, by distro.
+NODE_LIB_PACKAGES = {
+    "libatomic.so.1": "Debian/Ubuntu/openSUSE: libatomic1, Fedora/Alpine: libatomic",
+}
+
+
+def node_problem(bin_dir: Path) -> str:
+    """Why `node --version` fails in bin_dir, or "" when it runs."""
+    try:
+        result = subprocess.run(
+            [str(bin_dir / "node"), "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return str(error)
+    if result.returncode == 0:
+        return ""
+    lines = (result.stderr or result.stdout or "").strip().splitlines()
+    return lines[0] if lines else f"exit code {result.returncode}"
+
+
+def die_node_broken(version: str) -> None:
+    problem = node_problem(local_node_bin())
+    match = re.search(r"(lib[\w.+-]+\.so[.\d]*)", problem)
+    hint = ""
+    if match:
+        library = match.group(1)
+        package = NODE_LIB_PACKAGES.get(library, f"the package that provides {library}")
+        hint = f"; install the system library ({package}), then retry"
+    die(f"user-space Node {version} does not run: {problem or 'npx failed'}{hint}")
+
+
 def ensure_node(dry_run: bool = False, force: bool = False) -> str:
     local = local_npx()
     if local and npx_works(local) and not force:
@@ -252,7 +288,9 @@ def ensure_node(dry_run: bool = False, force: bool = False) -> str:
     version = latest_node_lts()
     target = NODE_ROOT / version
     if target.is_dir() and local and not force:
-        return local
+        # Already installed but npx did not run above: a fresh download of
+        # the same build would fail the same way (e.g. a missing system lib).
+        die_node_broken(version)
     if target.is_dir() and local and force:
         current = local_node_version()
         if current == version:
@@ -286,14 +324,23 @@ def ensure_node(dry_run: bool = False, force: bool = False) -> str:
                 if not (target_path == root or root in target_path.parents):
                     die("unsafe Node archive")
             tar.extractall(temp_path)
+        # The downloaded archive (node-vX-linux-ARCH.tar.xz) sits in the same
+        # folder and also starts with "node-": only a directory will do.
         extracted = next(
-            (path for path in temp_path.iterdir() if path.name.startswith("node-")),
+            (
+                path
+                for path in temp_path.iterdir()
+                if path.is_dir() and path.name.startswith("node-")
+            ),
             None,
         )
         if not extracted:
             die("Node archive without a top-level directory")
-        if target.exists():
+        if target.is_dir() and not target.is_symlink():
             shutil.rmtree(target)
+        elif target.exists() or target.is_symlink():
+            # left by an older broken install (the archive moved as a file)
+            target.unlink()
         shutil.move(str(extracted), str(target))
 
     current = NODE_ROOT / "current"
@@ -303,6 +350,9 @@ def ensure_node(dry_run: bool = False, force: bool = False) -> str:
         else:
             current.unlink()
     os.symlink(version, current)
+    npx = str(local_node_bin() / "npx")
+    if not npx_works(npx):
+        die_node_broken(version)
     update_lock(
         "node",
         {
@@ -313,7 +363,7 @@ def ensure_node(dry_run: bool = False, force: bool = False) -> str:
         },
     )
     info(f"    Node installed: {target}")
-    return str(local_node_bin() / "npx")
+    return npx
 
 
 def kubectl_version(path: str) -> str:

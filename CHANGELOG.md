@@ -67,6 +67,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- User-space Node install could keep the downloaded archive instead of the
+  extracted folder (both start with `node-`; it depended on directory order),
+  leaving `node/current/bin/npx` missing: the `modern-web` skill and the
+  Node-based MCPs (`filesystem`, `github`, `kubernetes`, `browser`) then
+  failed with "Not a directory". Only a directory is taken now, a broken
+  leftover is replaced, and a Node that does not run stops with the reason.
+- Node 26 needs `libatomic` (missing on Ubuntu/WSL without the C toolchain):
+  the error names the package, and `--with-system-deps`, README, and Install
+  now include `libatomic1`/`libatomic`.
+- Shop MCP cards never showed Enable/Repair/Disable: the MCP data lacked the
+  `repo` flag the cards check, so they always said "Repository not found".
 - The Shop could not install or configure languages, MCPs, or skills when the
   clone was not in `~/open-coDEV` and the editor opened another folder (e.g. the
   WSL launcher opens the home): `install.sh` now saves the clone path in

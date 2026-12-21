@@ -676,20 +676,20 @@ install_system_deps() {
       install_cmd=(pacman -S --needed)
       ;;
     apt)
-      packages=(build-essential gcc clang clangd gdb make git curl python3)
+      packages=(build-essential gcc clang clangd gdb make git curl python3 libatomic1)
       update_cmd=(apt-get update)
       install_cmd=(apt-get install -y)
       ;;
     dnf)
-      packages=(gcc gcc-c++ clang clang-tools-extra gdb make git curl python3)
+      packages=(gcc gcc-c++ clang clang-tools-extra gdb make git curl python3 libatomic)
       install_cmd=(dnf install -y)
       ;;
     zypper)
-      packages=(gcc gcc-c++ clang clang-tools gdb make git curl python3)
+      packages=(gcc gcc-c++ clang clang-tools gdb make git curl python3 libatomic1)
       install_cmd=(zypper install -y)
       ;;
     apk)
-      packages=(build-base gcc clang clang-extra-tools gdb make git curl python3)
+      packages=(build-base gcc clang clang-extra-tools gdb make git curl python3 libatomic)
       install_cmd=(apk add)
       ;;
     *)
@@ -827,7 +827,7 @@ if ((${#MISSING[@]})); then
   warn "missing: ${MISSING[*]}"
   case "$PM" in
     pacman) info "    Arch:    sudo pacman -S --needed base-devel gcc clang gdb make git curl uv" ;;
-    apt) info "    Debian:  sudo apt install -y build-essential gcc clang clangd gdb make git curl" ; info "             uv: curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
+    apt) info "    Debian:  sudo apt install -y build-essential gcc clang clangd gdb make git curl libatomic1" ; info "             uv: curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
     dnf) info "    Fedora:  sudo dnf install -y gcc gcc-c++ clang clang-tools-extra gdb make git curl" ; info "             uv: curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
     zypper) info "    openSUSE: sudo zypper install -y gcc gcc-c++ clang clang-tools gdb make git curl" ; info "             uv: curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
     apk) info "    Alpine:  sudo apk add build-base gcc clang clang-extra-tools gdb make git curl" ; info "             uv: curl -LsSf https://astral.sh/uv/install.sh | sh" ;;

@@ -925,6 +925,7 @@ if [[ -n "$NODE_BIN" ]]; then
     "${NODE_ENV_PREFIX[@]}" "$NODE_BIN" --check "$file"
   done
   "${NODE_ENV_PREFIX[@]}" "$NODE_BIN" scripts/test_chat_extension.js
+  "${NODE_ENV_PREFIX[@]}" "$NODE_BIN" scripts/test_shop_extension.js
 else
   echo "    node not installed, skipping the chat extension test"
 fi
@@ -989,6 +990,56 @@ PATH="$OC_BIN:$PATH" HOME="$OC_HOME" OPEN_CODEV_SKIP_OPENCODE_CHECK=0 \
   >"$TMP_HOME/oc-new.log" 2>&1
 grep -q 'OpenCode CLI OK (2.5.1)' "$TMP_HOME/oc-new.log"
 echo "    OpenCode version check OK"
+
+echo "==> user-space Node install"
+NODE_HOME="$TMP_HOME/node-home"
+mkdir -p "$NODE_HOME"
+HOME="$NODE_HOME" python3 - <<'PY'
+import hashlib
+import io
+import pathlib
+import shutil
+import sys
+import tarfile
+
+sys.path.insert(0, "scripts")
+import install_deps as deps  # noqa: E402
+
+# Offline fake release: a tar.xz with node-vX-linux-ARCH/bin/{node,npx}.
+version = "v99.0.0"
+arch = deps.node_arch()
+top = f"node-{version}-linux-{arch}"
+buffer = io.BytesIO()
+with tarfile.open(fileobj=buffer, mode="w:xz") as tar:
+    for name, body in (("node", "echo v99.0.0"), ("npx", "echo 10.0.0")):
+        data = f"#!/bin/sh\n{body}\n".encode()
+        info = tarfile.TarInfo(f"{top}/bin/{name}")
+        info.size = len(data)
+        info.mode = 0o755
+        tar.addfile(info, io.BytesIO(data))
+archive = buffer.getvalue()
+digest = hashlib.sha256(archive).hexdigest()
+
+deps.latest_node_lts = lambda: version
+deps.fetch_text = lambda url: f"{digest}  {top}.tar.xz\n"
+deps.download = lambda url, dest: pathlib.Path(dest).write_bytes(archive)
+deps.shutil.which = lambda name: None  # ignore any system npx
+
+# The archive and the extracted folder share the "node-" prefix; list the
+# archive first, as some filesystems do, to keep the regression covered.
+original_iterdir = pathlib.Path.iterdir
+pathlib.Path.iterdir = lambda self: iter(sorted(original_iterdir(self), reverse=True))
+
+# Leftover from the old bug: the archive moved in place of the folder.
+deps.NODE_ROOT.mkdir(parents=True)
+(deps.NODE_ROOT / version).write_bytes(b"not a directory")
+
+npx = deps.ensure_node()
+pathlib.Path.iterdir = original_iterdir
+assert (deps.NODE_ROOT / version).is_dir(), "Node version folder is not a directory"
+assert npx.endswith("current/bin/npx") and deps.npx_works(npx), npx
+print("    user-space Node install OK")
+PY
 
 echo "==> system dependencies dry-run"
 FAKE_BIN="$TMP_HOME/fakebin"

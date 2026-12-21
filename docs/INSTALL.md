@@ -19,31 +19,34 @@ sudo pacman -S --needed base-devel gcc clang gdb make git curl python uv
 **Debian / Ubuntu**
 
 ```bash
-sudo apt update && sudo apt install -y build-essential gcc clang clangd gdb make git curl python3
+sudo apt update && sudo apt install -y build-essential gcc clang clangd gdb make git curl python3 libatomic1
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 **Fedora**
 
 ```bash
-sudo dnf install -y gcc gcc-c++ clang clang-tools-extra gdb make git curl python3
+sudo dnf install -y gcc gcc-c++ clang clang-tools-extra gdb make git curl python3 libatomic
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 **openSUSE**
 
 ```bash
-sudo zypper install -y gcc gcc-c++ clang clang-tools gdb make git curl python3
+sudo zypper install -y gcc gcc-c++ clang clang-tools gdb make git curl python3 libatomic1
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 **Alpine**
 
 ```bash
-sudo apk add build-base gcc clang clang-extra-tools gdb make git curl python3
+sudo apk add build-base gcc clang clang-extra-tools gdb make git curl python3 libatomic
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
+> `libatomic` is needed by the user-space Node that MCPs and Node-based skills
+> use (on Arch it comes with `gcc-libs`).
+>
 > `clangd` package names: Arch `clang`, Debian/Ubuntu `clangd`, Fedora
 > `clang-tools-extra`, openSUSE `clang-tools`, Alpine `clang-extra-tools`.
 
