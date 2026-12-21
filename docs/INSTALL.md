@@ -420,8 +420,15 @@ Open a WSL folder from:
   `codium .` from WSL: the Windows `codium` would open the folder on the
   Windows side, without the WSL extensions.
 
-When VSCodium for Windows updates, the next `ocode` or shortcut start downloads
-the matching WSL server first. `ocdoctor` shows the editor in the `wsl` line and
+Before opening the window, `ocode` and the shortcut start the WSL server
+themselves, in its own session and with the login `PATH`, and the extension
+connects to it. Started by the extension instead, the server would belong to
+the first window: closing that window would cut every other window off, and a
+restart that takes more than 2.5 s makes the extension give up (empty OpenCode
+panel). The shortcut keeps a hidden `wslg.exe` running while that server runs,
+so WSL does not stop the distro under the editor. When VSCodium for Windows
+updates, the next `ocode` or shortcut start downloads the matching WSL server
+first. `ocdoctor` shows the editor in the `wsl` line and
 checks the Windows editor, the WSL extension, and the server under
 `extensions`.
 

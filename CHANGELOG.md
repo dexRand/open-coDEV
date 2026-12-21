@@ -55,7 +55,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   offset; microsoft/wslg#1015). It installs VSCodium with winget after asking
   (per user, no admin), installs the extension, pre-downloads the matching WSL
   server (avoids "Could not establish connection to WSL distro" on the first
-  start), installs the extensions in the WSL server, writes settings and
+  start), starts that server itself in its own session with the login `PATH`
+  (otherwise it dies with the first window and the extension's 2.5 s restart
+  wait leaves the OpenCode panel empty), installs the extensions in the WSL server, writes settings and
   keybindings to the Windows profile, and imports missing Linux editor
   settings (not `window.*`). `ocdoctor` checks the Windows editor, the
   extension, and the server. `--wsl-editor linux` (or `EDITOR_CLI`) keeps the

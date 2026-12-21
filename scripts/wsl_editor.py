@@ -10,7 +10,8 @@ and OpenCode in WSL through the jeanp413.open-remote-wsl extension.
   locate   print the Windows editor, its user folder and the matching server
   setup    install the editor (--install-editor), the WSL extension and the
            server for this distro; print KEY=VALUE lines for install.sh
-  open     open a WSL folder (default: the current one) in the Windows editor
+  open     open a WSL folder (default: the current one) in the Windows editor;
+           it starts the WSL server first (own session, login PATH)
 
 The server is downloaded here, before the editor asks for it: on a first
 connection the extension's own install script can fail ("Could not establish
@@ -28,7 +29,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
+import uuid
 from glob import glob
 from pathlib import Path
 
@@ -310,16 +313,100 @@ def setup(install: bool, dry_run: bool) -> dict:
     }
 
 
-def open_folder(folder: Path, print_only: bool) -> int:
+# Same flags as the server start in Open Remote - WSL's install script.
+SERVER_FLAGS = [
+    "--start-server", "--host=127.0.0.1", "--port=0",
+    "--telemetry-level", "off", "--use-host-proxy", "--disable-websocket-compression",
+    "--without-browser-env-var", "--enable-remote-auto-shutdown",
+    "--accept-server-license-terms",
+]
+LISTENING = "Extension host agent listening on "
+SERVER_START_TIMEOUT = 60
+
+
+def server_files(commit: str) -> tuple[Path, Path, Path]:
+    root = server_root()
+    return (root / f".{commit}.pid", root / f".{commit}.token", root / f".{commit}.log")
+
+
+def process_alive(pid: int, cli: Path) -> bool:
+    try:
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+    return str(cli).encode() in cmdline
+
+
+def running_server(commit: str, cli: Path) -> int | None:
+    pid_file, _, _ = server_files(commit)
+    try:
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    return pid if process_alive(pid, cli) else None
+
+
+def start_server(exe: Path) -> int | None:
+    """Start the WSL server for the editor's commit unless it runs already.
+
+    The extension starts the server itself, but in the session of the window
+    that connects first: closing that window kills the server for every other
+    window, and on a restart the extension gives up after 2.5 s if the server
+    is slower. Started here it has its own session and the login PATH; the
+    extension finds the pid/token/log files it uses and connects to it.
+    Returns the pid when this call started it.
+    """
+    commit, _ = product(exe)
+    cli = server_cli(commit)
+    if not cli.is_file() or running_server(commit, cli):
+        return None
+    pid_file, token_file, log_file = server_files(commit)
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(f"{uuid.uuid4()}\n")
+    with log_file.open("w", encoding="utf-8") as log:
+        proc = subprocess.Popen(
+            [str(cli), *SERVER_FLAGS[:3], "--connection-token-file", str(token_file), *SERVER_FLAGS[3:]],
+            cwd=home(),
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    pid_file.write_text(f"{proc.pid}\n", encoding="utf-8")
+    deadline = time.monotonic() + SERVER_START_TIMEOUT
+    while time.monotonic() < deadline and proc.poll() is None:
+        if LISTENING in log_file.read_text(encoding="utf-8", errors="replace"):
+            return proc.pid
+        time.sleep(0.25)
+    print("warning: the WSL server did not start; the editor will start its own", file=sys.stderr)
+    return None
+
+
+def keep_alive(pid: int) -> None:
+    """Hold this WSL session while the server runs.
+
+    WSL stops an idle distro once no wsl.exe session is left, and the
+    extension only keeps one when it started the server itself.
+    """
+    while Path(f"/proc/{pid}").exists():
+        time.sleep(30)
+
+
+def open_folder(folder: Path, print_only: bool, keep: bool = False) -> int:
     found = locate()
     if not found:
         print("error: VSCodium for Windows not found; run ./install.sh again", file=sys.stderr)
         return 1
     exe = Path(found["exe"])
+    started = None
     try:
         ensure_server(exe)
-    except SetupError as error:
-        # The extension can still download it; only the first start may fail.
+        if not print_only:
+            started = start_server(exe)
+    except (SetupError, OSError) as error:
+        # The extension can still download and start it.
         print(f"warning: {error}", file=sys.stderr)
     distro = os.environ.get("WSL_DISTRO_NAME") or "Ubuntu"
     command = [str(exe), "--remote", f"wsl+{distro}", str(folder)]
@@ -340,6 +427,8 @@ def open_folder(folder: Path, print_only: bool) -> int:
     except SetupError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    if keep and started:
+        keep_alive(started)
     return 0
 
 
@@ -363,6 +452,11 @@ def main() -> int:
     op = sub.add_parser("open", help="open a WSL folder in the Windows editor")
     op.add_argument("folder", nargs="?", help="folder (default: the current one)")
     op.add_argument("--print", action="store_true", help="print the command instead")
+    op.add_argument(
+        "--keep",
+        action="store_true",
+        help="stay running while a server started here runs (the Windows shortcut)",
+    )
     args = parser.parse_args()
 
     try:
@@ -388,7 +482,7 @@ def main() -> int:
                 print(f"{key}={value}")
             return 0
         folder = Path(args.folder).expanduser() if args.folder else Path.cwd()
-        return open_folder(folder.resolve(), args.print)
+        return open_folder(folder.resolve(), args.print, args.keep)
     except SetupError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

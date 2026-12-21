@@ -916,6 +916,7 @@ ext="$HOME/.vscodium-server/extensions"
 case "$1" in
   --install-extension) mkdir -p "$ext/$2-9.9.9" ;;
   --uninstall-extension) rm -rf "$ext/$2"-* ;;
+  --start-server) echo "Extension host agent listening on 4242"; sleep 60 ;;
   --list-extensions) for dir in "$ext"/*/; do [[ -d "$dir" ]] && basename "${dir%-*}"; done ;;
 esac
 SH
@@ -968,7 +969,7 @@ assert "local.opencode-chat" in (ext / "extensions.json").read_text(encoding="ut
 assert not (home / ".config" / "VSCodium" / "User" / "keybindings.json").exists()
 assert (home / ".config/opencode/bin/open-codev-wsl-editor.py").is_file()
 cmd = (local / "open-coDEV" / "open-coDEV.cmd").read_text(encoding="utf-8")
-assert "open-codev-wsl-editor.py open" in cmd and 'set "EDITOR=' not in cmd, cmd
+assert "open-codev-wsl-editor.py open --keep" in cmd and 'set "EDITOR=' not in cmd, cmd
 assert 'set "DISTRO=TestDistro"' in cmd
 print("    Windows editor install OK")
 PY
@@ -978,6 +979,15 @@ mkdir -p "$VW/dir with space"
 env "${VW_ENV[@]}" python3 scripts/wsl_editor.py open "$VW/dir with space"
 grep -q "Start-Process -FilePath 'W:$VW_LOCAL/Programs/VSCodium/VSCodium.exe'" "$VW/start.log"
 grep -qF -- "'--remote','wsl+TestDistro','\"$VW/dir with space\"'" "$VW/start.log"
+# open started the WSL server in its own session, with the extension's files.
+VW_PID="$(cat "$VW_HOME/.vscodium-server/.c0ffee.pid")"
+[[ -d "/proc/$VW_PID" ]]
+grep -q 'listening on 4242' "$VW_HOME/.vscodium-server/.c0ffee.log"
+[[ "$(stat -c %a "$VW_HOME/.vscodium-server/.c0ffee.token")" == 600 ]]
+grep -q -- '--enable-remote-auto-shutdown' "/proc/$VW_PID/cmdline"
+env "${VW_ENV[@]}" python3 scripts/wsl_editor.py open "$VW"
+[[ "$(cat "$VW_HOME/.vscodium-server/.c0ffee.pid")" == "$VW_PID" ]]
+kill "$VW_PID"
 env "${VW_ENV[@]}" python3 scripts/doctor.py --no-network --json >"$VW/doctor.json" || true
 env "${VW_ENV[@]}" OPEN_CODEV_WSL_INTEROP=0 python3 scripts/doctor.py --no-network --json \
   >"$VW/doctor-nointerop.json" || true
@@ -1151,7 +1161,9 @@ JSON
 python3 scripts/wsl_window_fix.py --storage "$WIN_FIX/storage.json" --weston-log "$WIN_FIX/weston.log" >/dev/null
 cp "$WIN_FIX/storage.json" "$WIN_FIX/once.json"
 python3 scripts/wsl_window_fix.py --storage "$WIN_FIX/storage.json" --weston-log "$WIN_FIX/weston.log" >/dev/null
-cmp -s "$WIN_FIX/storage.json" "$WIN_FIX/once.json" || { echo "    window repair is not idempotent"; exit 1; }
+# Python, not cmp: the Fedora image has no diffutils.
+python3 -c 'import sys; a, b = (open(p, "rb").read() for p in sys.argv[1:]); sys.exit(a != b)' \
+  "$WIN_FIX/storage.json" "$WIN_FIX/once.json" || { echo "    window repair is not idempotent"; exit 1; }
 python3 scripts/wsl_window_fix.py --storage "$WIN_FIX/storage.json" --weston-log "$WIN_FIX/missing.log" >/dev/null
 python3 - "$WIN_FIX/storage.json" <<'PY'
 import json

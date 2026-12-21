@@ -120,10 +120,12 @@ dependencies, extensions, skills) without printing secret values.
   flag or setting removes it. Use the default VSCodium for Windows
   (`./install.sh` without `--wsl-editor linux`), or
   `"window.titleBarStyle": "native"`. Win+Down recovers a stuck window.
-- **"Could not establish connection to WSL distro"** → usually the first start
-  after a VSCodium for Windows update, while the WSL server is still starting.
-  Press *Retry*. Opening from the shortcut or `ocode` downloads the matching
-  server first, so it should not come back; `ocdoctor` checks it.
+- **"Could not establish connection to WSL distro"** or an **empty OpenCode
+  panel** after closing another VSCodium window → the WSL server was started by
+  the extension and died with the window that started it; the restart took
+  longer than the extension waits (2.5 s). Close the window and open it again
+  from the shortcut or with `ocode`: they download and start the server
+  themselves, in its own session, so it no longer depends on a window.
 - **Sessions or settings missing in VSCodium for Windows** → it has its own
   profile (`%APPDATA%\VSCodium\User`). `./install.sh` copies the Linux editor
   settings it lacks (for example `opencodeChat.ui: "web"` for the sessions
