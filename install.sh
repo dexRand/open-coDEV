@@ -470,7 +470,8 @@ PY
   local name
   for name in mcp-toggle.sh ocdeps open-codev-deps.py install_deps.py \
     ocsecrets open-codev-secrets.py ocdoctor open-codev-doctor.py \
-    ocsmoke open-codev-mcp-smoke.py ocupdate open-codev-update.py; do
+    ocsmoke open-codev-mcp-smoke.py ocupdate open-codev-update.py \
+    open-codev-wsl-window.py; do
     uninstall_remove_file "$OPENCODE_DIR/bin/$name"
   done
   ((DRY_RUN)) || rmdir "$OPENCODE_DIR/bin" 2>/dev/null || true
@@ -1216,6 +1217,7 @@ else
   install -m 755 "$SCRIPT_DIR/scripts/mcp_smoke.py" "$OPENCODE_DIR/bin/open-codev-mcp-smoke.py"
   install -m 755 "$SCRIPT_DIR/scripts/ocupdate" "$OPENCODE_DIR/bin/ocupdate"
   install -m 755 "$SCRIPT_DIR/scripts/update.py" "$OPENCODE_DIR/bin/open-codev-update.py"
+  install -m 755 "$SCRIPT_DIR/scripts/wsl_window_fix.py" "$OPENCODE_DIR/bin/open-codev-wsl-window.py"
   info "    installed: $OPENCODE_DIR/bin/mcp-toggle.sh"
   info "    installed: $OPENCODE_DIR/bin/ocdeps"
   info "    installed: $OPENCODE_DIR/bin/ocsecrets"

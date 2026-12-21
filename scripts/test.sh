@@ -789,6 +789,7 @@ assert 'set "EDITOR=code-oss"' in text
 assert "wslg.exe" in text and "wsl.exe" in text
 assert '--cd "%TARGET%"' in text and "wslpath" not in text
 assert "DONT_PROMPT_WSL_INSTALL=1" in text
+assert "open-codev-wsl-window.py --editor %EDITOR%;" in text
 assert "WScript.Shell" in ps1.read_text(encoding="utf-8")
 assert "Remove-Item" in unps1.read_text(encoding="utf-8")
 assert r"\\wsl$\TestDistro" in readme.read_text(encoding="utf-8")
@@ -990,6 +991,34 @@ PATH="$OC_BIN:$PATH" HOME="$OC_HOME" OPEN_CODEV_SKIP_OPENCODE_CHECK=0 \
   >"$TMP_HOME/oc-new.log" 2>&1
 grep -q 'OpenCode CLI OK (2.5.1)' "$TMP_HOME/oc-new.log"
 echo "    OpenCode version check OK"
+
+echo "==> WSL window state repair"
+WIN_FIX="$TMP_HOME/winfix"
+mkdir -p "$WIN_FIX"
+cat > "$WIN_FIX/weston.log" <<'LOG'
+[12:00:00.000] Translated workarea:(1,0)-(1921,1032) at rdp-2:(1,0)-(1921,1080)
+[12:00:00.000] Translated workarea:(0,1080)-(1920,2100) at rdp-0:(0,1080)-(1920,2160)
+LOG
+cat > "$WIN_FIX/storage.json" <<'JSON'
+{"windowsState": {"lastActiveWindow": {"uiState": {"mode": 0, "x": 0, "y": 1080, "width": 1908, "height": 999}},
+ "openedWindows": [{"uiState": {"mode": 1, "x": 200, "y": 100, "width": 1440, "height": 900}}]}}
+JSON
+python3 scripts/wsl_window_fix.py --storage "$WIN_FIX/storage.json" --weston-log "$WIN_FIX/weston.log" >/dev/null
+cp "$WIN_FIX/storage.json" "$WIN_FIX/once.json"
+python3 scripts/wsl_window_fix.py --storage "$WIN_FIX/storage.json" --weston-log "$WIN_FIX/weston.log" >/dev/null
+cmp -s "$WIN_FIX/storage.json" "$WIN_FIX/once.json" || { echo "    window repair is not idempotent"; exit 1; }
+python3 scripts/wsl_window_fix.py --storage "$WIN_FIX/storage.json" --weston-log "$WIN_FIX/missing.log" >/dev/null
+python3 - "$WIN_FIX/storage.json" <<'PY'
+import json
+import sys
+
+state = json.load(open(sys.argv[1], encoding="utf-8"))["windowsState"]
+full = state["lastActiveWindow"]["uiState"]
+normal = state["openedWindows"][0]["uiState"]
+assert full == {"mode": 0, "x": 240, "y": 1207, "width": 1440, "height": 765}, full
+assert normal == {"mode": 1, "x": 200, "y": 100, "width": 1440, "height": 900}, normal
+print("    WSL window state repair OK")
+PY
 
 echo "==> user-space Node install"
 NODE_HOME="$TMP_HOME/node-home"
