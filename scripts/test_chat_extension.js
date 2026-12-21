@@ -24,6 +24,7 @@ const mcp = {
 };
 const calls = [];
 let mcpReads = 0;
+let infoVersion = "2.5.1";
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
@@ -31,7 +32,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(code, { "Content-Type": "application/json" });
     res.end(body === undefined ? "" : JSON.stringify(body));
   };
-  if (url.pathname === "/api/info") return send(200, { version: "2.5.1" });
+  if (url.pathname === "/api/info") return send(200, { version: infoVersion });
   if (url.pathname === "/api/mcp") {
     mcpReads += 1;
     // OpenCode boots MCP lazily: the first read after start is empty.
@@ -73,12 +74,16 @@ let warningAnswer = null;
 const messages = [];
 const posted = [];
 let settings = {};
+const configListeners = [];
 
 const vscode = {
   workspace: {
     getConfiguration: () => ({ get: (key) => settings[key] }),
     workspaceFolders: [{ uri: { fsPath: tmp } }],
-    onDidChangeConfiguration: () => ({ dispose() {} }),
+    onDidChangeConfiguration: (listener) => {
+      configListeners.push(listener);
+      return { dispose() {} };
+    },
   },
   window: {
     createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
@@ -192,7 +197,37 @@ async function main() {
   assert.deepStrictEqual(calls.sort(), ["disconnect alpha", "disconnect beta"]);
   assert.deepStrictEqual(state["opencodeChat.mcpOff"], ["alpha", "beta", "broken"]);
 
-  // 5. Srv off offers to stop the background service too.
+  // 5. Session deep links follow the server version.
+  provider.server.version = "2.5.1";
+  assert.ok(provider.buildSessionUrl("ses_1").includes("/server/"), "2.5 route");
+  provider.server.version = "v2.6.0";
+  assert.ok(provider.buildSessionUrl("ses_1").includes("/?session=ses_1"), "2.6 route");
+  provider.server.version = "3.0.1";
+  assert.ok(provider.buildSessionUrl("ses_1").includes("/?session=ses_1"), "3.x route");
+
+  // 6. Web UI on OpenCode 2.6 falls back to the native view (old installs
+  //    still have "web" in their settings); 2.5.1 keeps the web UI.
+  provider.server.version = "";
+  provider.server.url = "";
+  infoVersion = "2.6.0";
+  messages.length = 0;
+  await provider.onMessage({ type: "ready" });
+  assert.strictEqual(provider.mode(), "native", "2.6 forces the native view");
+  assert.ok(
+    messages.some(([kind, text]) => kind === "warn" && /2\.6\.0/.test(text)),
+    "user is told why"
+  );
+  assert.ok(!posted.some((item) => item.type === "webUrl"), "no web UI sent on 2.6");
+  configListeners.forEach((listener) =>
+    listener({ affectsConfiguration: (key) => key === "opencodeChat.server.command" })
+  );
+  assert.strictEqual(provider.mode(), "web", "changing server.command retries the web UI");
+  provider.server.url = "";
+  infoVersion = "2.5.1";
+  await provider.ensureWeb(false).catch(() => {});
+  assert.strictEqual(provider.mode(), "web", "2.5.1 keeps the web UI");
+
+  // 7. Srv off offers to stop the background service too.
   let offered = [];
   warningAnswer = (rest) => {
     offered = rest.slice(1);

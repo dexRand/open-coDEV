@@ -378,10 +378,43 @@ class ChatProvider {
     this.webSentUrl = "";
     this.serverStopped = false;
     this.mcpGeneration = -1;
+    this.forcedNative = false;
   }
 
   mode() {
+    if (this.forcedNative) return "native";
     return config().get("ui") === "native" ? "native" : "web";
+  }
+
+  /* True when the running server is at least major.minor. */
+  serverAtLeast(major, minor) {
+    const version = String(this.server.version || "").replace(/^v/, "");
+    const [got, gotMinor] = version.split(".").map((part) => Number.parseInt(part, 10));
+    if (!Number.isFinite(got)) return false;
+    return got > major || (got === major && (gotMinor || 0) >= minor);
+  }
+
+  /* OpenCode 2.6's full web UI can segfault the webview's DedicatedWorker and
+     freeze the window. Settings written by older installs still say "web", so
+     guard here: switch to the native view for this session and explain how to
+     keep the web UI (pin opencodeChat.server.command to OpenCode 2.5.1). */
+  async fallbackToNative() {
+    this.forcedNative = true;
+    this.output.appendLine(
+      `[web] OpenCode ${this.server.version} web UI is unsafe in the webview; using the native chat`
+    );
+    this.resetView();
+    const pick = await vscode.window.showWarningMessage(
+      `OpenCode ${this.server.version}: the full web UI can freeze the editor, so the chat uses the native view. ` +
+        "To keep the web UI, set opencodeChat.server.command to an OpenCode 2.5.1 binary.",
+      "Open setting"
+    );
+    if (pick === "Open setting") {
+      await vscode.commands.executeCommand(
+        "workbench.action.openSettings",
+        "opencodeChat.server.command"
+      );
+    }
   }
 
   resolveWebviewView(view) {
@@ -530,9 +563,7 @@ class ChatProvider {
   }
 
   buildSessionUrl(sessionID) {
-    const version = String(this.server.version || "").replace(/^v/, "");
-    const [major, minor] = version.split(".").map((part) => Number.parseInt(part, 10));
-    if (Number.isFinite(major) && (major > 2 || (major === 2 && minor >= 6))) {
+    if (this.serverAtLeast(2, 6)) {
       return this.withAuth(`${this.baseUrl()}/?session=${enc(sessionID)}`);
     }
     return this.withAuth(
@@ -541,10 +572,15 @@ class ChatProvider {
   }
 
   async ensureWeb(force) {
+    if (this.mode() !== "web") return;
     try {
       this.serverStopped = false;
       this.postStatus("starting", "starting server…");
       await this.server.ensure();
+      if (this.serverAtLeast(2, 6)) {
+        await this.fallbackToNative();
+        return;
+      }
       this.afterServerReady().catch((error) =>
         this.output.appendLine(`[mcp] ${error.message}`)
       );
@@ -1416,7 +1452,13 @@ function activate(context) {
       })
     ),
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration("opencodeChat.ui")) {
+      if (
+        event.affectsConfiguration("opencodeChat.ui") ||
+        event.affectsConfiguration("opencodeChat.server.command") ||
+        event.affectsConfiguration("opencodeChat.server.url")
+      ) {
+        // A new server (e.g. a pinned 2.5.1) may allow the web UI again.
+        provider.forcedNative = false;
         provider.resetView();
         return;
       }

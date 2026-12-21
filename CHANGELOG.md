@@ -44,7 +44,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and session view, pin the chat server with
   `opencodeChat.server.command` to OpenCode 2.5.1 (system CLI/TUI can stay on
   2.6+). `settings.template.json` no longer overwrites `opencodeChat.ui`, so an
-  explicit user choice survives installs.
+  explicit user choice survives installs. Installs that still have `"web"` are
+  protected too: with a 2.6+ server the chat switches to the native view for
+  the session and explains how to pin 2.5.1 (see Troubleshooting); changing
+  `opencodeChat.server.command` or `server.url` retries the web UI.
 - Chat MCP control: the toolbar button (`MCP 1/3`) opens a panel with one
   switch per MCP server plus *All on* / *All off*, and `Ctrl+Alt+M` opens a
   checklist instead of turning every MCP off. Servers switched off are

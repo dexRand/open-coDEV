@@ -17,11 +17,21 @@ dependencies, extensions, skills) without printing secret values.
   `OpenCode: Restart Server`.
 - **Code - OSS “window is not responding” when the chat opens** → OpenCode 2.6's
   full web UI can crash the Electron webview worker (`DedicatedWorker` segfault).
-  Either use `opencodeChat.ui = "native"`, or keep the full web UI/session view
-  and pin the chat server to OpenCode 2.5.1:
-  `opencodeChat.server.command = "/path/to/opencode-2.5.1/opencode"`.
-  The system `opencode` CLI/TUI can remain on 2.6+; only the embedded chat server
-  uses the pinned command.
+  With `opencodeChat.ui = "web"` and a 2.6+ server the chat now switches to the
+  native view by itself and says why. To keep the full web UI/session view, pin
+  the chat server to OpenCode 2.5.1 in its own folder (the official script
+  always installs into `$HOME/.opencode/bin`, so give it a separate `HOME`):
+
+  ```bash
+  curl -fsSL https://opencode.ai/v2/install -o /tmp/opencode-install
+  HOME="$HOME/.local/share/open-codev/opencode-2.5.1" SHELL=/bin/sh \
+    bash /tmp/opencode-install --version 2.5.1
+  ```
+
+  Then set `opencodeChat.server.command` to the full path
+  `/home/<user>/.local/share/open-codev/opencode-2.5.1/.opencode/bin/opencode`
+  (no `~`) and restart the chat. The system `opencode` CLI/TUI stays on 2.6+;
+  only the chat server uses the pinned binary. `--uninstall --purge` removes it.
 - **Web UI does not load in the webview** → use
   `OpenCode: Open UI in Editor Tab`.
 - **Chat does not start** → check `opencodeChat.server.command`, that
