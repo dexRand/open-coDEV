@@ -7,7 +7,8 @@ Default packs: **C** and **Python**. **Rust**, **Go**, **Bash**, **Markdown**, a
 ./install.sh --with-lang rust,go,bash,markdown
 ```
 
-or Shop → **Languages** → **Install**.
+or Shop → **Languages** → **Install**. To remove a pack use **Remove** on its card:
+`--without-lang` only skips it, it does not uninstall it.
 
 ## C
 
@@ -37,9 +38,13 @@ main.c
 Use:
 
 ```bash
-./scripts/new-project.sh --lang c myapp
+cd ~/Projects   # any folder outside the open-coDEV clone
+~/open-coDEV/scripts/new-project.sh --lang c myapp
 cd myapp
 ```
+
+or Shop → **Languages** → **Create project**, which asks for the folder. The same
+holds for the other languages.
 
 Open `main.c`:
 
@@ -182,7 +187,7 @@ Extensions:
 | Do | How |
 |---|---|
 | Link a note | type `[[` and pick it; `Ctrl+Click` opens it, or creates it if missing |
-| Backlinks, tags, orphans | sections at the bottom of the Explorer |
+| Backlinks, tags, orphans | *Connections*, *Tag Explorer*, *Orphans* at the bottom of the Explorer |
 | Graph | `F1` → *Foam: Show Graph* |
 | Daily note | `Alt+D` |
 | Go to a note | `Ctrl+Alt+P` |
@@ -206,7 +211,7 @@ commands and asks first.
 | Arch | `rust rust-src` | `go gopls delve` | `shellcheck shfmt` |
 | Debian/Ubuntu | `build-essential` + [rustup](https://rustup.rs) | `golang-go gopls delve` | `shellcheck shfmt` |
 | Fedora | `cargo rustfmt clippy rust-src` | `golang gopls delve` | `ShellCheck shfmt` |
-| openSUSE | `rustup` | `go gopls delve` | `ShellCheck shfmt` |
+| openSUSE | `gcc rustup`, then `rustup default stable && rustup component add rust-src` | `go gopls delve` | `ShellCheck shfmt` |
 | Alpine | `cargo rustfmt rust-clippy rust-src` | `go gopls delve` | `shellcheck shfmt` |
 
 Debian and Ubuntu use rustup because their Rust packages are too old for the

@@ -22,7 +22,8 @@ view (its web UI can freeze the webview) unless
 - On open it goes to the last session for the open folder (or creates a new
   one): `opencodeChat.startInSession: true`.
 - The extension passes an `auth_token` to the web UI: no manual login.
-- `Ctrl+Alt+S` creates a new session with the selected code.
+- `Ctrl+Alt+S` puts the selected code in the message box; in web mode it starts a
+  new session and sends the code as its first message.
 - Optional fixed port: `opencodeChat.server.port` (keeps web UI theme/settings).
 - `secrets.env` is loaded before starting `opencode serve`; values are never
   logged.
@@ -46,7 +47,9 @@ view (its web UI can freeze the webview) unless
 
 ## Sidebar controls
 
-The web and native toolbars expose:
+The web toolbar has all of these. The native one has no `⧉` (use `OpenCode: Open UI
+in Editor Tab`) and shows `↻` only when the server is stopped or fails (otherwise
+`OpenCode: Restart Server`):
 
 | Control | Action |
 |---|---|
@@ -103,10 +106,11 @@ Default skills:
 | `ponytail` | `DietrichGebert/ponytail` | `opencode/autoinvoke: false` |
 | `impeccable` | `pbakaus/impeccable` | guidelines only; engine/scripts excluded |
 
-Opt-in (not installed by this installer):
+Opt-in (Shop → Skills, or `./install.sh --with-skill <id>`):
 
-- `modern-web-guidance` — requires Node, telemetry off
-- `search-skills` — Python dependencies, remote search
+- `modern-web` — installs `modern-web-guidance`; needs Node 22+, telemetry off
+- `search-skills` — scripts and a Python venv, remote search
+- `mechanus` — skill plus four agents: [Plugins](PLUGINS.md)
 
 Rules:
 
@@ -114,8 +118,9 @@ Rules:
 - pinned commits in `skills/catalog.json`
 - lock in `~/.config/opencode/skills.lock.json`
 - your own sources: [Import a skill](SHOP.md#import-a-skill)
-- no hooks/plugins; behavioral skills do not auto-activate
-- no executable files: `x` bit removed, `scripts/`/`bin/`/`hooks/` excluded
+- no hooks; behavioral skills do not auto-activate; only `mechanus` adds agents
+- `x` bit removed from every file; `scripts/`/`bin/`/`hooks/` excluded (opt-in
+  exception: `search-skills` keeps its `scripts/`)
 
 ## Layout
 

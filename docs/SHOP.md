@@ -36,6 +36,9 @@ Actions:
   the pack settings and snippets with `scripts/apply_lang.py`. System tools are
   never installed: when `cargo`, `go`, `shfmt`... are missing, the card shows them
   with the install command for your distro.
+  In a WSL window of VSCodium for Windows, settings and snippets go to the Windows
+  profile (`%APPDATA%\VSCodium\User`); for packs installed from the Shop with
+  v0.4.0, press **Repair**.
 - **Remove** — uninstalls the pack extensions, except those another installed
   pack needs (CodeLLDB for C and Rust), and removes only settings/snippets
   that still match the pack; modified values and snippets are kept. Projects are
@@ -58,7 +61,8 @@ status:
 - **Disabled** — configured but missing a prerequisite or rejected token
 - **Available** — not configured yet
 - **Configured** — configured, runtime status not available
-- **Error** — runtime reports an error
+- **Error** — runtime reports an error; the card shows the reason
+- **Sign-in needed** — a remote server wants a login: press **Sign in**
 
 Actions:
 
@@ -86,7 +90,8 @@ loaded by the running server.
 
 - **Configure** (Filesystem) — folders the agent can write to, besides the
   workspace and `/tmp`.
-- **Configure** (Browser) — Chromium, Firefox, or WebKit.
+- **Configure** (Browser) — Chromium, Firefox, or WebKit; enables the server and
+  downloads the browser if missing.
 - **Open config** (top of the tab) — opens `~/.config/opencode/opencode.jsonc`.
 
 ## Import an MCP server
@@ -130,7 +135,8 @@ python3 scripts/mcp_import.py forget <id>
 ./install.sh --mcp-only --with-mcp <id>
 ```
 
-Without `--value`, `--set` reads the value from stdin. Imports are listed in
+Keys for `--set`: `command`, `url`, `env:NAME`, `header:NAME` (`--unset` takes the
+last two). Without `--value`, `--set` reads the value from stdin. Imports are listed in
 `~/.config/opencode/mcp.user.json`, outside the repo; `--uninstall` keeps it,
 `--purge` deletes it. What is checked:
 [Security policy](../SECURITY.md#imported-mcp-servers).
@@ -203,7 +209,8 @@ The card then works like the others, with two more actions:
 - **Update** — reads the branch or tag again, shows old and new commit and the
   changed files, and asks before replacing.
 - **Remove** — deletes the installed files and keeps the card.
-- **Forget** — also deletes the card.
+- **Forget** — also deletes the card. For an installed skill it is in the **Remove**
+  dialog.
 
 A skill with the name of a catalog skill, of an installed one, or of a folder
 you made in `~/.config/opencode/skills` is refused, never overwritten. The
@@ -240,8 +247,10 @@ Do not edit `local-extension/open-codev-shop/catalog/*.json` by hand.
 
 - CSP `default-src 'none'`; scripts use a nonce.
 - No remote resources and no network calls from the webview.
-- The webview only gets the bundled catalogs, the list of imported skills, and
-  their status; it does not receive secrets.
+- The webview gets the bundled catalogs, the imported skills and MCP servers, their
+  status, and non-secret settings (for example commands, folders, browser, models,
+  Proxmox host, user, and token name). It gets the names of secrets, never their
+  values.
 - Actions run local repo scripts. Extension install/uninstall uses the normal VS
   Code extension API and marketplace.
 
@@ -276,6 +285,7 @@ After `./install.sh` and a full window reload:
 3. **MCP**: Enable/Disable; Kubernetes should stay disabled with a kubeconfig
    reason; set a token through the password prompt; restart the chat server and
    check runtime status
+   **Import MCP…** with a GitHub repository; Configure; Disable; Forget
 4. **Skills**: Install/Remove a skill; confirm a user-added skill directory is
    untouched; external entries have no action buttons
    **Import skill…** with a repository that holds several skills; Update; Forget

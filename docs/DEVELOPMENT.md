@@ -25,7 +25,6 @@ make test
   browser wrapper `--browser chromium`
 - `ocupdate` against a temporary git repo: dirty refusal, `--check`, `--dry-run`,
   ff-only pull, and saved install flags
-- release checklist documented in `RELEASE.md`
 - `apply_lang.py`: apply/check/remove C+Python, shared `code-runner.executorMap`,
   modified settings and snippets preserved
 - uninstall cleanup in a temporary `HOME` (shell block, MCP, skills, extensions,
@@ -40,6 +39,12 @@ make test
 - chat extension: `scripts/test_chat_extension.js` with Node (or the editor's
   Electron via `ELECTRON_RUN_AS_NODE=1`): MCP switches, remembered choice,
   `Ctrl+Alt+M` checklist, `Srv off` + background service
+- optional packs: settings/snippets, missing-tool hints, Rust/Go/Bash project
+  templates with fake toolchains
+- imports: `scripts/test_skill_import.py`, `scripts/test_mcp_import.py`, and
+  `scripts/test_shop_extension.js` (Shop, with Node)
+- WSL editor setup: VSCodium for Windows with fake `winget.exe` and interop
+- executable bits of scripts (ruff checks them too, but not on WSL)
 - `--with-system-deps --dry-run` with `gcc` hidden; no `sudo`, no writes
 - `--mcp-only --dry-run` writes no config; `install_mcp.py list --json`;
   `secrets.py set --stdin`
@@ -94,8 +99,11 @@ open-coDEV/
 │   ├── lang.py                 # pack/extension/settings resolver
 │   ├── merge_settings.py       # deep settings merge
 │   ├── install_skills.py       # pinned skill installer
+│   ├── skill_import.py         # import and update of skills chosen by the user
 │   ├── install_mcp.py          # MCP config/manifest manager
 │   ├── mcp_import.py           # import and settings of MCP servers chosen by the user
+│   ├── oc_lib.py               # shared helpers (JSONC, atomic writes, missing tools)
+│   ├── *_setup.py              # Shop setup: Proxmox, search-skills keys, Mechanus models
 │   ├── install_deps.py         # Node/kubectl/Playwright installer
 │   ├── deps.py                 # ocdeps status/check/update/audit
 │   ├── ocdeps                  # dependency command wrapper
@@ -114,13 +122,15 @@ open-coDEV/
 │   ├── apply_lang.py           # single-pack settings/snippets apply/remove
 │   ├── mcp-toggle.sh           # MCP on/off at runtime
 │   ├── test_chat_extension.js  # chat extension test (stub vscode + fake server)
+│   ├── test_shop_extension.js  # Shop extension test
+│   ├── test_*_import.py        # skill and MCP import tests
 │   └── test.sh                 # static + dry-run checks
 ├── mcp/
 │   ├── catalog.json            # MCP catalog
 │   └── bin/                    # wrappers + deps-env.sh
 ├── skills/catalog.json         # pinned skills, plugins, and licenses
 ├── local-extension/
-│   ├── opencode-chat/          # web UI, per-server MCP switches, stop server
+│   ├── opencode-chat/          # native chat or web UI, per-server MCP switches, stop server
 │   ├── opencode-add-to-chat/   # selection → chat + CodeLens
 │   ├── opencode-python-debug/  # open-codev-python debug adapter
 │   └── open-codev-shop/        # catalog webview + generated catalogs
@@ -136,9 +146,12 @@ open-coDEV/
     ├── LANGUAGES.md
     ├── OPENCODE.md
     ├── MCP.md
+    ├── SHOP.md
+    ├── PLUGINS.md
     ├── DEPENDENCIES.md
     ├── PRIVACY.md
     ├── TROUBLESHOOTING.md
+    ├── RELEASE.md
     ├── ROADMAP.md
     ├── HANDOFF.md
     └── PLAN-*.md
@@ -161,16 +174,20 @@ Edit `skills/catalog.json` with a pinned commit, then test in a temp HOME:
 
 ```bash
 ./install.sh --only-skill <id> --dry-run
+python3 scripts/shop_catalog.py   # regenerate the Shop catalog
 ```
 
-No hooks, plugins, or executables. Behavioral skills set `"autoinvoke": false`.
+No hooks or executables. Agent bundles use `"kind": "plugin"` (see
+[Plugins](PLUGINS.md)); scripts are copied only with `"allow_scripts": true`.
+Behavioral skills set `"autoinvoke": false`.
 
 ## Adding an MCP
 
 1. Add metadata to `mcp/catalog.json`.
 2. Add/extend the builder in `scripts/install_mcp.py`.
 3. Put secret/prerequisite wrappers in `mcp/bin/`.
-4. Test `--list-mcp`, `--with-mcp`, `--no-deps`, and the disabled path.
+4. Regenerate the Shop catalog with `python3 scripts/shop_catalog.py`.
+5. Test `--list-mcp`, `--with-mcp`, `--no-deps`, and the disabled path.
 
 See [CONTRIBUTING](../CONTRIBUTING.md#adding-an-mcp-server).
 

@@ -14,7 +14,7 @@
   <img alt="Piattaforma: Linux, Windows (WSL)" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20(WSL)-1793d1?logo=linux&logoColor=white">
   <img alt="Editor: Code-OSS / VSCodium" src="https://img.shields.io/badge/editor-Code--OSS%20%2F%20VSCodium-007ACC">
   <img alt="OpenCode 2" src="https://img.shields.io/badge/OpenCode-2-0ea5e9">
-  <img alt="Python 3.13+" src="https://img.shields.io/badge/python-3.13%2B-3776AB?logo=python&logoColor=white">
+  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white">
 </p>
 
 <p align="center">
@@ -32,12 +32,15 @@ open-coDEV installa lo stesso stack di sviluppo su ogni macchina:
   `debugpy` locale al progetto — niente Pylance, niente `ms-python.python`.
 - **Pacchetti opzionali**: Rust, Go, Bash, Markdown e Java, dalla Shop o con
   `./install.sh --with-lang rust,go,bash,markdown`; vedi [Languages](docs/LANGUAGES.md).
-- **OpenCode** nella sidebar destra, con la web UI ufficiale e la stessa config
-  della CLI.
+- **OpenCode** nella sidebar destra, con una chat nativa leggera (la web UI
+  ufficiale è [opzionale](docs/OPENCODE.md#modes)) e la stessa config della CLI.
 - **Skill curate**, più quelle che [importi](docs/SHOP.md#import-a-skill) da
-  qualsiasi repository o cartella; nessun MCP attivo di default, MCP on/off a runtime.
+  qualsiasi repository o cartella.
+- **Server MCP** dal catalogo o [importati](docs/SHOP.md#import-an-mcp-server) da
+  un repository GitHub, JSON, URL o comando, e configurati dalla Shop; nessuno
+  attivo di default, on/off a runtime.
 - **Segreti in `secrets.env` (600)** e guardrail per l'agente; vedi [Privacy](docs/PRIVACY.md).
-- **Dipendenze user-space** per gli MCP (Node/kubectl/Playwright) con checksum e
+- **Dipendenze user-space** per gli MCP (Node e kubectl con checksum, Playwright) e
   aggiornamenti via `ocdeps`.
 
 ## Avvio rapido
@@ -45,7 +48,7 @@ open-coDEV installa lo stesso stack di sviluppo su ogni macchina:
 > **TL;DR — Arch Linux**
 >
 > ```bash
-> sudo pacman -S --needed base-devel gcc clang gdb make git curl python uv
+> sudo pacman -S --needed code base-devel gcc clang gdb make git curl python uv
 > curl -fsSL https://opencode.ai/v2/install | bash
 > opencode auth login
 > git clone https://github.com/dexRand/open-coDEV.git ~/open-coDEV
@@ -83,12 +86,13 @@ open-coDEV installa lo stesso stack di sviluppo su ogni macchina:
 > chiesto) e l'estensione *Open Remote - WSL*: la finestra è una normale
 > finestra Windows, mentre estensioni, terminale e OpenCode girano in Ubuntu.
 > Aprilo dal collegamento **open-coDEV** sul Desktop o nel menu Start di
-> Windows (trascinaci sopra una cartella per aprirla), oppure con
+> Windows (trascinaci sopra una cartella per aprirla; con il clic destro lo fissi
+> alla barra delle applicazioni), oppure con
 > `ocode [cartella]` in Ubuntu. Dettagli: **[Install → WSL](docs/INSTALL.md#wsl)**.
 
 Altre distro, flag e prerequisiti: **[Install](docs/INSTALL.md)**.
 
-Dopo l'installer riapri **tutte** le finestre di Code - OSS. Poi verifica:
+Dopo l'installer riapri **tutte** le finestre dell'editor (Code - OSS o VSCodium). Poi verifica:
 
 ```bash
 ocdoctor

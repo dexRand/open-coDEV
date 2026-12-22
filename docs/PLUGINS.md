@@ -41,6 +41,7 @@ The install copies:
 2. In the sidebar chat, set `opencodeChat.agent` to `MONOLITH-00` (or choose
    `MONOLITH-00` in the TUI/web agent picker). The chat setting currently
    defaults to `build`, which overrides `default_agent` for new sessions.
+   `install.sh` and `ocupdate` set it back to `build`: choose it again after them.
 3. Ask for the method, for example: *"usa mechanus per lavorare l'issue #42"*.
    The skill can also be invoked explicitly as `@mechanus` / `mechanus`.
 4. The agents default to `deepseek/deepseek-v4-pro` (MONOLITH-00 and ARBITER) and
@@ -53,6 +54,9 @@ The install copies:
    edit the `model` fields manually.
 
 ### Remove
+
+Remove Mechanus **before** `./install.sh --uninstall`, which deletes the skill but
+leaves the agents and `default_agent` in the config.
 
 Shop → Skills → mechanus → **Remove**, or:
 

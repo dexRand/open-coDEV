@@ -55,7 +55,9 @@ opencode service restart
 
 The first command writes `~/.config/opencode/secrets.env` (600). The second
 regenerates the MCP config with the `CONTEXT7_API_KEY` header. Remove it with
-`ocsecrets unset CONTEXT7_API_KEY` and rerun the installer.
+`ocsecrets unset CONTEXT7_API_KEY` and rerun the installer. For the chat, also
+restart its server (`Srv off`, then `↻`). In the Shop: **Set API key**, then
+**Enable** or **Repair** (if it is already connected, **Disable** and **Enable**).
 
 ## Filesystem policy
 
@@ -63,7 +65,9 @@ Writable:
 
 - current workspace
 - `/tmp`
-- directories in `OPENCODE_MCP_FS_DIRS` (colon-separated)
+- directories in `OPENCODE_MCP_FS_DIRS` (colon-separated): Shop → MCP →
+  Filesystem → **Configure**, or `ocsecrets set OPENCODE_MCP_FS_DIRS`; then
+  restart the server
 
 Read-only:
 
@@ -120,8 +124,12 @@ Non-interactive mode leaves GitHub disabled if the token is missing or rejected:
 - `--browser firefox`: Playwright Firefox
 - `--browser webkit`: WebKit
 
+In the Shop: Browser → **Configure**. From the command line repeat `--browser`
+every time: without it, `--with-mcp browser` goes back to Chromium.
+
 The browser is downloaded by Playwright and lives in `~/.cache/ms-playwright`.
-No system Chrome is needed. The old `chrome-devtools` entry is removed.
+No system Chrome is needed. An old `chrome-devtools` entry is removed only if it
+points to a `/usr/bin/node` that no longer exists.
 
 ## Runtime toggle
 
@@ -137,8 +145,10 @@ This does not edit the config; it only connects/disconnects a running server.
 | Terminal / background service | `ocmcp off`, `on`, `status`, `toggle` |
 
 The chat remembers, per workspace, which servers you switched off and turns
-them off again after every chat server restart. To disable a server for good,
-use the Shop (it writes `disabled: true` in the config).
+them off again after every chat server restart. To turn a server off for good,
+use **Disable** in the Shop or `./install.sh --mcp-only --without-mcp <id>`: both
+remove it from the config. If your last full install had `--with-mcp <id>`,
+`ocupdate` adds it again: rerun `./install.sh` without it.
 
 OpenCode starts MCP servers lazily: right after a server starts, the list can
 be empty for a moment. The chat retries for a few seconds before showing it.
@@ -178,7 +188,8 @@ For a single health check of every server and prerequisite, run `ocdoctor`
 ## Smoke tests
 
 `ocdoctor` checks handshakes; `ocsmoke` (or `make smoke`) calls one harmless
-read-only tool per configured server:
+read-only tool on each configured server of this table (`kubernetes` and imported
+servers have no smoke test; `ocdoctor` covers them):
 
 ```bash
 ocsmoke
@@ -202,9 +213,8 @@ is not printed; errors are truncated and token-like strings are masked.
 
 Server-specific details:
 
-- `browser` uses the Playwright-managed Chromium passed via `--browser
-  chromium`; no system Chrome. It runs headless and closes the page and server
-  process.
+- `browser` uses the configured Playwright browser (default Chromium); no system
+  Chrome. It runs headless and closes the page and server process.
 - `github` uses the Docker wrapper and token from `secrets.env`; it never prints
   the token.
 - `proxmox` may need the configured target to be reachable; a timeout is
@@ -215,6 +225,4 @@ Server-specific details:
 
 ## Version history
 
-- **0.2.x** — catalog, `disabled` state, Proxmox/Context7/jCodeMunch, GitHub via
-  Docker, filesystem wrapper, Kubernetes, Playwright browser, runtime toggle,
-  stop server, auto user-space deps, `ocdeps`.
+See the [Changelog](../CHANGELOG.md).

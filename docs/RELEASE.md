@@ -24,15 +24,16 @@ contain a feature set; patch releases contain fixes and documentation updates.
 
    ```bash
    tmp="$(mktemp -d)"
-   HOME="$tmp" ./install.sh --non-interactive --skip-extensions --skip-skills --skip-shell
+   HOME="$tmp" OPEN_CODEV_WSL=0 ./install.sh --non-interactive --skip-extensions --skip-skills --skip-shell
    HOME="$tmp" ./install.sh --list-langs --list-skills --list-mcp
    rm -rf "$tmp"
    ```
 
-5. Commit the release preparation:
+5. Update the version in the Status section of `README.md` and `README.it.md`, in
+   `docs/HANDOFF.md`, and in "Current release" below, then commit:
 
    ```bash
-   git add CHANGELOG.md docs/RELEASE.md
+   git add CHANGELOG.md README.md README.it.md docs/HANDOFF.md docs/RELEASE.md
    git commit -m "Release vX.Y.Z"
    ```
 

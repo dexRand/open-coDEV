@@ -1,6 +1,6 @@
 # Piano: Language pack (C, Python, Java opzionale)
 
-Stato: **proposta** (non implementato). Fa parte di open-coDEV.
+Stato: **implementato** (fase 1). Questo documento resta come note di design originali.
 
 > GUI Shop: vedi `docs/PLAN-shop.md` (fase 3).
 

@@ -8,8 +8,9 @@ contenuti anonimizzati per la pubblicazione).
 
 - Repo locale: `~/open-coDEV`
 - Remote: `git@github.com:dexRand/open-coDEV.git`
-- Branch `main`, un commit pulito, working tree pulito.
-- `opencode` globale: `/usr/bin/opencode` **v2.4.4**. Stessa config per terminale e chat VS Code.
+- Branch `main`; le modifiche dopo la v0.4.0 sono in `CHANGELOG.md` → `[Unreleased]`.
+- `opencode` globale: `~/.opencode/bin/opencode` **v2.5.1** (serve OpenCode 2; con
+  la 2.6+ la web UI nella chat passa di default alla vista nativa). Stessa config per terminale e chat VS Code.
 - Code - OSS: 1.138.0.
 - **Fase 1 completata e installata live**:
   - language pack C + Python (+ Java opzionale)
@@ -67,12 +68,14 @@ contenuti anonimizzati per la pubblicazione).
   - `caveman` (`opencode/autoinvoke: false`)
   - `ponytail` (`opencode/autoinvoke: false`)
   - `impeccable` (solo SKILL.md + reference; `scripts/`/engine esclusi)
-  - opt-in: `modern-web` (Node), `search-skills` (Python, remoto)
+  - opt-in: `modern-web` (Node), `search-skills` (Python, remoto),
+    `mechanus` (skill + agenti)
 - **Skill installer**:
   - commit pinnati in `skills/catalog.json`
   - lock in `~/.config/opencode/skills.lock.json`
-  - niente hook/plugin/auto-attivazione
+  - niente hook/auto-attivazione; plugin solo come bundle di agenti (`mechanus`)
   - niente file eseguibili: bit `x` rimosso, `scripts/`/`bin/`/`hooks/` esclusi
+    (`scripts/` copiati solo per `search-skills`, `allow_scripts`)
 - **Language pack**:
   - `languages/<id>/language.json` è l'unica fonte (estensioni, settings,
     snippet, template, prerequisiti)
@@ -97,6 +100,9 @@ contenuti anonimizzati per la pubblicazione).
 - `languages/python/`: `language.json`, `settings.json`,
   `snippets/python.json`, `template/` (`.vscode/`, `.gitignore`).
 - `languages/java/`: pack opzionale senza template.
+- `languages/rust/`, `go/`, `bash/`: pack opzionali con template; `system` in
+  `language.json` elenca i pacchetti per distro.
+- `languages/markdown/`: note stile Obsidian (Foam), senza template.
 - `scripts/lang.py`: lista/risolve pack, estensioni, settings, snippet, template,
   prerequisiti.
 - `scripts/merge_settings.py`: deep merge base + pack + settings utente.
@@ -119,7 +125,8 @@ contenuti anonimizzati per la pubblicazione).
     `__main__.py`, guard in `__init__.py`, test smoke tipizzato, `.vscode/`.
 - `local-extension/opencode-python-debug/`: debugger `open-codev-python`.
 - `local-extension/opencode-add-to-chat/`: selezione → chat + CodeLens C/Python.
-- `local-extension/opencode-chat/`: web UI OpenCode, carica `secrets.env`.
+- `local-extension/opencode-chat/`: chat nativa di default, web UI con
+  `opencodeChat.ui`; carica `secrets.env`.
 - `dotfiles/shell/`: `bashrc.snippet`, `zshrc.snippet`, `fish.conf`.
 - `dotfiles/opencode-secrets.env.example`.
 - `install.sh`: flag lingua/skill/shell, deep merge, estensioni, segreti,
@@ -130,7 +137,8 @@ contenuti anonimizzati per la pubblicazione).
 - `install.sh --uninstall`: rimuove shell block, estensioni locali, MCP gestiti,
   wrapper, comandi e skill installate; mantiene segreti, settings, progetti e
   backup. `--remove-extensions` rimuove anche le estensioni marketplace;
-  `--purge` rimuove `secrets.env` e `~/.local/share/open-codev`.
+  `--purge` rimuove `secrets.env`, `skills.user.json`, `mcp.user.json` e
+  `~/.local/share/open-codev`.
 - `skills/catalog.json`: catalogo con commit e licenze.
 - `mcp/catalog.json` + `mcp/bin/*.sh`: catalogo MCP e wrapper.
 - `scripts/install_mcp.py`: merge config, manifest `mcp-managed.json`,
@@ -145,7 +153,9 @@ contenuti anonimizzati per la pubblicazione).
   `secrets.env`, visible input by default, mode 600.
 - `local-extension/open-codev-shop`: webview catalogo + azioni Languages
   (install/repair/remove, creazione progetto), MCP (enable/disable/repair, token
-  via `secrets.py --stdin`) e Skills (install/remove dal catalogo pinnato),
+  via `secrets.py --stdin`, **Import MCP…**, **Configure**, **Sign in**,
+  **Forget**, **Open config**) e Skills (install/remove dal catalogo pinnato,
+  **Import skill…**, **Update**, **Forget**),
   tab Languages/MCP/Skills, ricerca, refresh, CSP locale e catalogo generato.
 - `scripts/update.py` + `scripts/ocupdate`: self-update con dirty-tree guard,
   fetch/ff-only pull, `--check`, `--dry-run`, `--force`, e rerun di `install.sh`
@@ -197,9 +207,9 @@ contenuti anonimizzati per la pubblicazione).
   non stampa mai i segreti.
 - `docs/DEPENDENCIES.md`: policy, update flow, systemd timer, OSV limits.
 - `Makefile`: `deps-status`, `deps-check`, `deps-update`, `deps-audit`.
-- `ocmcp`, `ocdeps`, `ocsecrets` e `ocdoctor` alias/function nei loader
-  bash/zsh/fish.
-- Estensione chat (0.3.0): pulsante `MCP n/m` con pannello a interruttori per
+- `ocmcp`, `ocdeps`, `ocsecrets`, `ocdoctor`, `ocsmoke`, `ocupdate` e `ocode`
+  alias/function nei loader bash/zsh/fish.
+- Estensione chat (0.3.6): pulsante `MCP n/m` con pannello a interruttori per
   server (`media/mcp.js`), `Ctrl+Alt+M` = QuickPick multipla; MCP spenti
   ricordati per workspace (`opencodeChat.mcpOff`) e rispenti a ogni avvio del
   server; `Srv off` offre anche lo stop del servizio background
@@ -210,7 +220,7 @@ contenuti anonimizzati per la pubblicazione).
   (Italiano), con banner, badge, quickstart e link alla documentazione.
 - Documentazione in `docs/`: indice `docs/README.md`, `INSTALL`, `ARCHITECTURE`,
   `LANGUAGES`, `OPENCODE`, `MCP`, `DEPENDENCIES`, `PRIVACY`, `TROUBLESHOOTING`,
-  `DEVELOPMENT`, `ROADMAP`; piani e handoff restano separati.
+  `DEVELOPMENT`, `ROADMAP`, `SHOP`, `PLUGINS`, `RELEASE`; piani e handoff restano separati.
 - `LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, `Makefile`.
 - `scripts/test.sh` + `.github/workflows/ci.yml`: shell/Python/JSON checks,
   dry-run in HOME temporanea, CI su push/PR.
@@ -313,18 +323,24 @@ contenuti anonimizzati per la pubblicazione).
   `/etc/binfmt.d/WSLInterop.conf`; `ocdoctor` stampa la correzione.
 - `wslg.exe` tiene le virgolette attorno a `-d`: il nome distro resta senza
   virgolette nel `.cmd` (è validato).
+- Lo shortcut punta a `cmd.exe /d /c`, non al `.cmd`: così si può fissare alla
+  barra delle applicazioni.
+- I pack installati dallo Shop scrivono settings e snippet nel profilo Windows
+  (`user_dir` in `~/.config/opencode/wsl-editor.json`).
 - Fuori scope: icona `.ico` personalizzata; installer nativo Windows; VS Code
   Windows + Remote-WSL di Microsoft (estensione proprietaria: si usa VSCodium
   con Open Remote - WSL, MIT).
 
-## GitHub issues (2026-12-04)
+## GitHub issues (2026-12-22)
 
 Il lavoro residuo è tracciato su GitHub. Chiuse: **#1** (epic Shop),
 **#2–#7** (Shop), **#8** (`--with-system-deps`), **#9** (smoke test MCP),
 **#10** (smoke test browser), **#11** (`ocupdate`), **#12**
-(`ocdoctor --prune-backups`), **#14** (release) e **#15** (CI Debian/Fedora).
+(`ocdoctor --prune-backups`), **#14** (release), **#15** (CI Debian/Fedora) e
+**#16** (editor WSL).
 
 - **#13** Kubernetes, bloccata finché non esiste un nodo/kubeconfig.
+- **#19** prove manuali nell'editor: pack Rust, Go, Bash e import di skill.
 
 Release corrente: **v0.4.0** (2026-12-22), vedi `docs/RELEASE.md`.
 - WSL/Windows: launcher installabile da WSL; vedi sezione Windows/WSL.
@@ -345,15 +361,16 @@ ocdeps status
 ocdoctor
 ```
 
-Poi chiedere all’utente cosa preferisce: **fase 3 (Shop)**, **WSL launcher**,
-oppure installare i prerequisiti per Node/Kubernetes/browser Playwright.
+Poi chiedere all’utente cosa preferisce: le prove manuali di **#19**, Kubernetes
+(**#13**, serve un nodo/kubeconfig) o una voce di `docs/ROADMAP.md` → Ideas.
 
 La fase 2 MCP è già implementata; non serve rifarla.
 
 ## Note e rischi
 
 - `opencode` è globale; terminale e chat VS Code condividono la config.
-- Dopo modifiche a `secrets.env`: `opencode service restart`.
+- Dopo modifiche a `secrets.env`: `opencode service restart` per il terminale,
+  `Srv off` e poi `↻` per la chat.
 - `ocdoctor` non sostituisce i test: verifica handshake e prerequisiti, non
   esegue tool call su ogni MCP. Il `browser` va provato con una navigazione.
 - Prima di `--uninstall`, fermare il server chat (`Srv off` o

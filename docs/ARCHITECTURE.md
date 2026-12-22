@@ -15,16 +15,17 @@ It does not fork the editor and does not embed an AI runtime in the webview.
 |---|---|
 | `install.sh` | resolves packs and flags, installs extensions, merges settings, writes shell/secrets, manages MCP config |
 | `languages/*` | per-language metadata, extensions, settings, snippets, templates |
-| `local-extension/opencode-chat` | OpenCode web UI in the secondary sidebar, MCP on/off, stop server |
+| `local-extension/opencode-chat` | OpenCode chat in the secondary sidebar (native by default, web UI with `opencodeChat.ui`), per-server MCP switches, stop server |
 | `local-extension/opencode-add-to-chat` | selection → chat and C/Python CodeLens |
 | `local-extension/opencode-python-debug` | `open-codev-python` debug adapter using the project's `.venv` |
 | `local-extension/open-codev-shop` | catalog webview for languages, MCPs, and skills |
 | `scripts/install_skills.py` + `scripts/skill_import.py` | pinned catalog skills; import and update of skills from the user's sources |
 | `scripts/mcp_import.py` + `mcp/bin/run.sh` | import and settings of MCP servers from the user's sources; start them with only their own secrets |
 | `mcp/catalog.json` + `scripts/install_mcp.py` | MCP catalog, config merge, `disabled` state, wrappers |
-| `scripts/install_deps.py` | user-space Node/kubectl/Playwright installer with SHA256 |
+| `scripts/install_deps.py` | user-space Node/kubectl/Playwright installer, SHA256 for Node and kubectl |
 | `scripts/deps.py` / `ocdeps` | dependency status, check, update, OSV audit |
 | `scripts/doctor.py` / `ocdoctor` | health check: OpenCode, config, secrets, MCP, token, deps, extensions; backup retention |
+| `scripts/wsl_editor.py` / `ocode` + `scripts/wsl_launcher.py` | inside WSL: VSCodium for Windows through Open Remote - WSL (default); Windows launcher and shortcuts |
 | `dotfiles/opencode-privacy.jsonc` | guardrails, `auto` agent, hard-deny policies |
 | `dotfiles/opencode-commands/` | `/permissions*` commands |
 
@@ -70,6 +71,11 @@ terminal uses the background OpenCode service. They share the same config but
 are separate processes, so MCP toggles and stop-server actions have separate
 scopes. Set `opencodeChat.server.url` to the background service if you want one
 server for both.
+
+Inside WSL the editor is VSCodium for Windows by default: extensions, terminal, and
+OpenCode run in the distro through Open Remote - WSL, while settings, keybindings,
+and snippets (Shop packs included) are in the Windows profile. See
+[Install](INSTALL.md#wsl).
 
 ## Bootstrap flow
 
@@ -140,11 +146,12 @@ See [OpenCode → Permissions](OPENCODE.md#permissions) for the command list.
 - **One command, idempotent**: every run is safe, with timestamped backups.
 - **User-space by default**: MCP dependencies go under `~/.local/share/open-codev`
   and never need sudo. System packages stay a prerequisite.
-- **Pinned and auditable**: skill commits are pinned, Playwright MCP is pinned,
+- **Pinned and auditable**: skill commits are pinned (except `modern-web`, installed
+  with its official CLI), Playwright MCP is pinned,
   Node/kubectl downloads are checksum-verified.
 - **No silent updates**: `ocdeps check|update` is explicit.
 - **No telemetry**: see [Privacy](PRIVACY.md).
 - **Small surface**: Markdown skills, no hooks, no auto-activation for
-  behavioral skills.
+  behavioral skills. Agents (`mechanus`) and scripts (`search-skills`) are opt-in.
 - **Stop when not needed**: MCPs can be disconnected per server, all at once, or
   the whole chat server can be stopped.

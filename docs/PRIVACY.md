@@ -20,12 +20,20 @@ model. With Ollama/llama.cpp everything stays local.
 
 ## Local extensions
 
-Code is in this repo. They only talk to `opencode serve` on `127.0.0.1`. No
-analytics, no tunnels, no companion services.
+Code is in this repo. The chat only talks to `opencode serve` on `127.0.0.1`, or
+to the server you set in `opencodeChat.server.url`. The Shop runs the scripts of
+this repo and the editor's extension installer, which download what you install
+or import. No analytics, no tunnels, no companion services.
 
 ## Skills
 
-Markdown and reference files only:
+Opt-in exceptions: `search-skills` installs scripts that send your queries and the
+pages to extract to the services you use (Exa, Tavily, Grok, MinerU), with keys in
+`~/.openclaw/credentials/search.json` and
+`~/.config/opencode/skills/mineru-extract/.env` (600); `mechanus` adds agents;
+`modern-web` is installed with its official npm CLI, telemetry off.
+
+The default skills are Markdown and reference files only:
 
 - no hooks
 - no plugins
@@ -60,7 +68,8 @@ vulnerability query).
 - The chat extension loads it before spawning `opencode serve` and never logs
   values.
 - Shell loaders source it only in interactive shells.
-- After a change: `opencode service restart`.
+- After a change: `opencode service restart` for the terminal, `Srv off` then `↻`
+  for the chat.
 
 Proxmox uses its own config at `~/.config/proxmox-mcp-plus/config.json` (600).
 
@@ -84,6 +93,7 @@ against data you cannot lose.
   includes secrets or raw tool payloads.
 - `ocupdate` — runs `git fetch`/`pull --ff-only` against the repo remote and
   reruns the installer. It never pushes or force-resets.
-- Skill installs are pinned and audited for analytics endpoints.
+- Skill installs are pinned (except `modern-web`, which uses the latest npm
+  release) and audited for analytics endpoints.
 - MCP wrappers are local scripts; read them before enabling a token-based
   server.

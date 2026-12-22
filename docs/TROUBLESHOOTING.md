@@ -62,19 +62,33 @@ dependencies, extensions, skills) without printing secret values.
 
 ## MCP and dependencies
 
-- **MCP shows `disabled`** → run `./install.sh --list-mcp`; install the missing
-  prerequisite or use `--no-deps` intentionally.
+- **MCP shows `disabled`** → its Shop card or `./install.sh --list-mcp` names what is
+  missing. Install it, or fill in the value on the card (**Configure** for imported
+  servers, **Set token** or **Setup …** for the others), then press **Repair** or
+  re-run `./install.sh --with-mcp <server>`: it stays disabled until then.
+- **An MCP does not start** → its card in Shop → MCP shows `Failed:` and the reason
+  (in a terminal: `opencode mcp list`). `… not found`: install that program.
+  `… missing from secrets.env`: set the value with **Configure** or **Set token**.
+  Then restart the chat server (`Srv off`, then `↻`).
+- **MCP shows `Sign-in needed`** → press **Sign in** on its Shop card, or run
+  `opencode mcp auth <id>`; finish in the browser, then refresh the Shop.
+- **`has no configuration block` when importing from GitHub** → that README shows no
+  JSON: open it and paste its command (`npx …`, `uvx …`, `docker run …`) instead.
 - **Node missing** → `./install.sh --with-mcp <server>` installs Node in
   `~/.local/share/open-codev/node`; or install system Node.
-- **Browser MCP does not start** → run `./install.sh --with-mcp browser`;
-  Playwright downloads the browser. No system Chrome is required.
+- **Browser MCP does not start** → press **Repair** on its Shop card, or run
+  `./install.sh --with-mcp browser` (repeat `--browser firefox` or `webkit` if you
+  chose one: without it the MCP goes back to Chromium). Playwright downloads the
+  browser. No system Chrome is required.
 - **Kubernetes MCP disabled** → provide `KUBECONFIG` or `~/.kube/config`; kubectl
   is installed automatically by `--with-mcp kubernetes`.
 - **GitHub MCP disabled** → the token is missing or rejected by GitHub
   (`401/403`). Re-enter it visibly with
   `./install.sh --with-mcp github --replace-secrets`, then restart OpenCode.
   No GitHub username is needed: the token already identifies the account.
-- **Token changes not visible** → `opencode service restart`.
+- **Token changes not visible** → in the chat, `Srv off` then `↻`; for the terminal,
+  open a new one (it reloads `secrets.env`) and run `opencode service restart`. They
+  are separate servers.
 - **Too many `.bak.*` files** → `ocdoctor --prune-backups 10 --dry-run`,
   then rerun without `--dry-run`. Only installer-generated backups are touched.
 - **Check/update/audit** → `ocdeps status`, `ocdeps check`, `ocdeps update`,
@@ -91,8 +105,8 @@ dependencies, extensions, skills) without printing secret values.
   the installer skips invalid snippets on the next run.
 - **Monochrome prompt** → reopen the terminal after `install.sh`; the bash block
   sets `PS1`, colored `ls`/`grep`.
-- **`ocmcp`/`ocdeps`/`ocsecrets`/`ocdoctor` not found** → reopen the shell or check
-  `~/.config/opencode/bin/`.
+- **`ocode`/`ocmcp`/`ocdeps`/`ocsecrets`/`ocdoctor`/`ocsmoke`/`ocupdate` not found** →
+  reopen the shell or check `~/.config/opencode/bin/`.
 - **Remove the setup** → `./install.sh --uninstall` (see
   [Install](INSTALL.md#uninstall)).
 - **`ocupdate` refuses to run** → commit/stash your changes or use `--force`;
@@ -112,6 +126,12 @@ dependencies, extensions, skills) without printing secret values.
 
 ## WSL
 
+- **No Shop icon, no OpenCode chat** → plain VSCodium was opened: it is a
+  Windows-only window without the open-coDEV extensions. Open the **open-coDEV**
+  shortcut or run `ocode` in a WSL terminal; the bottom left corner must show
+  `WSL: <distro>`.
+- **The shortcut has no "Pin to taskbar"** → it was made by v0.4.0 or older. Re-run
+  `./install.sh --with-wsl-launcher` inside WSL to recreate it.
 - **Linux editor (WSLg): maximize/restore broken** → after □ or Snap the window
   looks windowed while the buttons show "maximized", or after restore the close
   button is off screen and the mouse is offset. Electron 43 frameless windows

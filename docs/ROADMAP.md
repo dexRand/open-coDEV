@@ -13,7 +13,7 @@
   (`MCP` panel, `Ctrl+Alt+M`, remembered per workspace), `ocmcp`, `Srv off` to
   stop the chat server and optionally the background service
 - [x] **Dependency management** — Node/kubectl/Playwright user-space install,
-  checksum verification, `ocdeps check/update/audit`
+  Node/kubectl checksum verification, `ocdeps check/update/audit`
 - [x] **Bilingual README + docs**
 - [x] **Health check** — `ocdoctor` for OpenCode, config, secrets, MCP, token,
   deps, extensions, skills
@@ -22,9 +22,6 @@
 - [x] **Optional system-deps flag** — `--with-system-deps` with explicit
   confirmation and dry-run
 - [x] **Backup retention** — `ocdoctor --prune-backups N` for installer backups
-
-## Next
-
 - [x] **WSL launcher** — `.cmd` + shortcuts installed on Windows from WSL, Linux
   editor detection, `ocdoctor` WSL checks (tested on Windows 11 + WSLg)
 - [x] **WSL editor (#16)** — VSCodium for Windows + Open Remote - WSL by default
@@ -45,6 +42,11 @@
 - [x] **CI Debian/Fedora** — container matrix running `scripts/test.sh`
 - [x] **More language packs** — optional Rust, Go, Bash (with project templates),
   and Markdown, from the installer and the Shop
+
+## Next
+
+- [ ] **Manual testing (#19)** — Rust, Go, and Bash packs, and imports, in the editor
+- [ ] **Kubernetes MCP (#13)** — blocked until a node/kubeconfig is available
 
 ## Ideas
 

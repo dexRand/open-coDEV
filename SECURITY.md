@@ -25,7 +25,7 @@ You will get an acknowledgement as soon as possible.
 - The chat extension loads that file before starting `opencode serve` and never
   logs values.
 - If a secret is exposed, rotate it immediately and update the file; then run
-  `opencode service restart`.
+  `opencode service restart` and, for the chat, `Srv off` then `↻`.
 - MCP token prompts are visible by default so you can verify the paste; use
   `--hide-secrets` or `ocsecrets set NAME --hide` when the screen is shared.
   GitHub tokens are verified against the GitHub API; rejected tokens leave the
@@ -37,13 +37,17 @@ MCP servers are off by default and only selected servers are written to the
 config. The wrappers load `secrets.env`, so a token is not duplicated in
 `opencode.jsonc`. Review the catalog before enabling a server:
 
-- the filesystem server can read/write the workspace and `/tmp`, and only
+- the filesystem server can read/write the workspace, `/tmp`, and the folders you
+  add (`OPENCODE_MCP_FS_DIRS`), and only
   **read** `/etc`, `/var/log`, `/usr`, `/var/lib`;
 - the GitHub server receives the token and can call GitHub APIs;
-- the browser server launches Chrome;
+- the browser server runs a headless Playwright browser (Chromium, Firefox, or
+  WebKit), not your Chrome;
 - remote servers (Context7) receive the queries you send.
 
-Disable servers you do not need with `ocmcp off` or `/mcps`.
+Remove servers you do not need with **Disable** in the Shop or
+`./install.sh --mcp-only --without-mcp <id>`; `ocmcp off` and `/mcps` only
+disconnect them for now.
 
 ## Imported MCP servers
 
@@ -120,7 +124,7 @@ not run the agent against data you cannot lose.
 
 In scope:
 
-- `install.sh` and `scripts/*`
+- `install.sh`, `scripts/*`, and the MCP wrappers in `mcp/bin/*`
 - local extensions in `local-extension/*`
 - shell loaders in `dotfiles/shell/*`
 - OpenCode guardrails and commands in `dotfiles/*`

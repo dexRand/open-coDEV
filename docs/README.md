@@ -9,9 +9,9 @@ details live here.
 |---|---|
 | [Install](INSTALL.md) | prerequisites, installer flags, what gets installed, shell, secrets |
 | [Architecture](ARCHITECTURE.md) | components, process model, diagrams, design principles |
-| [Languages](LANGUAGES.md) | C, Python, Java, project generator, snippets, debug |
+| [Languages](LANGUAGES.md) | C, Python, Rust, Go, Bash, Markdown, Java, project generator, snippets, debug |
 | [OpenCode](OPENCODE.md) | chat in the sidebar, permissions, skills, stop server |
-| [Shop](SHOP.md) | catalog webview for languages, MCPs, and skills |
+| [Shop](SHOP.md) | catalog webview for languages, MCPs, and skills; importing MCPs and skills, MCP settings |
 | [Plugins](PLUGINS.md) | plugin bundles such as Mechanus (skill + agents) |
 | [MCP](MCP.md) | catalog, auto dependencies, Playwright browser, runtime toggle |
 | [Dependencies](DEPENDENCIES.md) | Node/kubectl/Playwright install, updates, audit |
@@ -28,7 +28,7 @@ details live here.
 | [Handoff](HANDOFF.md) | current state, decisions, resume instructions |
 | [Language pack plan](PLAN-language-packs.md) | design notes for C/Python/Java packs |
 | [MCP and skills plan](PLAN-mcp-skills.md) | MCP/skills catalog and security decisions |
-| [Shop plan](PLAN-shop.md) | future GUI marketplace |
+| [Shop plan](PLAN-shop.md) | original design notes for the Shop (implemented in v0.3.0) |
 
 ## Language
 

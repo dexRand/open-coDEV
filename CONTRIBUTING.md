@@ -26,6 +26,10 @@ make test
 - `./install.sh --list-langs` and `--list-skills`
 - dry-run installs in a temporary `HOME`
 - expected error on conflicting flags
+- Shop catalogs in sync with the manifests
+
+After changing `languages/`, `skills/catalog.json`, or `mcp/catalog.json`, run
+`python3 scripts/shop_catalog.py` and commit the result.
 
 To preview the installer without writing anything:
 
@@ -41,7 +45,7 @@ Create `languages/<id>/` with:
 languages/<id>/
   language.json
   settings.json
-  snippets/<id>.json
+  snippets/<language-id>.json   # VS Code id, e.g. shellscript.json for Bash
   template/            # optional
 ```
 
@@ -96,17 +100,22 @@ Edit `skills/catalog.json` and pin a commit:
 
 Rules:
 
-- no hooks, plugins, or auto-activation;
-- no executable payloads (`scripts/`, `bin/`, `hooks/` are excluded);
+- no hooks or auto-activation; skill + agents bundles use `"kind": "plugin"`
+  (see [Plugins](docs/PLUGINS.md));
+- no executable payloads (`scripts/`, `bin/`, `hooks/` are excluded; `scripts/` is
+  copied only with `"allow_scripts": true`, after review);
 - behavioral skills should set `"autoinvoke": false`;
 - test with `./install.sh --only-skill my-skill --dry-run` and a real install in a
-  temporary `HOME`.
+  temporary `HOME` with `--skip-extensions` (inside WSL also set
+  `OPEN_CODEV_WSL=0`, or it writes to the Windows profile).
 
 ## Adding an MCP server
 
 1. Add metadata to `mcp/catalog.json` (id, type, requirements, secrets, notes).
-2. Add or extend the builder in `scripts/install_mcp.py` if the server needs a
-   custom command, `cwd`, or environment.
+2. Add the id to `build_server` in `scripts/install_mcp.py`: a new branch, or the
+   list of wrapper servers if it only runs `mcp/bin/<id>.sh`. Unknown ids fail.
+   For a server only you need, use
+   [Import an MCP server](docs/SHOP.md#import-an-mcp-server) instead.
 3. Put secret-loading/prerequisite wrappers in `mcp/bin/`; keep them
    `set -euo pipefail` and source `~/.config/opencode/secrets.env`.
 4. Test:
@@ -122,8 +131,8 @@ Never write tokens into `opencode.jsonc`; use `secrets.env` and a wrapper.
 
 MCP dependencies live in user space and are managed explicitly:
 
-- `scripts/install_deps.py` downloads Node LTS, kubectl stable, and Playwright
-  browsers with checksum verification.
+- `scripts/install_deps.py` downloads Node LTS and kubectl stable with checksum
+  verification, and Playwright browsers through a pinned `@playwright/mcp`.
 - `scripts/deps.py` implements `status`, `check`, `update`, and `audit`.
 - `~/.local/share/open-codev/deps.lock.json` records what is installed.
 - Never add silent auto-updates; updates must be explicit (`ocdeps update`).

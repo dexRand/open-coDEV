@@ -12,7 +12,8 @@ open-coDEV installs MCP dependencies **in user space**, under
 | Playwright browser | Playwright CDN | Playwright-managed | `~/.cache/ms-playwright` |
 | Playwright MCP | npm | npm package integrity | pinned in `~/.config/opencode/mcp/versions.env` |
 
-System packages (`gcc`, `clang`, `gdb`, `make`, `uv`) are separate: use
+System packages (`gcc`, `clang`, `gdb`, `make`, `uv`, and the tools of the selected
+[language packs](LANGUAGES.md#missing-tools)) are separate: use
 `./install.sh --with-system-deps` to print the distro command and confirm before
 `sudo`. Without the flag, install them with the OS package manager.
 
@@ -30,6 +31,9 @@ System packages must be updated with the OS package manager.
 - `browser` → Node + Playwright browser
 - `kubernetes` → Node + kubectl
 - `github` → Docker + token (no Node)
+- `proxmox`, `jcodemunch` → nothing; `uvx` (from `uv`) must be there
+- imported servers → Node when they use `npx`; install `uvx`, Docker, or other
+  programs yourself
 
 Use `--no-deps` to skip automatic installation and leave the server
 `disabled: true`.
@@ -54,6 +58,9 @@ ocdeps update          # update local Node, kubectl, Playwright browser
 `ocdeps audit` returns exit code 1 when OSV reports a known vulnerability. It
 covers the npm packages used by Playwright. Node and kubectl do not have an OSV
 npm audit path; they are covered by the freshness check in `ocdeps check`.
+
+Imported MCP servers are not covered. To fix a version, put it in the command with
+Shop → **Configure** (for example `npx -y some-mcp-server@1.2.3`).
 
 ## Suggested schedule
 
@@ -81,8 +88,9 @@ Description=open-coDEV dependency check
 [Service]
 Type=oneshot
 WorkingDirectory=%h/open-coDEV
-ExecStart=/usr/bin/python3 scripts/deps.py check --strict
+# audit first: systemd stops at the first command that fails
 ExecStart=/usr/bin/python3 scripts/deps.py audit
+ExecStart=/usr/bin/python3 scripts/deps.py check --strict
 ```
 
 ```ini
@@ -110,4 +118,5 @@ systemctl --user enable --now open-codev-deps-check.timer
 - Verify official checksums for Node and kubectl.
 - Keep the lock file for reproducibility and rollback.
 - Treat `ocdeps audit` failures as release blockers for the affected MCP.
-- Re-run `opencode service restart` after changing MCP binaries or versions.
+- After changing MCP binaries or versions, restart both servers: `Srv off` then `↻`
+  in the chat, and `opencode service restart` for the terminal.

@@ -3,7 +3,8 @@
 ## Requirements
 
 - Linux: Arch, Debian/Ubuntu, Fedora, openSUSE, Alpine
-- **Code - OSS**, **VSCodium**, or **VS Code** already installed
+- **Code - OSS**, **VSCodium**, or **VS Code** already installed (on [WSL](#wsl)
+  the installer offers VSCodium for Windows)
 - `git`, `curl`, Python 3.10+ for the installer
 - network access for extensions, skills, and optional MCP dependencies
 
@@ -82,7 +83,8 @@ cd ~/open-coDEV
 Default: **C + Python**, curated skills, no MCPs.
 
 The installer uses the first editor it finds among `code-oss`, `codium`, and
-`code`. To pick one explicitly:
+`code`. Inside WSL it uses VSCodium for Windows instead, and `EDITOR_CLI` selects a
+Linux editor ([WSL](#wsl)). To pick one explicitly:
 
 ```bash
 EDITOR_CLI=code ./install.sh     # VS Code
@@ -127,6 +129,10 @@ Imported skills are listed by `--list-skills` and accepted by these flags.
 | `--non-interactive` | Do not prompt for MCP tokens; skip what is missing |
 | `--hide-secrets` | Hide MCP token input (default: visible) |
 | `--replace-secrets` | Prompt again even if a token is already saved |
+
+To add servers from other sources, see
+[Import an MCP server](SHOP.md#import-an-mcp-server). `--list-mcp` lists the imported
+ones and these flags accept them.
 
 ### Shell and other options
 
@@ -240,13 +246,15 @@ Main variables: `GITHUB_PERSONAL_ACCESS_TOKEN`, `CONTEXT7_API_KEY`,
 Use the helper instead of editing the file by hand:
 
 ```bash
-ocsecrets list                         # names and set/not set, no values
+ocsecrets list                         # names, set/not set, masked preview
 ocsecrets check CONTEXT7_API_KEY       # masked preview
 ocsecrets set CONTEXT7_API_KEY         # visible input; --hide to hide
 ocsecrets unset CONTEXT7_API_KEY
 ```
 
-The file must **never** go into the repo. After a change:
+The file must **never** go into the repo. After a change restart the chat server
+(`Srv off`, then `↻`). For the terminal, open a new one (it reloads the file) and
+restart the background service:
 
 ```bash
 opencode service restart
@@ -273,9 +281,9 @@ layout/webview changes.
 | `Ctrl+Alt+S` | Send selection to chat |
 | `Ctrl+Alt+X` | Stop active session |
 | `Ctrl+Alt+M` | Choose which MCPs of the chat server stay connected |
-| `F6` | Run (C compile+run, Python) |
-| `F5` | Debug (C LLDB, Python debugpy) |
-| `Ctrl+Shift+B` | Build / `uv sync` |
+| `F6` | Run (C, Python, Rust, Go, Bash projects) |
+| `F5` | Debug (LLDB for C/Rust, debugpy, Delve, bashdb) |
+| `Ctrl+Shift+B` | Build / `uv sync` / ShellCheck |
 
 ## Verify
 
@@ -294,7 +302,7 @@ Flags:
 ocdoctor --strict       # warnings become failures (CI/cron)
 ocdoctor --json         # machine-readable output
 ocdoctor --no-network   # skip GitHub token verification
-ocsmoke                                  # harmless tool call per enabled MCP
+ocsmoke                                  # harmless tool call per enabled MCP that has a test
 ocsmoke --no-network                     # skip network MCPs
 ocdoctor --prune-backups 10             # keep newest 10 backups per file
 ocdoctor --prune-backups 10 --dry-run   # only list what would be removed
@@ -303,12 +311,13 @@ ocdoctor --prune-backups 10 --dry-run   # only list what would be removed
 For a manual check:
 
 ```bash
-code-oss --list-extensions | grep -E 'local.opencode|clangd|code-runner|ruff|basedpyright'
+# or codium / code; on WSL use ocdoctor
+code-oss --list-extensions | grep -E 'local.open|clangd|code-runner|ruff|basedpyright'
 opencode mcp list
 ocdeps status
 ```
 
-Expected: three `local.opencode-*` extensions, the C/Python extensions, no MCP
+Expected: four `local.*` extensions (chat, add-to-chat, python-debug, Shop), the C/Python extensions, no MCP
 enabled by default (unless you selected one), and no managed dependency until
 you enable an MCP that needs it.
 
@@ -324,7 +333,8 @@ ocupdate -- --with-mcp context7   # override saved install flags
 `ocupdate` refuses a dirty working tree unless `--force`, never pushes or
 force-resets, and reruns `install.sh` with the flags saved in
 `~/.config/opencode/install.args`. After updating, `ocdeps check` is still
-available for user-space dependencies.
+available for user-space dependencies. `EDITOR_CLI` is not saved: if you installed
+with it, repeat it (`EDITOR_CLI=code ocupdate`).
 
 Manual fallback:
 
@@ -349,11 +359,11 @@ Stop the chat server first (`Srv off` or `opencode service stop`), then:
 Default removal:
 
 - the `open-coDEV` blocks in `~/.bashrc` and `~/.zshrc`, and the fish loader
-- the installed `local.opencode-*` extensions
+- the installed `local.opencode-*` and `local.open-codev-shop` extensions
 - MCP wrappers, `mcp-managed.json`, and the managed MCP entries in
   `opencode.jsonc`
 - the `/permissions*` commands, installed skills, and the
-  `ocmcp`/`ocdeps`/`ocsecrets`/`ocdoctor` commands
+  `ocmcp`/`ocdeps`/`ocsecrets`/`ocdoctor`/`ocsmoke`/`ocupdate`/`ocode` commands
 - default guardrails, only when they still match the shipped template
 
 Kept by default:

@@ -40,7 +40,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - WSL: the `open-coDEV` shortcut can be pinned to the Windows taskbar (it now points
-  to `cmd.exe` instead of a `.cmd` file). Reinstall to update it.
+  to `cmd.exe` instead of a `.cmd` file). Run `./install.sh --with-wsl-launcher` to
+  update it.
 
 ### Fixed
 
