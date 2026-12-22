@@ -39,6 +39,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `mechanus` bundle updated to `eefbf55`: every agent runs on
+  `deepseek/deepseek-flash` and the arbiter has new review rules. To update an
+  existing install: Shop → Skills → mechanus → Remove, then Install.
 - WSL: the `open-coDEV` shortcut can be pinned to the Windows taskbar (it now points
   to `cmd.exe` instead of a `.cmd` file). Run `./install.sh --with-wsl-launcher` to
   update it.
