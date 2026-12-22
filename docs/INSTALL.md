@@ -477,7 +477,10 @@ With `--with-wsl-launcher`, inside WSL the installer:
   and `README.txt` to `%LOCALAPPDATA%\open-coDEV`
 - creates an `open-coDEV` shortcut on the Desktop and in the Start Menu
 
-Open the shortcut to open the WSL home. Drag a Windows folder onto it to open
+Right-click the shortcut and choose **Pin to taskbar** to keep it there. A pinned
+plain VSCodium opens a Windows-only window, without the Shop, the chat, and the
+other open-coDEV extensions: the right window shows `WSL: <distro>` at the bottom
+left. Open the shortcut to open the WSL home. Drag a Windows folder onto it to open
 that folder. The launcher uses `wslg.exe` (no console window), or `wsl.exe`
 when `wslg.exe` is missing, passes the folder with `--cd`, and runs from an
 interactive login shell, so `PATH` (`opencode`, `uv`, …) matches a WSL

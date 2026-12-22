@@ -1038,8 +1038,13 @@ assert "wslg.exe" in text and "wsl.exe" in text
 assert '--cd "%TARGET%"' in text and "wslpath" not in text
 assert "DONT_PROMPT_WSL_INSTALL=1" in text
 assert "open-codev-wsl-window.py --editor %EDITOR%;" in text
-assert "WScript.Shell" in ps1.read_text(encoding="utf-8")
-assert "Remove-Item" in unps1.read_text(encoding="utf-8")
+# Windows pins a shortcut to the taskbar only when its target is a program.
+link = '"/d /c @`"$target`""'
+made, removed = (f.read_text(encoding="utf-8") for f in (ps1, unps1))
+assert r"TargetPath = Join-Path $env:SystemRoot 'System32\cmd.exe'" in made
+assert f"Arguments = {link}" in made and f"Arguments -ne {link}" in removed
+assert "TargetPath -ne $target" in removed, "removes the shortcuts of v0.4.0 too"
+assert "Remove-Item" in removed
 assert r"\\wsl$\TestDistro" in readme.read_text(encoding="utf-8")
 print("    WSL launcher output OK")
 PY

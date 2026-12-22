@@ -62,6 +62,9 @@ start "" /min "%LAUNCH%" -d %DISTRO% --cd "%TARGET%" -- exec $SHELL -lic "exec p
 endlocal
 """
 
+# The shortcuts target cmd.exe, not the .cmd: Windows pins only programs to the
+# taskbar. The @ keeps cmd.exe from dropping the quotes around the path when a
+# dropped folder adds more of them.
 SHORTCUT = """$ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $target = Join-Path $here 'open-coDEV.cmd'
@@ -75,7 +78,8 @@ $destinations = @(
 )
 foreach ($path in $destinations) {
   $shortcut = $shell.CreateShortcut($path)
-  $shortcut.TargetPath = $target
+  $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\\cmd.exe'
+  $shortcut.Arguments = "/d /c @`"$target`""
   $shortcut.WorkingDirectory = $here
   $shortcut.WindowStyle = 7
   $shortcut.IconLocation = "$icon,0"
@@ -95,7 +99,9 @@ $destinations = @(
 )
 foreach ($path in $destinations) {
   if (-not (Test-Path -LiteralPath $path)) { continue }
-  if ($shell.CreateShortcut($path).TargetPath -ne $target) {
+  $shortcut = $shell.CreateShortcut($path)
+  # Up to v0.4.0 the shortcut pointed to the .cmd itself.
+  if ($shortcut.TargetPath -ne $target -and $shortcut.Arguments -ne "/d /c @`"$target`"") {
     Write-Host "Kept $path (points elsewhere)"
     continue
   }
@@ -131,6 +137,7 @@ If you generated it elsewhere:
 Then:
 - Open the shortcut to open the editor in the WSL home.
 - Drag a Windows folder onto the shortcut to open that folder in WSL.
+- Right-click the shortcut and choose "Pin to taskbar" to keep it there.
 
 Notes
 -----
