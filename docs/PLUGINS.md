@@ -15,7 +15,7 @@ It is a skill plus four agents:
 - `ARBITER` — reviewer subagent (editing denied)
 - `RECON` — visual reconnaissance subagent (editing denied)
 
-The bundle is pinned to commit `58eb2f89...` and licensed **AGPL-3.0**.
+The bundle is pinned to commit `eefbf55a...` and licensed **AGPL-3.0**.
 
 ### Install
 
@@ -44,14 +44,15 @@ The install copies:
    `install.sh` and `ocupdate` set it back to `build`: choose it again after them.
 3. Ask for the method, for example: *"usa mechanus per lavorare l'issue #42"*.
    The skill can also be invoked explicitly as `@mechanus` / `mechanus`.
-4. The agents default to `deepseek/deepseek-v4-pro` (MONOLITH-00 and ARBITER) and
-   `deepseek/deepseek-flash` (ASU-001 and RECON). In Shop → Skills → mechanus use
+4. All four agents default to `deepseek/deepseek-flash` (MONOLITH-00 with `#high`
+   reasoning effort, ARBITER with `#low`). In Shop → Skills → mechanus use
    **Setup models** to pick a model per agent from `opencode models`; the current
    model is preselected and entries containing `free` are marked `free` (OpenCode
    free models such as `opencode/deepseek-v4.1-flash-free` and
    `opencode/nemotron-3.5-super-vl-free` are listed when available). Changes are
    written to `~/.config/opencode/opencode.jsonc` with a backup. You can also
-   edit the `model` fields manually.
+   edit the `model` fields manually. **Setup models** lists models without the
+   effort suffix: after using it, add `#high` / `#low` back by hand if you want it.
 
 ### Remove
 
