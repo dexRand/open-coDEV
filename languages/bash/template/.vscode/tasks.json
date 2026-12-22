@@ -1,0 +1,41 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Bash: check",
+      "type": "shell",
+      "command": "bash -n \"${file}\" && shellcheck -x \"${file}\"",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
+      "label": "Bash: run",
+      "type": "shell",
+      "command": "bash \"${file}\"",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      }
+    },
+    {
+      "label": "Bash: trace",
+      "type": "shell",
+      "command": "bash -x \"${file}\"",
+      "problemMatcher": []
+    }
+  ]
+}

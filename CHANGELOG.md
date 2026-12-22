@@ -5,6 +5,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Optional language packs **Rust**, **Go**, **Bash**, and **Markdown**:
+  `./install.sh --with-lang rust,go,bash,markdown` or Shop → Languages. The default
+  is still C + Python.
+- `new-project.sh --lang rust|go|bash` (also Shop → Create project): `cargo init`,
+  `go mod init`, or a strict Bash script, with `F6` run and `F5` debug.
+- The installer, the Shop, and `new-project.sh` list the missing tools of these
+  packs with the install command for the distro; `--with-system-deps` offers to
+  install them.
+
+### Fixed
+
+- Shop: removing a language pack keeps the extensions another installed pack needs
+  (CodeLLDB is used by C and Rust).
+- Removing a pack no longer leaves an empty `code-runner.executorMap` in the settings.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

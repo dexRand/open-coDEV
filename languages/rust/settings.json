@@ -1,0 +1,10 @@
+{
+  "rust-analyzer.debug.engine": "vadimcn.vscode-lldb",
+  "[rust]": {
+    "editor.defaultFormatter": "rust-lang.rust-analyzer",
+    "editor.formatOnSave": true
+  },
+  "code-runner.executorMap": {
+    "rust": "cd $dir && cargo run"
+  }
+}

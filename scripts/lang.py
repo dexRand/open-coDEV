@@ -9,7 +9,7 @@ import os
 import sys
 from typing import NoReturn
 
-from oc_lib import read_languages, resolve_selection
+from oc_lib import missing_tools, read_languages, resolve_selection
 
 
 def fail(message: str) -> NoReturn:
@@ -40,7 +40,7 @@ def main() -> int:
     list_cmd = sub.add_parser("list")
     list_cmd.add_argument("--json", action="store_true")
 
-    for name in ("resolve", "extensions", "settings", "snippets", "templates"):
+    for name in ("resolve", "extensions", "settings", "snippets", "templates", "missing"):
         cmd = sub.add_parser(name)
         cmd.add_argument("--with-lang", default="")
         cmd.add_argument("--without-lang", default="")
@@ -103,6 +103,13 @@ def main() -> int:
             path = os.path.normpath(path)
             if os.path.isdir(path):
                 print(f"{lang_id}\t{path}")
+    elif args.command == "missing":
+        # id, tools, hint, packages, command: the last two can be empty.
+        for lang_id, meta in languages.items():
+            info = missing_tools(meta)
+            if info["tools"]:
+                fields = (" ".join(info["tools"]), info["hint"], " ".join(info["packages"]), info["command"])
+                print("\t".join((lang_id, *fields)))
     elif args.command == "prereqs":
         for lang_id, meta in languages.items():
             for prereq_name in meta.get("prerequisites") or []:

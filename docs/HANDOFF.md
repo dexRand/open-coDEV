@@ -51,7 +51,8 @@ contenuti anonimizzati per la pubblicazione).
   `ocmcp off|on|status|toggle` per il servizio background.
 - **Browser**: il MCP opzionale `browser` usa Playwright (Chromium/Firefox/
   WebKit), non Chrome di sistema. Non serve per C/Python/chat/debug.
-- **Lingue default**: **C + Python**; Java opzionale (`--with-lang java`).
+- **Lingue default**: **C + Python**; opzionali Rust, Go, Bash, Markdown e Java
+  (`--with-lang rust,go,bash,markdown,java`).
 - **Python**:
   - `uv init` ufficiale (layout `src/<modulo>/`), `--author-from none`
   - Ruff + BasedPyright + Even Better TOML
@@ -101,7 +102,7 @@ contenuti anonimizzati per la pubblicazione).
 - `scripts/merge_settings.py`: deep merge base + pack + settings utente.
 - `scripts/install_skills.py`: clone sparse, commit pinnati, copia sicura,
   autoinvoke off, audit endpoint, lock.
-- `scripts/new-project.sh`: C e Python.
+- `scripts/new-project.sh`: C, Python, Rust, Go e Bash.
   - Python: `uv init --author-from none --no-workspace`,
     `uv add --dev pytest ruff basedpyright debugpy`, `uv sync`,
     `__main__.py`, guard in `__init__.py`, test smoke tipizzato, `.vscode/`.

@@ -6,7 +6,7 @@
 - [x] **Skills** — pinned catalog, lock file, no hooks/executables
 - [x] **Shell/secrets** — bash/zsh/fish loaders, `secrets.env` 600
 - [x] **Python debugger** — local `debugpy` in `.venv`, no `ms-python.python`
-- [x] **Project generator** — C and Python (`uv init` defaults)
+- [x] **Project generator** — C and Python (`uv init` defaults), Rust, Go, Bash
 - [x] **MCP catalog** — Proxmox, Context7, jCodeMunch, GitHub, filesystem,
   Kubernetes, browser
 - [x] **MCP runtime toggle** — `/mcps`, per-server switches in the chat
@@ -39,10 +39,11 @@
 - [x] **Release process** — checklist, first tag `v0.3.0`, source-only GitHub
   release
 - [x] **CI Debian/Fedora** — container matrix running `scripts/test.sh`
+- [x] **More language packs** — optional Rust, Go, Bash (with project templates),
+  and Markdown, from the installer and the Shop
 
 ## Ideas
 
-- More language packs (Rust, Go, …)
 - Prebuilt starter templates per language
 - Export/import of MCP presets
 - Local model presets (Ollama/llama.cpp)

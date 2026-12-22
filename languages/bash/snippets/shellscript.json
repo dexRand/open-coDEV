@@ -1,0 +1,50 @@
+{
+  "Bash script": {
+    "prefix": ["main", "shmain"],
+    "body": [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      "",
+      "main() {",
+      "  ${0::}",
+      "}",
+      "",
+      "main \"\\$@\""
+    ],
+    "description": "Strict script with a main function"
+  },
+  "Bash require command": {
+    "prefix": ["need", "shneed"],
+    "body": [
+      "command -v ${1:tool} >/dev/null 2>&1 || {",
+      "  printf 'error: %s not found\\n' '${1:tool}' >&2",
+      "  exit 1",
+      "}"
+    ],
+    "description": "Stop if a command is missing"
+  },
+  "Bash options": {
+    "prefix": ["opts", "shopts"],
+    "body": [
+      "while ((\\$#)); do",
+      "  case \"\\$1\" in",
+      "    -h | --help)",
+      "      usage",
+      "      exit 0",
+      "      ;;",
+      "    ${1:--v | --verbose})",
+      "      ${2:verbose=1}",
+      "      shift",
+      "      ;;",
+      "    *) break ;;",
+      "  esac",
+      "done"
+    ],
+    "description": "Option parsing loop"
+  },
+  "Bash temporary directory": {
+    "prefix": ["tmpdir", "shtmpdir"],
+    "body": ["tmp=\"\\$(mktemp -d)\"", "trap 'rm -rf \"\\$tmp\"' EXIT", "${0}"],
+    "description": "Temporary directory removed on exit"
+  }
+}

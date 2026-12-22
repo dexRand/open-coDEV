@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from oc_lib import deep_merge, load_jsonc, read_languages, write_json
+from oc_lib import deep_merge, load_jsonc, missing_tools, read_languages, write_json
 
 MISSING = object()
 
@@ -70,6 +70,8 @@ def remove_settings(user: dict, pack: dict, keep: dict) -> list[str]:
             if isinstance(shared, dict) and key in shared:
                 if isinstance(wanted[key], dict) and isinstance(node.get(key), dict):
                     walk(node[key], wanted[key], shared[key], path)
+                    if not node[key]:
+                        node.pop(key)
                 continue
             if key not in node:
                 continue
@@ -237,6 +239,10 @@ def main() -> int:
     else:
         result = apply(root, manifest, user_dir, args.dry_run)
 
+    tools = missing_tools(manifest)
+    result["toolsMissing"] = tools["tools"]
+    result["toolsHint"] = tools["hint"]
+
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
         return 0
@@ -251,6 +257,9 @@ def main() -> int:
         print(f"  missing snippet: {name}")
     for line in result["skipped"]:
         print(f"  {line}")
+    if tools["tools"] and not args.remove:
+        print(f"  missing tools: {', '.join(tools['tools'])}")
+        print(f"  install them with: {tools['hint']}")
     return 0
 
 

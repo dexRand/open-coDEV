@@ -57,9 +57,16 @@ Minimal `language.json`:
   "settings": "settings.json",
   "snippets": ["snippets/rust.json"],
   "template": "template",
-  "prerequisites": ["cargo"]
+  "prerequisites": ["cargo"],
+  "system": {
+    "apt": { "packages": ["cargo"] },
+    "pacman": { "packages": ["rust"] }
+  }
 }
 ```
+
+`system` is optional: with it, the installer and the Shop report missing
+prerequisites with the install command for the distro.
 
 Test it with:
 

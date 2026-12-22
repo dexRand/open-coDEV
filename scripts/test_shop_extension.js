@@ -37,6 +37,8 @@ const mcpCalls = () =>
   fs.existsSync(counter) ? fs.readFileSync(counter, "utf8").split("\n").length - 1 : 0;
 
 let provider;
+let answer;
+const installed = new Set();
 const vscode = {
   workspace: {
     getConfiguration: () => ({ get: () => undefined }),
@@ -50,13 +52,17 @@ const vscode = {
       return { dispose() {} };
     },
     showInformationMessage: async () => undefined,
-    showWarningMessage: async () => undefined,
+    showWarningMessage: async () => answer,
     showErrorMessage: async () => undefined,
     withProgress: async (_options, fn) => fn({ report() {} }),
   },
   ProgressLocation: { Notification: 15 },
-  commands: { registerCommand: () => ({ dispose() {} }), executeCommand: async () => {} },
-  extensions: { getExtension: () => undefined, all: [] },
+  commands: { registerCommand: () => ({ dispose() {} }), executeCommand: async (command, id) => {
+      if (command === "workbench.extensions.uninstallExtension") installed.delete(id);
+      if (command === "workbench.extensions.installExtension") installed.add(id);
+    },
+  },
+  extensions: { getExtension: (id) => (installed.has(id) ? { id } : undefined), all: [] },
   env: { openExternal: async () => {} },
   Uri: {
     joinPath: (base, ...parts) => ({ fsPath: path.join(base.fsPath, ...parts) }),
@@ -113,6 +119,22 @@ async function main() {
   const context7 = data.mcp.servers.find((item) => item.id === "context7");
   assert.strictEqual(context7.state, "connected", "waits for a pending MCP");
   assert.strictEqual(mcpCalls(), 3);
+
+  // Rust and C share CodeLLDB: removing one pack keeps it for the other.
+  const pack = (id) => data.languages.languages.find((item) => item.id === id);
+  assert.ok(pack("rust").canCreate && !pack("markdown").canCreate);
+  assert.ok(Array.isArray(pack("rust").toolsMissing));
+  await provider.installLanguage("c");
+  await provider.installLanguage("rust");
+  data = await cards();
+  assert.strictEqual(pack("rust").status, "installed");
+  answer = "Remove";
+  await provider.removeLanguage("rust");
+  assert.ok(installed.has("vadimcn.vscode-lldb"), "CodeLLDB kept for C");
+  assert.ok(!installed.has("rust-lang.rust-analyzer"));
+  assert.ok(!installed.has("tamasfe.even-better-toml"), "Python is not installed");
+  await provider.removeLanguage("c");
+  assert.strictEqual(installed.size, 0, "nothing left");
 
   console.log("    shop extension cards OK");
 }

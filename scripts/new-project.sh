@@ -3,12 +3,17 @@
 #
 #   ./scripts/new-project.sh --lang c myapp
 #   ./scripts/new-project.sh --lang python myapp
+#   ./scripts/new-project.sh --lang rust|go|bash myapp
 #
 # Python uses `uv init` (official src/<name>/ layout), then adds dev dependencies.
+# Rust uses `cargo init`, Go uses `go mod init`.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# A toolchain installed after the editor started is not in its PATH yet.
+export PATH="$PATH:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/go/bin"
 
 LANG=""
 NAME=""
@@ -23,9 +28,29 @@ require_arg() {
   ((count >= 2)) || die "missing value for $flag"
 }
 
+# Missing tools of the selected pack as "tools<TAB>install command", or nothing.
+missing_tools() {
+  python3 "$ROOT/scripts/lang.py" missing --only-lang "$LANG" | cut -f2,3
+}
+
+require_tool() {
+  local tool="$1" found hint
+  command -v "$tool" >/dev/null 2>&1 && return
+  IFS=$'\t' read -r found hint < <(missing_tools) || true
+  die "$tool not found (missing: ${found:-$tool}). Install with: ${hint:-your package manager}"
+}
+
+# Tools the project can start without (formatter, linter, debugger).
+warn_missing_tools() {
+  local found hint
+  IFS=$'\t' read -r found hint < <(missing_tools) || return 0
+  info "  missing tools: $found"
+  info "  install with: $hint"
+}
+
 usage() {
   cat <<'EOF'
-Usage: scripts/new-project.sh --lang <c|python> NAME [options]
+Usage: scripts/new-project.sh --lang <c|python|rust|go|bash> NAME [options]
 
 Options:
   --lang <id>   Template language (required)
@@ -72,7 +97,7 @@ if [[ -e "$NAME" ]]; then
 fi
 
 TEMPLATE="$ROOT/languages/$LANG/template"
-[[ -d "$TEMPLATE" ]] || die "missing template: $TEMPLATE"
+[[ -d "$TEMPLATE" ]] || die "$LANG has no project template"
 
 case "$LANG" in
   python)
@@ -147,6 +172,41 @@ PY
     info "C project created: $NAME"
     info "  cd $NAME"
     info "  open main.c, F6 = build and run, F5 = LLDB debug"
+    ;;
+  rust)
+    require_tool cargo
+    # Cargo package names cannot contain dots.
+    CRATE="${NAME//./-}"
+    cargo init --name "$CRATE" "$NAME"
+    cp -R "$TEMPLATE/." "$NAME/"
+    sed -i "s/{{NAME}}/$CRATE/g" "$NAME/.vscode/launch.json"
+    echo
+    info "Rust project created: $NAME (package $CRATE)"
+    info "  cd $NAME"
+    info "  cargo run / cargo test / cargo clippy"
+    info "  F6 = run, F5 = LLDB debug, Ctrl+Shift+B = build"
+    warn_missing_tools
+    ;;
+  go)
+    require_tool go
+    mkdir -p "$NAME"
+    ( cd "$NAME" && go mod init "$NAME" )
+    cp -R "$TEMPLATE/." "$NAME/"
+    echo
+    info "Go project created: $NAME (module $NAME)"
+    info "  cd $NAME"
+    info "  go run . / go test ./... / go vet ./..."
+    info "  F6 = run, F5 = Delve debug, Ctrl+Shift+B = build into bin/"
+    warn_missing_tools
+    ;;
+  bash)
+    mkdir -p "$NAME"
+    cp -R "$TEMPLATE/." "$NAME/"
+    echo
+    info "Bash project created: $NAME"
+    info "  cd $NAME"
+    info "  open main.sh, F6 = run, F5 = bashdb debug, Ctrl+Shift+B = bash -n + shellcheck"
+    warn_missing_tools
     ;;
   *)
     mkdir -p "$NAME"

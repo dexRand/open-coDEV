@@ -86,9 +86,11 @@ open-coDEV/
 ├── languages/
 │   ├── c/                      # clangd + LLDB + snippets + template
 │   ├── python/                 # uv + Ruff + BasedPyright + snippets + template
+│   ├── rust/ go/ bash/         # optional packs with template
+│   ├── markdown/               # optional pack, no template
 │   └── java/                   # optional Java/Spring pack
 ├── scripts/
-│   ├── new-project.sh          # C/Python project generator
+│   ├── new-project.sh          # C/Python/Rust/Go/Bash project generator
 │   ├── lang.py                 # pack/extension/settings resolver
 │   ├── merge_settings.py       # deep settings merge
 │   ├── install_skills.py       # pinned skill installer
@@ -144,7 +146,9 @@ open-coDEV/
 ## Adding a language pack
 
 1. Create `languages/<id>/language.json` + `settings.json` + optional
-   `snippets/` and `template/`.
+   `snippets/` and `template/`. `system` lists, per package manager, the
+   `packages` (and an optional user `command`) that provide the `prerequisites`.
+   Regenerate the Shop catalog with `python3 scripts/shop_catalog.py`.
 2. Test with `./install.sh --only-lang <id> --dry-run`.
 3. Test a real temp-HOME install.
 

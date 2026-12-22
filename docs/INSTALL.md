@@ -132,7 +132,7 @@ EDITOR_CLI=codium ./install.sh   # VSCodium
 | `--shell <auto\|all\|bash\|zsh\|fish\|none>` | Where to install the `secrets.env` loader |
 | `--skip-shell` | Do not touch shell files |
 | `--skip-extensions` | Skip marketplace and local extensions |
-| `--with-system-deps` | Offer to install gcc/clang/gdb/make/uv with `sudo` |
+| `--with-system-deps` | Offer to install gcc/clang/gdb/make/uv and the tools of the selected packs with `sudo` |
 | `--with-wsl-launcher` | Generate the Windows `.cmd` launcher; inside WSL also install it with Desktop/Start Menu shortcuts |
 | `--wsl-distro <name>` | WSL distro name (default: `$WSL_DISTRO_NAME` or `Ubuntu`) |
 | `--wsl-editor <windows\|linux>` | Inside WSL: VSCodium for Windows + Open Remote - WSL (default), or a Linux editor shown through WSLg ([WSL](#wsl)) |
@@ -144,6 +144,7 @@ EDITOR_CLI=codium ./install.sh   # VSCodium
 ```bash
 ./install.sh --only-lang python
 ./install.sh --with-lang java
+./install.sh --with-lang rust,go,bash,markdown
 ./install.sh --without-lang c
 ./install.sh --without-skill caveman
 ./install.sh --only-skill find-skills
@@ -211,6 +212,10 @@ in the Start Menu (see [WSL](#wsl)).
 - `tamasfe.even-better-toml`
 - debug through the local `open-codev-python` extension using the project's
   `.venv` and `debugpy`
+
+### Rust, Go, Bash, and Markdown packs (optional)
+
+Extensions, tools, and templates: [Languages](LANGUAGES.md#rust-optional).
 
 ### Java pack (optional)
 

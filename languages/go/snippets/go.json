@@ -1,0 +1,31 @@
+{
+  "Go main": {
+    "prefix": ["main", "gomain"],
+    "body": ["package main", "", "import \"fmt\"", "", "func main() {", "\tfmt.Println(\"${0:Hello}\")", "}"],
+    "description": "Go entry point"
+  },
+  "Go wrap error": {
+    "prefix": ["errw", "goerrw"],
+    "body": ["if err != nil {", "\treturn ${1}fmt.Errorf(\"${2:context}: %w\", err)", "}"],
+    "description": "Return a wrapped error"
+  },
+  "Go table test": {
+    "prefix": ["ttest", "gottest"],
+    "body": [
+      "func Test${1:Name}(t *testing.T) {",
+      "\ttests := []struct {",
+      "\t\tname string",
+      "\t\twant ${2:string}",
+      "\t}{",
+      "\t\t{name: \"${3:case}\"},",
+      "\t}",
+      "\tfor _, tt := range tests {",
+      "\t\tt.Run(tt.name, func(t *testing.T) {",
+      "\t\t\t${0}",
+      "\t\t})",
+      "\t}",
+      "}"
+    ],
+    "description": "Table-driven test"
+  }
+}

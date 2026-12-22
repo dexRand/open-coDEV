@@ -1,0 +1,14 @@
+{
+  "id": "markdown",
+  "name": "Markdown",
+  "description": "markdownlint, tables, lists, and table of contents (optional).",
+  "default": false,
+  "extensions": [
+    "DavidAnson.vscode-markdownlint",
+    "yzhang.markdown-all-in-one"
+  ],
+  "settings": "settings.json",
+  "snippets": ["snippets/markdown.json"],
+  "template": null,
+  "prerequisites": []
+}

@@ -1,0 +1,14 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Bash: debug (bashdb)",
+      "type": "bashdb",
+      "request": "launch",
+      "program": "${file}",
+      "args": [],
+      "cwd": "${fileDirname}",
+      "terminalKind": "integrated"
+    }
+  ]
+}

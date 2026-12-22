@@ -4,6 +4,7 @@
 #   ./install.sh                          # base + C + Python + default skills
 #   ./install.sh --only-lang python       # Python only
 #   ./install.sh --with-lang java         # default + Java
+#   ./install.sh --with-lang rust,go,bash,markdown
 #   ./install.sh --without-lang c         # Python only
 #   ./install.sh --without-skill caveman  # default skills minus caveman
 #   ./install.sh --list-langs --list-skills
@@ -93,7 +94,8 @@ WSL:
                               (default), or a Linux editor shown through WSLg
 
 System packages:
-  --with-system-deps          Offer to install gcc/clang/gdb/make/uv with sudo
+  --with-system-deps          Offer to install gcc/clang/gdb/make/uv and the tools
+                               of the selected packs with sudo
 
 Other:
   --skip-extensions            Skip marketplace and local extensions
@@ -787,6 +789,21 @@ collect_missing() {
       python) need_cmd uv ;;
     esac
   done
+  # Packs with a "system" section in language.json: tools, packages, commands.
+  BASE_MISSING=${#MISSING[@]}
+  PACK_HINTS=()
+  PACK_PACKAGES=()
+  PACK_COMMANDS=()
+  local id tools hint packages command
+  local -a words=()
+  while IFS=$'\t' read -r id tools hint packages command; do
+    read -ra words <<<"$tools"
+    MISSING+=("${words[@]}")
+    PACK_HINTS+=("$id: $hint")
+    read -ra words <<<"$packages"
+    PACK_PACKAGES+=("${words[@]}")
+    [[ -z "$command" ]] || PACK_COMMANDS+=("$command")
+  done < <(python3 "$SCRIPT_DIR/scripts/lang.py" missing --only-lang "$LANGS_CSV")
 }
 
 install_system_deps() {
@@ -794,6 +811,7 @@ install_system_deps() {
   local -a install_cmd=()
   local -a update_cmd=()
   local -a sudo_cmd=()
+  local need_uv=0 pack_command
   case "$PM" in
     pacman)
       packages=(base-devel gcc clang gdb make git curl python uv)
@@ -821,6 +839,12 @@ install_system_deps() {
       return 1
       ;;
   esac
+  if ((BASE_MISSING)); then
+    command -v uv &>/dev/null || need_uv=1
+  else
+    packages=()  # only tools of the optional packs are missing
+  fi
+  packages+=("${PACK_PACKAGES[@]}")
 
   if ((EUID != 0)); then
     if ! command -v sudo &>/dev/null; then
@@ -836,9 +860,12 @@ install_system_deps() {
   if ((${#update_cmd[@]})); then
     info "    package index:   ${prefix}${update_cmd[*]}"
   fi
-  if ! command -v uv &>/dev/null; then
+  if ((need_uv)); then
     info "    uv:              curl -LsSf https://astral.sh/uv/install.sh | sh"
   fi
+  for pack_command in "${PACK_COMMANDS[@]}"; do
+    info "    then, as user:   $pack_command"
+  done
 
   if ((DRY_RUN)); then
     return 0
@@ -866,11 +893,14 @@ install_system_deps() {
     warn "system package installation failed; continuing"
     return 1
   fi
-  if ! command -v uv &>/dev/null; then
+  if ((need_uv)); then
     if ! curl -LsSf https://astral.sh/uv/install.sh | sh; then
       warn "uv installation failed; install it manually"
     fi
   fi
+  for pack_command in "${PACK_COMMANDS[@]}"; do
+    bash -c "$pack_command" || warn "failed: $pack_command"
+  done
   return 0
 }
 
@@ -949,14 +979,19 @@ fi
 
 if ((${#MISSING[@]})); then
   warn "missing: ${MISSING[*]}"
-  case "$PM" in
-    pacman) info "    Arch:    sudo pacman -S --needed base-devel gcc clang gdb make git curl uv" ;;
-    apt) info "    Debian:  sudo apt install -y build-essential gcc clang clangd gdb make git curl libatomic1" ; info "             uv: curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
-    dnf) info "    Fedora:  sudo dnf install -y gcc gcc-c++ clang clang-tools-extra gdb make git curl" ; info "             uv: curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
-    zypper) info "    openSUSE: sudo zypper install -y gcc gcc-c++ clang clang-tools gdb make git curl" ; info "             uv: curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
-    apk) info "    Alpine:  sudo apk add build-base gcc clang clang-extra-tools gdb make git curl" ; info "             uv: curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
-    *) info "    Install manually: ${MISSING[*]}" ;;
-  esac
+  for hint in "${PACK_HINTS[@]}"; do
+    info "    $hint"
+  done
+  if ((BASE_MISSING)); then
+    case "$PM" in
+      pacman) info "    Arch:    sudo pacman -S --needed base-devel gcc clang gdb make git curl uv" ;;
+      apt) info "    Debian:  sudo apt install -y build-essential gcc clang clangd gdb make git curl libatomic1" ; info "             uv: curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
+      dnf) info "    Fedora:  sudo dnf install -y gcc gcc-c++ clang clang-tools-extra gdb make git curl" ; info "             uv: curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
+      zypper) info "    openSUSE: sudo zypper install -y gcc gcc-c++ clang clang-tools gdb make git curl" ; info "             uv: curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
+      apk) info "    Alpine:  sudo apk add build-base gcc clang clang-extra-tools gdb make git curl" ; info "             uv: curl -LsSf https://astral.sh/uv/install.sh | sh" ;;
+      *) info "    Install manually: ${MISSING[*]}" ;;
+    esac
+  fi
 else
   info "    Toolchain OK"
 fi
@@ -1456,6 +1491,15 @@ fi
 if lang_selected python; then
   info "    - Python: F6 run, F5 debug (debugpy from .venv/bin/python)"
 fi
-info "    - New project:          ./scripts/new-project.sh --lang c|python NAME"
+if lang_selected rust; then
+  info "    - Rust: F6 run, F5 debug (LLDB), Ctrl+Shift+B build"
+fi
+if lang_selected go; then
+  info "    - Go: F6 run, F5 debug (Delve), Ctrl+Shift+B build"
+fi
+if lang_selected bash; then
+  info "    - Bash: F6 run, F5 debug (bashdb), Ctrl+Shift+B check"
+fi
+info "    - New project:          ./scripts/new-project.sh --lang c|python|rust|go|bash NAME"
 echo
 info "    If you change secrets.env: opencode service restart"

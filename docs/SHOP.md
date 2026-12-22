@@ -13,7 +13,7 @@ smoke test is below.
 
 Three tabs generated from the repository manifests:
 
-- **Languages** — C, Python, optional Java; extensions, snippets, templates,
+- **Languages** — C, Python, optional Rust, Go, Bash, Markdown, Java; extensions, snippets, templates,
   and prerequisites.
 - **MCP** — browser, context7, filesystem, github, jcodemunch, kubernetes,
   proxmox; requirements and secrets.
@@ -32,12 +32,16 @@ Each language card shows one of:
 Actions:
 
 - **Install / Repair** — installs missing extensions through VS Code, then applies
-  the pack settings and snippets with `scripts/apply_lang.py`.
-- **Remove** — uninstalls the pack extensions and removes only settings/snippets
+  the pack settings and snippets with `scripts/apply_lang.py`. System tools are
+  never installed: when `cargo`, `go`, `shfmt`... are missing, the card shows them
+  with the install command for your distro.
+- **Remove** — uninstalls the pack extensions, except those another installed
+  pack needs (CodeLLDB for C and Rust), and removes only settings/snippets
   that still match the pack; modified values and snippets are kept. Projects are
   never deleted.
 - **Create project** — asks for a folder and name, then runs
-  `scripts/new-project.sh`. C and Python have templates; Java does not.
+  `scripts/new-project.sh`. C, Python, Rust, Go, and Bash have templates;
+  Markdown and Java do not.
 
 The extension finds the repo in this order: `openCodev.repoPath`, the path
 `install.sh` saved in `~/.config/opencode/open-codev.repo` (any clone

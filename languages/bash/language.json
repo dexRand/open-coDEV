@@ -1,0 +1,21 @@
+{
+  "id": "bash",
+  "name": "Bash",
+  "description": "Bash language server with ShellCheck and shfmt, bashdb debug (optional).",
+  "default": false,
+  "extensions": [
+    "mads-hartmann.bash-ide-vscode",
+    "rogalmic.bash-debug"
+  ],
+  "settings": "settings.json",
+  "snippets": ["snippets/shellscript.json"],
+  "template": "template",
+  "prerequisites": ["bash", "shellcheck", "shfmt"],
+  "system": {
+    "pacman": { "packages": ["bash", "shellcheck", "shfmt"] },
+    "apt": { "packages": ["bash", "shellcheck", "shfmt"] },
+    "dnf": { "packages": ["bash", "ShellCheck", "shfmt"] },
+    "zypper": { "packages": ["bash", "ShellCheck", "shfmt"] },
+    "apk": { "packages": ["bash", "shellcheck", "shfmt"] }
+  }
+}

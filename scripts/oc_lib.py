@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 
 
 def strip_jsonc(text: str) -> str:
@@ -159,6 +160,46 @@ def read_languages(root: str | None = None) -> dict:
             key=lambda item: (LANGUAGE_ORDER.get(item[0], 99), item[0]),
         )
     )
+
+
+# Where language toolchains land before a new login shell adds them to PATH.
+TOOL_DIRS = ("~/.cargo/bin", "~/go/bin", "/usr/local/go/bin", "~/.local/bin")
+
+# Same order as install.sh: id used in language.json, command, install command.
+PACKAGE_MANAGERS = (
+    ("pacman", "pacman", "sudo pacman -S --needed"),
+    ("apt", "apt-get", "sudo apt install -y"),
+    ("dnf", "dnf", "sudo dnf install -y"),
+    ("zypper", "zypper", "sudo zypper install -y"),
+    ("apk", "apk", "sudo apk add"),
+)
+
+
+def missing_tools(meta: dict) -> dict:
+    """Missing prerequisites of a pack with a "system" section, and how to install them."""
+    result = {"tools": [], "packages": [], "command": "", "hint": ""}
+    system = meta.get("system")
+    if not system:
+        return result
+    path = os.pathsep.join(
+        [os.environ.get("PATH", os.defpath), *(os.path.expanduser(item) for item in TOOL_DIRS)]
+    )
+    tools = [tool for tool in meta.get("prerequisites") or [] if not shutil.which(tool, path=path)]
+    if not tools:
+        return result
+    result["tools"] = tools
+    result["hint"] = f"install manually: {', '.join(tools)}"
+    for ident, command, install in PACKAGE_MANAGERS:
+        if not shutil.which(command):
+            continue
+        entry = system.get(ident)
+        if entry:
+            result["packages"] = entry["packages"]
+            result["command"] = entry.get("command", "")
+            steps = [f"{install} {' '.join(entry['packages'])}", result["command"]]
+            result["hint"] = " && ".join(step for step in steps if step)
+        break
+    return result
 
 
 def resolve_selection(

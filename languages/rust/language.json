@@ -1,0 +1,28 @@
+{
+  "id": "rust",
+  "name": "Rust",
+  "description": "rust-analyzer, rustfmt, and CodeLLDB debug (optional).",
+  "default": false,
+  "extensions": [
+    "rust-lang.rust-analyzer",
+    "vadimcn.vscode-lldb",
+    "tamasfe.even-better-toml"
+  ],
+  "settings": "settings.json",
+  "snippets": ["snippets/rust.json"],
+  "template": "template",
+  "prerequisites": ["cargo", "rustfmt"],
+  "system": {
+    "pacman": { "packages": ["base-devel", "rust", "rust-src"] },
+    "apt": {
+      "packages": ["build-essential", "curl"],
+      "command": "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y -c rust-src"
+    },
+    "dnf": { "packages": ["gcc", "cargo", "rustfmt", "clippy", "rust-src"] },
+    "zypper": {
+      "packages": ["gcc", "rustup"],
+      "command": "rustup default stable && rustup component add rust-src"
+    },
+    "apk": { "packages": ["build-base", "cargo", "rustfmt", "rust-clippy", "rust-src"] }
+  }
+}

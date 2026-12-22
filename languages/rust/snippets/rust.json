@@ -1,0 +1,45 @@
+{
+  "Rust main": {
+    "prefix": ["main", "rsmain"],
+    "body": ["fn main() {", "    ${0}", "}"],
+    "description": "Rust entry point"
+  },
+  "Rust main with Result": {
+    "prefix": ["mainres", "rsmainres"],
+    "body": [
+      "use std::error::Error;",
+      "",
+      "fn main() -> Result<(), Box<dyn Error>> {",
+      "    ${0}",
+      "",
+      "    Ok(())",
+      "}"
+    ],
+    "description": "Rust entry point that can use ?"
+  },
+  "Rust tests module": {
+    "prefix": ["tests", "rstests"],
+    "body": [
+      "#[cfg(test)]",
+      "mod tests {",
+      "    use super::*;",
+      "",
+      "    #[test]",
+      "    fn ${1:name}() {",
+      "        ${0}",
+      "    }",
+      "}"
+    ],
+    "description": "Unit test module"
+  },
+  "Rust struct": {
+    "prefix": ["struct", "rsstruct"],
+    "body": [
+      "#[derive(Debug, Clone)]",
+      "struct ${1:Name} {",
+      "    ${0}",
+      "}"
+    ],
+    "description": "Struct with common derives"
+  }
+}

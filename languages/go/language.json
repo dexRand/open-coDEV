@@ -1,0 +1,18 @@
+{
+  "id": "go",
+  "name": "Go",
+  "description": "gopls and Delve debug (optional).",
+  "default": false,
+  "extensions": ["golang.go"],
+  "settings": "settings.json",
+  "snippets": ["snippets/go.json"],
+  "template": "template",
+  "prerequisites": ["go", "gopls", "dlv"],
+  "system": {
+    "pacman": { "packages": ["go", "gopls", "delve"] },
+    "apt": { "packages": ["golang-go", "gopls", "delve"] },
+    "dnf": { "packages": ["golang", "gopls", "delve"] },
+    "zypper": { "packages": ["go", "gopls", "delve"] },
+    "apk": { "packages": ["go", "gopls", "delve"] }
+  }
+}

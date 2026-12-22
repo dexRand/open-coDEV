@@ -139,6 +139,9 @@ function card(item, tab) {
     if ((item.snippetsMissing || []).length) {
       meta.push(`Snippets: ${item.snippetsMissing.length} missing`);
     }
+    if ((item.toolsMissing || []).length) {
+      meta.push(`Missing tools: ${item.toolsMissing.join(', ')}. Install with: ${item.toolsHint}`);
+    }
     if (!item.repo) {
       meta.push('Repository not found: set openCodev.repoPath.');
     }

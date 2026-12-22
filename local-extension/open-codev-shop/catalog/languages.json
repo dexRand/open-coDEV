@@ -2,6 +2,27 @@
   "version": 1,
   "languages": [
     {
+      "id": "bash",
+      "name": "Bash",
+      "description": "Bash language server with ShellCheck and shfmt, bashdb debug (optional).",
+      "default": false,
+      "extensions": [
+        "mads-hartmann.bash-ide-vscode",
+        "rogalmic.bash-debug"
+      ],
+      "settings": "settings.json",
+      "snippets": [
+        "snippets/shellscript.json"
+      ],
+      "template": "template",
+      "prerequisites": [
+        "bash",
+        "shellcheck",
+        "shfmt"
+      ],
+      "source": "languages/bash/language.json"
+    },
+    {
       "id": "c",
       "name": "C",
       "description": "clangd, Code Runner, and LLDB debug for C17.",
@@ -21,6 +42,26 @@
         "gdb"
       ],
       "source": "languages/c/language.json"
+    },
+    {
+      "id": "go",
+      "name": "Go",
+      "description": "gopls and Delve debug (optional).",
+      "default": false,
+      "extensions": [
+        "golang.go"
+      ],
+      "settings": "settings.json",
+      "snippets": [
+        "snippets/go.json"
+      ],
+      "template": "template",
+      "prerequisites": [
+        "go",
+        "gopls",
+        "dlv"
+      ],
+      "source": "languages/go/language.json"
     },
     {
       "id": "java",
@@ -51,6 +92,23 @@
       "source": "languages/java/language.json"
     },
     {
+      "id": "markdown",
+      "name": "Markdown",
+      "description": "markdownlint, tables, lists, and table of contents (optional).",
+      "default": false,
+      "extensions": [
+        "DavidAnson.vscode-markdownlint",
+        "yzhang.markdown-all-in-one"
+      ],
+      "settings": "settings.json",
+      "snippets": [
+        "snippets/markdown.json"
+      ],
+      "template": null,
+      "prerequisites": [],
+      "source": "languages/markdown/language.json"
+    },
+    {
       "id": "python",
       "name": "Python",
       "description": "uv, Ruff, and BasedPyright. Project-local debugpy debugger, no Pylance.",
@@ -69,6 +127,27 @@
         "uv"
       ],
       "source": "languages/python/language.json"
+    },
+    {
+      "id": "rust",
+      "name": "Rust",
+      "description": "rust-analyzer, rustfmt, and CodeLLDB debug (optional).",
+      "default": false,
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "vadimcn.vscode-lldb",
+        "tamasfe.even-better-toml"
+      ],
+      "settings": "settings.json",
+      "snippets": [
+        "snippets/rust.json"
+      ],
+      "template": "template",
+      "prerequisites": [
+        "cargo",
+        "rustfmt"
+      ],
+      "source": "languages/rust/language.json"
     }
   ]
 }

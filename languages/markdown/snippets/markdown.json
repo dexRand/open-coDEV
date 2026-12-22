@@ -1,0 +1,17 @@
+{
+  "Markdown code block": {
+    "prefix": ["code", "mdcode"],
+    "body": ["```${1:text}", "${0}", "```"],
+    "description": "Fenced code block"
+  },
+  "Markdown table": {
+    "prefix": ["table", "mdtable"],
+    "body": ["| ${1:Column} | ${2:Column} |", "| --- | --- |", "| ${3} | ${4} |", "${0}"],
+    "description": "Two-column table"
+  },
+  "Markdown task list": {
+    "prefix": ["task", "mdtask"],
+    "body": ["- [ ] ${1}", "- [ ] ${0}"],
+    "description": "Task list"
+  }
+}

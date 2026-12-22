@@ -383,6 +383,8 @@ class ShopProvider {
     const root = findRepo();
     let settingsMissing = [];
     let snippetsMissing = [];
+    let toolsMissing = [];
+    let toolsHint = '';
     let checkError = '';
     if (root) {
       try {
@@ -396,6 +398,8 @@ class ShopProvider {
         ]);
         settingsMissing = result.settingsMissing || [];
         snippetsMissing = result.snippetsMissing || [];
+        toolsMissing = result.toolsMissing || [];
+        toolsHint = result.toolsHint || '';
       } catch (error) {
         checkError = error instanceof Error ? error.message : String(error);
       }
@@ -415,6 +419,8 @@ class ShopProvider {
       missingExtensions,
       settingsMissing,
       snippetsMissing,
+      toolsMissing,
+      toolsHint,
       checkError,
       repo: Boolean(root),
       status,
@@ -620,6 +626,19 @@ class ShopProvider {
     return this.catalogs.languages.languages.find((item) => item.id === id);
   }
 
+  // Extensions of this pack that another fully installed pack also needs
+  // (CodeLLDB: C and Rust; Even Better TOML: Python and Rust).
+  sharedExtensions(item) {
+    const others = this.catalogs.languages.languages.filter(
+      (other) =>
+        other.id !== item.id &&
+        (other.extensions || []).every((id) => vscode.extensions.getExtension(id))
+    );
+    return (item.extensions || []).filter((id) =>
+      others.some((other) => (other.extensions || []).includes(id))
+    );
+  }
+
   async installLanguage(id) {
     const item = this.language(id);
     const root = findRepo();
@@ -645,9 +664,12 @@ class ShopProvider {
       '--json',
     ]);
     this.output.appendLine(`install ${id}: ${result.actions.join('; ')}`);
+    const tools = (result.toolsMissing || []).length
+      ? ` Missing tools: ${result.toolsMissing.join(', ')}. Install with: ${result.toolsHint}`
+      : '';
     this.post({
       type: 'notice',
-      message: `Installed ${item.name}: ${installed.length} extension(s), settings and snippets applied.`,
+      message: `Installed ${item.name}: ${installed.length} extension(s), settings and snippets applied.${tools}`,
     });
     await this.postData();
     if (installed.length) {
@@ -664,7 +686,7 @@ class ShopProvider {
       throw new Error('open-coDEV repository not found; set openCodev.repoPath');
     }
     const answer = await vscode.window.showWarningMessage(
-      `Remove the ${item.name} pack? Extensions are uninstalled; settings and snippets are removed only when unchanged. Projects are never deleted.`,
+      `Remove the ${item.name} pack? Extensions not used by another installed pack are uninstalled; settings and snippets are removed only when unchanged. Projects are never deleted.`,
       { modal: true },
       'Remove'
     );
@@ -672,8 +694,12 @@ class ShopProvider {
       this.post({ type: 'actionCancelled' });
       return;
     }
+    const shared = this.sharedExtensions(item);
+    if (shared.length) {
+      this.output.appendLine(`remove ${id} kept extensions used by other packs: ${shared.join(', ')}`);
+    }
     for (const extension of item.extensions || []) {
-      if (vscode.extensions.getExtension(extension)) {
+      if (!shared.includes(extension) && vscode.extensions.getExtension(extension)) {
         await vscode.commands.executeCommand(
           'workbench.extensions.uninstallExtension',
           extension

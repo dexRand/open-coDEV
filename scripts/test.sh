@@ -452,6 +452,174 @@ if [[ -e "$DRY_USER/settings.json" ]]; then
   exit 1
 fi
 
+echo "==> optional language packs (rust, go, bash, markdown)"
+[[ "$(python3 scripts/lang.py resolve)" == "c python" ]]
+[[ "$(python3 scripts/lang.py resolve --with-lang rust,go,bash,markdown)" == "c python bash go markdown rust" ]]
+PACK_USER="$TMP_HOME/lang-optional"
+mkdir -p "$PACK_USER"
+printf '{"editor.fontSize": 15, "[rust]": {"editor.tabSize": 2}}\n' > "$PACK_USER/settings.json"
+for lang in rust go bash markdown; do
+  python3 scripts/apply_lang.py --lang "$lang" --user-dir "$PACK_USER" --json >/dev/null
+  python3 scripts/apply_lang.py --lang "$lang" --user-dir "$PACK_USER" --check --json \
+    >"$TMP_HOME/lang-check-$lang.json"
+done
+python3 - "$PACK_USER" "$TMP_HOME" <<'PY'
+import json
+import os
+import sys
+
+user, tmp = sys.argv[1:3]
+path = os.path.join(user, "settings.json")
+settings = json.load(open(path, encoding="utf-8"))
+for lang, section in (("rust", "[rust]"), ("go", "[go]"), ("bash", "[shellscript]"), ("markdown", "[markdown]")):
+    status = json.load(open(os.path.join(tmp, f"lang-check-{lang}.json"), encoding="utf-8"))
+    assert status["settingsMissing"] == [] and status["snippetsMissing"] == [], status
+    meta = json.load(open(f"languages/{lang}/language.json", encoding="utf-8"))
+    assert meta["default"] is False
+    assert settings[section]["editor.formatOnSave"] is True
+    assert settings[section]["editor.defaultFormatter"] in meta["extensions"]
+assert settings["telemetry.telemetryLevel"] == "off"
+for name in ("rust", "go", "shellscript", "markdown"):
+    assert os.path.exists(os.path.join(user, "snippets", f"{name}.json"))
+# Changed by the user: removing the pack must keep it.
+settings["[go]"]["editor.formatOnSave"] = False
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(settings, handle, indent=4)
+PY
+echo "// custom" >> "$PACK_USER/snippets/shellscript.json"
+for lang in rust go bash markdown; do
+  python3 scripts/apply_lang.py --lang "$lang" --user-dir "$PACK_USER" --remove --json >/dev/null
+done
+python3 - "$PACK_USER" <<'PY'
+import json
+import os
+import sys
+
+user = sys.argv[1]
+settings = json.load(open(os.path.join(user, "settings.json"), encoding="utf-8"))
+assert settings["editor.fontSize"] == 15
+assert settings["[rust]"] == {"editor.tabSize": 2}
+assert settings["[go]"] == {"editor.formatOnSave": False}
+for key in ("[shellscript]", "[markdown]", "markdownlint.config", "go.survey.prompt", "code-runner.executorMap"):
+    assert key not in settings, key
+assert sorted(name for name in os.listdir(os.path.join(user, "snippets")) if ".bak." not in name) == [
+    "shellscript.json"
+]
+PY
+
+echo "==> missing tools and install hints"
+python3 - "$TMP_HOME/hints" <<'PY'
+import os
+import pathlib
+import sys
+
+sys.path.insert(0, "scripts")
+import oc_lib
+
+root = pathlib.Path(sys.argv[1])
+os.environ["HOME"] = str(root / "home")
+oc_lib.TOOL_DIRS = ("~/.cargo/bin",)
+
+
+def fake(folder, name):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text("#!/bin/sh\n", encoding="utf-8")
+    (folder / name).chmod(0o755)
+
+
+languages = oc_lib.read_languages()
+expected = {
+    "pacman": ("pacman", "sudo pacman -S --needed go gopls delve"),
+    "apt": ("apt-get", "sudo apt install -y golang-go gopls delve"),
+    "dnf": ("dnf", "sudo dnf install -y golang gopls delve"),
+    "zypper": ("zypper", "sudo zypper install -y go gopls delve"),
+    "apk": ("apk", "sudo apk add go gopls delve"),
+}
+for ident, (command, hint) in expected.items():
+    fake(root / ident, command)
+    os.environ["PATH"] = str(root / ident)
+    assert oc_lib.missing_tools(languages["go"])["hint"] == hint
+    for lang in ("rust", "go", "bash"):
+        info = oc_lib.missing_tools(languages[lang])
+        assert info["tools"] == languages[lang]["prerequisites"], info
+        assert info["packages"] == languages[lang]["system"][ident]["packages"]
+    assert oc_lib.missing_tools(languages["markdown"])["tools"] == []
+os.environ["PATH"] = str(root / "apt")
+assert "rustup.rs" in oc_lib.missing_tools(languages["rust"])["hint"]
+# Installed by rustup, not in PATH yet: not missing.
+fake(root / "home/.cargo/bin", "cargo")
+assert oc_lib.missing_tools(languages["rust"])["tools"] == ["rustfmt"]
+os.environ["PATH"] = str(root / "none")
+assert oc_lib.missing_tools(languages["go"])["hint"] == "install manually: go, gopls, dlv"
+print("    install hints OK")
+PY
+
+echo "==> project templates with fake toolchains"
+TOOLS_BIN="$TMP_HOME/toolchains"
+PROJECTS="$TMP_HOME/projects"
+mkdir -p "$TOOLS_BIN" "$PROJECTS"
+cat > "$TOOLS_BIN/cargo" <<'SH'
+#!/usr/bin/env bash
+[[ "$1 $2" == "init --name" ]] || exit 2
+mkdir -p "$4/src"
+printf '[package]\nname = "%s"\n' "$3" > "$4/Cargo.toml"
+echo 'fn main() {}' > "$4/src/main.rs"
+SH
+cat > "$TOOLS_BIN/go" <<'SH'
+#!/usr/bin/env bash
+[[ "$1 $2" == "mod init" ]] || exit 2
+printf 'module %s\n' "$3" > go.mod
+SH
+chmod +x "$TOOLS_BIN/cargo" "$TOOLS_BIN/go"
+for lang in rust go bash; do
+  (cd "$PROJECTS" && PATH="$TOOLS_BIN:$PATH" "$ROOT/scripts/new-project.sh" --lang "$lang" "my.$lang-app" >/dev/null)
+done
+python3 - "$PROJECTS" <<'PY'
+import json
+import os
+import pathlib
+import sys
+
+projects = pathlib.Path(sys.argv[1])
+rust, go, bash = (projects / f"my.{lang}-app" for lang in ("rust", "go", "bash"))
+assert 'name = "my-rust-app"' in (rust / "Cargo.toml").read_text(encoding="utf-8")
+assert (go / "go.mod").read_text(encoding="utf-8") == "module my.go-app\n"
+assert (go / "main.go").is_file() and (go / ".gitignore").is_file()
+assert os.access(bash / "main.sh", os.X_OK)
+for project in (rust, go, bash):
+    tasks = json.loads((project / ".vscode/tasks.json").read_text(encoding="utf-8"))["tasks"]
+    launch = (project / ".vscode/launch.json").read_text(encoding="utf-8")
+    assert "{{" not in launch
+    # F6 is the default test task, Ctrl+Shift+B the default build task.
+    defaults = {task["group"]["kind"]: task["label"] for task in tasks if "group" in task}
+    assert defaults["test"].endswith(": run") and "build" in defaults, defaults
+    before = json.loads(launch)["configurations"][0].get("preLaunchTask")
+    assert before is None or before in {task["label"] for task in tasks}
+assert "target/debug/my-rust-app" in (rust / ".vscode/launch.json").read_text(encoding="utf-8")
+PY
+[[ "$(bash "$PROJECTS/my.bash-app/main.sh" test)" == "Hello from test" ]]
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck "$PROJECTS/my.bash-app/main.sh"
+fi
+# No toolchain: one clear error, nothing created.
+MINI_BIN="$TMP_HOME/minibin"
+mkdir -p "$MINI_BIN"
+for tool in bash dirname cut python3 ls; do
+  ln -sf "$(command -v "$tool")" "$MINI_BIN/$tool"
+done
+if (cd "$PROJECTS" && HOME="$TMP_HOME/no-tools" PATH="$MINI_BIN" \
+  bash "$ROOT/scripts/new-project.sh" --lang rust missing) 2>"$TMP_HOME/no-cargo.log"; then
+  echo "    expected Rust project creation to fail without cargo"
+  exit 1
+fi
+grep -q 'error: cargo not found (missing: cargo rustfmt). Install with: ' "$TMP_HOME/no-cargo.log"
+[[ ! -e "$PROJECTS/missing" ]]
+if (cd "$PROJECTS" && "$ROOT/scripts/new-project.sh" --lang markdown notes) 2>"$TMP_HOME/no-template.log"; then
+  echo "    expected Markdown project creation to fail"
+  exit 1
+fi
+grep -q 'markdown has no project template' "$TMP_HOME/no-template.log"
+
 echo "==> skills remove"
 SKILL_RM="$TMP_HOME/skills-rm"
 mkdir -p "$SKILL_RM/dest/caveman" "$SKILL_RM/dest/user-skill"
@@ -1308,6 +1476,15 @@ fi
 PATH="$FAKE_BIN" HOME="$SYSTEM_HOME" ./install.sh --with-system-deps \
   --non-interactive --skip-extensions --skip-skills --skip-shell >"$TMP_HOME/system-ni.log" 2>&1
 grep -q 'skipping system package installation in --non-interactive' "$TMP_HOME/system-ni.log"
+rm -f "$FAKE_BIN/cargo" "$FAKE_BIN/rustfmt"
+PATH="$FAKE_BIN" HOME="$SYSTEM_HOME" ./install.sh --only-lang rust --with-system-deps \
+  --dry-run --skip-extensions --skip-skills --skip-shell >"$TMP_HOME/system-rust.log" 2>&1
+grep -Eq 'system packages: .*(rust|build-essential)' "$TMP_HOME/system-rust.log"
+grep -Eq '^    rust: sudo ' "$TMP_HOME/system-rust.log"
+if grep -Eq 'clangd|astral' "$TMP_HOME/system-rust.log"; then
+  echo "    Rust only: unexpected C/Python packages"
+  exit 1
+fi
 
 echo "==> ocupdate"
 UPD="$TMP_HOME/update"
@@ -1358,6 +1535,11 @@ echo "==> dry-run in a temporary HOME"
 HOME="$TMP_HOME" ./install.sh --dry-run --skip-extensions --skip-skills --skip-shell >/dev/null
 HOME="$TMP_HOME" ./install.sh --only-lang python --dry-run --skip-extensions --skip-skills --skip-shell >/dev/null
 HOME="$TMP_HOME" ./install.sh --with-lang java --dry-run --skip-extensions --skip-skills --skip-shell >/dev/null
+HOME="$TMP_HOME" ./install.sh --with-lang rust,go,bash,markdown --dry-run --skip-skills --skip-shell >"$TMP_HOME/packs.log"
+for ext in rust-lang.rust-analyzer golang.go mads-hartmann.bash-ide-vscode rogalmic.bash-debug \
+  DavidAnson.vscode-markdownlint yzhang.markdown-all-in-one; do
+  grep -q -- "- $ext\$" "$TMP_HOME/packs.log"
+done
 
 echo "==> expected conflict error"
 if HOME="$TMP_HOME" ./install.sh --only-lang python --with-lang c --dry-run >/dev/null 2>&1; then

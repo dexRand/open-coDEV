@@ -30,6 +30,8 @@ open-coDEV installa lo stesso stack di sviluppo su ogni macchina:
 
 - **C** con clangd + CodeLLDB; **Python** con uv, Ruff, BasedPyright e debugger
   `debugpy` locale al progetto — niente Pylance, niente `ms-python.python`.
+- **Pacchetti opzionali**: Rust, Go, Bash, Markdown e Java, dalla Shop o con
+  `./install.sh --with-lang rust,go,bash,markdown`; vedi [Languages](docs/LANGUAGES.md).
 - **OpenCode** nella sidebar destra, con la web UI ufficiale e la stessa config
   della CLI.
 - **Skill curate**, nessun MCP attivo di default, MCP on/off a runtime.
@@ -102,7 +104,7 @@ completa è in **[Install](docs/INSTALL.md)**.
 |---|---|
 | [Install](docs/INSTALL.md) | prerequisiti, flag, cosa installa, shell, segreti |
 | [Architecture](docs/ARCHITECTURE.md) | componenti, processi, diagrammi |
-| [Languages](docs/LANGUAGES.md) | C, Python, Java, progetti, snippet, debug |
+| [Languages](docs/LANGUAGES.md) | C, Python, Rust, Go, Bash, Markdown, Java, progetti, snippet, debug |
 | [OpenCode](docs/OPENCODE.md) | chat, permessi, skill, stop server |
 | [MCP](docs/MCP.md) | catalogo, dipendenze automatiche, Playwright, toggle |
 | [Shop](docs/SHOP.md) | webview catalogo per linguaggi, MCP, skill |

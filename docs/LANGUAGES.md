@@ -1,6 +1,13 @@
 # Languages
 
-Default packs: **C** and **Python**. **Java/Spring** is optional.
+Default packs: **C** and **Python**. **Rust**, **Go**, **Bash**, **Markdown**, and
+**Java/Spring** are optional:
+
+```bash
+./install.sh --with-lang rust,go,bash,markdown
+```
+
+or Shop → **Languages** → **Install**.
 
 ## C
 
@@ -105,6 +112,92 @@ uv sync
 
 If `.venv` is missing, `F5` runs `uv sync` first.
 
+## Rust (optional)
+
+Extensions:
+
+- `rust-lang.rust-analyzer` — includes the `rust-analyzer` server
+- `vadimcn.vscode-lldb` — debugger, shared with C
+- `tamasfe.even-better-toml` — `Cargo.toml`, shared with Python
+
+Tools: `cargo`, `rustfmt`. Settings: format on save, CodeLLDB as debug engine,
+Code Runner uses `cargo run`. Snippets: `main`, `mainres`, `tests`, `struct`.
+
+```bash
+./scripts/new-project.sh --lang rust myapp
+```
+
+The generator runs `cargo init` and adds `.vscode/` tasks (build, run, test,
+clippy) and the LLDB launch configuration. Dots in the name become hyphens in
+the package name, because Cargo does not accept them.
+
+## Go (optional)
+
+Extension: `golang.go`. Tools: `go`, `gopls`, `dlv` (Delve).
+
+Settings: format on save with gopls, survey prompts and tool update checks off.
+Snippets: `main`, `errw` (wrap an error), `ttest` (table test); the extension
+adds its own.
+
+```bash
+./scripts/new-project.sh --lang go myapp
+```
+
+The generator runs `go mod init myapp` and adds `main.go`, `.gitignore`, and
+`.vscode/` with build (into `bin/`), run, test, vet, and the Delve launch
+configuration.
+
+## Bash (optional)
+
+Extensions:
+
+- `mads-hartmann.bash-ide-vscode` — completion, ShellCheck diagnostics, shfmt
+  formatting
+- `rogalmic.bash-debug` — debugger, includes `bashdb`
+
+Tools: `bash`, `shellcheck`, `shfmt`. Without `shellcheck` there are no
+diagnostics; without `shfmt` format on save does nothing.
+Snippets: `main`, `need`, `opts`, `tmpdir`.
+
+```bash
+./scripts/new-project.sh --lang bash myapp
+```
+
+Creates `main.sh` (`set -euo pipefail`) and `.vscode/`. Tasks work on the open
+file: run (`F6`), check (`Ctrl+Shift+B`: `bash -n` + ShellCheck), and trace
+(`bash -x`). `F5` stops at the first line, then at your breakpoints.
+
+## Markdown (optional)
+
+Extensions:
+
+- `DavidAnson.vscode-markdownlint` — lint, and fixes on save
+- `yzhang.markdown-all-in-one` — lists, tables, table of contents, shortcuts
+
+No tools to install and no project template. The line-length rule (`MD013`) is
+off; a `.markdownlint.json` in the project overrides these settings.
+Snippets: `code`, `table`, `task` (press `Ctrl+Space`: the editor does not suggest
+while you type in Markdown).
+
+## Missing tools
+
+The installer, the Shop card, and `new-project.sh` list the missing tools of the
+Rust, Go, and Bash packs with the install command for your distro. Nothing is
+installed with `sudo` on its own: `./install.sh --with-system-deps` shows the
+commands and asks first.
+
+| Distro | Rust | Go | Bash |
+|---|---|---|---|
+| Arch | `rust rust-src` | `go gopls delve` | `shellcheck shfmt` |
+| Debian/Ubuntu | `build-essential` + [rustup](https://rustup.rs) | `golang-go gopls delve` | `shellcheck shfmt` |
+| Fedora | `cargo rustfmt clippy rust-src` | `golang gopls delve` | `ShellCheck shfmt` |
+| openSUSE | `rustup` | `go gopls delve` | `ShellCheck shfmt` |
+| Alpine | `cargo rustfmt rust-clippy rust-src` | `go gopls delve` | `shellcheck shfmt` |
+
+Debian and Ubuntu use rustup because their Rust packages are too old for the
+current rust-analyzer. After installing a toolchain, close and reopen the editor
+so it sees the new `PATH`; on WSL, `wsl --shutdown` also restarts the editor server.
+
 ## Java (optional)
 
 ```bash
@@ -150,6 +243,14 @@ Snippets live in `languages/<lang>/snippets/` and are copied to
 | Test | — | `uv run pytest` |
 | Lint / types | — | `uv run ruff check .` / `uv run basedpyright .` |
 | New project | `new-project.sh --lang c NAME` | `new-project.sh --lang python NAME` |
+
+| Task | Rust | Go | Bash |
+|---|---|---|---|
+| Run | `F6` | `F6` | `F6` |
+| Debug | `F5` (LLDB) | `F5` (Delve) | `F5` (bashdb) |
+| Build / check | `Ctrl+Shift+B` | `Ctrl+Shift+B` | `Ctrl+Shift+B` (ShellCheck) |
+| Test | `cargo test` | `go test ./...` | — |
+| New project | `new-project.sh --lang rust NAME` | `new-project.sh --lang go NAME` | `new-project.sh --lang bash NAME` |
 
 ## Related
 
