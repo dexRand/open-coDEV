@@ -46,7 +46,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 > `libatomic` is needed by the user-space Node that MCPs and Node-based skills
-> use (on Arch it comes with `gcc-libs`).
+> use (on Arch it comes with `gcc-libs`). Without it the installer uses the previous
+> Node LTS, which does not need it.
 >
 > `clangd` package names: Arch `clang`, Debian/Ubuntu `clangd`, Fedora
 > `clang-tools-extra`, openSUSE `clang-tools`, Alpine `clang-extra-tools`.

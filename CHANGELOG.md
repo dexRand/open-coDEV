@@ -56,6 +56,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   snippets to the WSL server folder, which the editor does not read. They now go to
   the Windows profile. For packs installed from the Shop with v0.4.0, press Repair.
 - Shop: Repair on the Browser MCP no longer switches it back to Chromium.
+- `modern-web` and the MCPs that need Node failed to install where `libatomic` is
+  missing (Ubuntu on WSL): the installer now falls back to the previous Node LTS.
 
 ## [0.4.0] - 2026-12-22
 

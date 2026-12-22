@@ -191,20 +191,26 @@ def system_node_version() -> str:
     return result.stdout.strip()
 
 
-def latest_node_lts() -> str:
+def node_major(version: str) -> int:
+    match = re.match(r"v?(\d+)", version)
+    return int(match.group(1)) if match else 0
+
+
+def node_lts_versions() -> list[str]:
+    """Newest release of each supported LTS line, newest line first."""
     arch = node_arch()
-    data = json.loads(fetch_text(NODE_INDEX))
-    entry = next(
-        (
-            item
-            for item in data
-            if item.get("lts") and f"linux-{arch}" in item.get("files", [])
-        ),
-        None,
-    )
-    if not entry:
+    newest: dict[int, str] = {}
+    for item in json.loads(fetch_text(NODE_INDEX)):
+        major = node_major(item["version"])
+        if (
+            item.get("lts")
+            and f"linux-{arch}" in item.get("files", [])
+            and major >= NODE_MIN_MAJOR
+        ):
+            newest.setdefault(major, item["version"])
+    if not newest:
         die("no Node LTS release found for this architecture")
-    return entry["version"]
+    return [newest[major] for major in sorted(newest, reverse=True)]
 
 
 def latest_npm(package: str) -> dict:
@@ -215,6 +221,9 @@ def latest_npm(package: str) -> dict:
 def latest_npm_version(package: str) -> str:
     return str(latest_npm(package).get("version", ""))
 
+
+# Oldest Node line that the skills and MCP servers support.
+NODE_MIN_MAJOR = 22
 
 # Shared libraries the official Node build needs beyond glibc, by distro.
 NODE_LIB_PACKAGES = {
@@ -240,12 +249,18 @@ def node_problem(bin_dir: Path) -> str:
     return lines[0] if lines else f"exit code {result.returncode}"
 
 
-def die_node_broken(version: str) -> None:
-    problem = node_problem(local_node_bin())
+def missing_library(problem: str) -> str:
+    """Library that the dynamic loader did not find or found too old."""
+    if "error while loading shared libraries" not in problem and "GLIBC" not in problem:
+        return ""
     match = re.search(r"(lib[\w.+-]+\.so[.\d]*)", problem)
+    return match.group(1) if match else ""
+
+
+def die_node_broken(version: str, problem: str) -> None:
+    library = missing_library(problem)
     hint = ""
-    if match:
-        library = match.group(1)
+    if library:
         package = NODE_LIB_PACKAGES.get(library, f"the package that provides {library}")
         hint = f"; install the system library ({package}), then retry"
     die(f"user-space Node {version} does not run: {problem or 'npx failed'}{hint}")
@@ -285,17 +300,48 @@ def ensure_node(dry_run: bool = False, force: bool = False) -> str:
         )
         return str(local_node_bin() / "npx")
 
-    version = latest_node_lts()
-    target = NODE_ROOT / version
-    if target.is_dir() and local and not force:
-        # Already installed but npx did not run above: a fresh download of
-        # the same build would fail the same way (e.g. a missing system lib).
-        die_node_broken(version)
-    if target.is_dir() and local and force:
-        current = local_node_version()
-        if current == version:
-            return local
+    versions = node_lts_versions()
+    first_problem = ""
+    for version in versions:
+        target = NODE_ROOT / version
+        digest = ""
+        if not (target / "bin" / "node").is_file():
+            digest = download_node(version, target)
+        problem = node_problem(target / "bin")
+        npx = target / "bin" / "npx"
+        if not problem and npx_works(str(npx)):
+            break
+        first_problem = first_problem or problem
+        # An older LTS helps only when the system lacks a library the newest
+        # needs (Node 26 and libatomic): it would fail the same way otherwise.
+        library = missing_library(problem)
+        if not library or version == versions[-1]:
+            die_node_broken(versions[0], first_problem)
+        info(f"    Node {version} needs {library}, missing here: trying the previous LTS")
 
+    if force and local_node_version() == version:
+        return str(local_node_bin() / "npx")
+    current = NODE_ROOT / "current"
+    if current.is_symlink() or current.exists():
+        if current.is_dir() and not current.is_symlink():
+            shutil.rmtree(current)
+        else:
+            current.unlink()
+    os.symlink(version, current)
+    entry = {
+        "source": "local",
+        "version": version,
+        "path": str(local_node_bin().parent),
+    }
+    if digest:
+        entry["sha256"] = digest
+    update_lock("node", entry)
+    info(f"    Node installed: {target}")
+    return str(local_node_bin() / "npx")
+
+
+def download_node(version: str, target: Path) -> str:
+    """Download, verify and unpack one Node release; returns its SHA256."""
     arch = node_arch()
     tarball = f"node-{version}-linux-{arch}.tar.xz"
     info(f"    Node {version} ({arch}): downloading…")
@@ -342,28 +388,7 @@ def ensure_node(dry_run: bool = False, force: bool = False) -> str:
             # left by an older broken install (the archive moved as a file)
             target.unlink()
         shutil.move(str(extracted), str(target))
-
-    current = NODE_ROOT / "current"
-    if current.is_symlink() or current.exists():
-        if current.is_dir() and not current.is_symlink():
-            shutil.rmtree(current)
-        else:
-            current.unlink()
-    os.symlink(version, current)
-    npx = str(local_node_bin() / "npx")
-    if not npx_works(npx):
-        die_node_broken(version)
-    update_lock(
-        "node",
-        {
-            "source": "local",
-            "version": version,
-            "path": str(local_node_bin().parent),
-            "sha256": actual,
-        },
-    )
-    info(f"    Node installed: {target}")
-    return npx
+    return actual
 
 
 def kubectl_version(path: str) -> str:

@@ -62,11 +62,23 @@ def check(strict: bool = False) -> int:
             info("node:       managed by the system, update with the package manager")
         else:
             try:
-                latest = install_deps.latest_node_lts()
+                versions = install_deps.node_lts_versions()
             except Exception as error:  # noqa: BLE001
                 warn(f"Node check failed: {error}")
             else:
                 current = node.get("version", "?")
+                latest = versions[0]
+                blocker = install_deps.missing_library(
+                    install_deps.node_problem(install_deps.NODE_ROOT / latest / "bin")
+                )
+                if blocker:
+                    # ensure_node already fell back: compare within that line.
+                    info(f"node:       {latest} needs {blocker}, missing here")
+                    major = install_deps.node_major(current)
+                    latest = next(
+                        (v for v in versions if install_deps.node_major(v) == major),
+                        latest,
+                    )
                 if current != latest:
                     outdated = True
                     state = f"update to {latest}"

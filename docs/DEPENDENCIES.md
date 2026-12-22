@@ -52,6 +52,8 @@ ocdeps update          # update local Node, kubectl, Playwright browser
 
 - updates only dependencies installed in user space;
 - keeps old Node versions on disk for rollback;
+- stays on the previous Node LTS when the newest needs a system library that is
+  missing (Node 26 and `libatomic`); install the library and rerun it to move up;
 - re-pins the Playwright MCP version and downloads the new browser;
 - never edits system-managed Node/kubectl.
 

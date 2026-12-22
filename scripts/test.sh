@@ -1455,8 +1455,11 @@ echo "==> user-space Node install"
 NODE_HOME="$TMP_HOME/node-home"
 mkdir -p "$NODE_HOME"
 HOME="$NODE_HOME" python3 - <<'PY'
+import contextlib
 import hashlib
+import importlib.util
 import io
+import json
 import pathlib
 import shutil
 import sys
@@ -1480,7 +1483,7 @@ with tarfile.open(fileobj=buffer, mode="w:xz") as tar:
 archive = buffer.getvalue()
 digest = hashlib.sha256(archive).hexdigest()
 
-deps.latest_node_lts = lambda: version
+deps.node_lts_versions = lambda: [version]
 deps.fetch_text = lambda url: f"{digest}  {top}.tar.xz\n"
 deps.download = lambda url, dest: pathlib.Path(dest).write_bytes(archive)
 deps.shutil.which = lambda name: None  # ignore any system npx
@@ -1498,6 +1501,60 @@ npx = deps.ensure_node()
 pathlib.Path.iterdir = original_iterdir
 assert (deps.NODE_ROOT / version).is_dir(), "Node version folder is not a directory"
 assert npx.endswith("current/bin/npx") and deps.npx_works(npx), npx
+
+
+# Newest LTS needs a library the system lacks: use the previous LTS, no sudo.
+def fake_node(name: str, body: str) -> None:
+    folder = deps.NODE_ROOT / name / "bin"
+    folder.mkdir(parents=True)
+    for tool in ("node", "npx"):
+        (folder / tool).write_text(f"#!/bin/sh\n{body}\n")
+        (folder / tool).chmod(0o755)
+
+
+loader = "node: error while loading shared libraries: libatomic.so.1: cannot open"
+fake_node("v101.0.0", f"echo '{loader}' >&2; exit 127")
+current = deps.NODE_ROOT / "current"
+current.unlink()
+current.symlink_to("v101.0.0")
+deps.node_lts_versions = lambda: ["v101.0.0", version]
+npx = deps.ensure_node()
+assert deps.npx_works(npx) and deps.local_node_version() == version, npx
+assert deps.read_lock()["node"]["version"] == version
+deps.ensure_node(force=True)
+assert deps.local_node_version() == version
+import deps as cli  # noqa: E402
+
+assert cli.check(strict=True) == 0, "the held-back LTS is reported as outdated"
+
+
+def refused() -> str:
+    errors = io.StringIO()
+    with contextlib.redirect_stderr(errors):
+        try:
+            deps.ensure_node(force=True)
+        except SystemExit:
+            return errors.getvalue()
+    raise AssertionError("a Node that does not run was accepted")
+
+
+# No line runs: name the package. Any other failure: no pointless fallback.
+deps.node_lts_versions = lambda: ["v101.0.0"]
+assert "libatomic1" in refused()
+fake_node("v102.0.0", "echo boom >&2; exit 1")
+deps.node_lts_versions = lambda: ["v102.0.0", version]
+assert "boom" in refused()
+assert deps.local_node_version() == version, "a refused Node replaced the working one"
+
+# Only LTS lines from NODE_MIN_MAJOR on, newest release of each.
+spec = importlib.util.spec_from_file_location("deps_fresh", "scripts/install_deps.py")
+fresh = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fresh)
+names = [("v27.1.0", False), ("v26.2.0", "A"), ("v26.1.0", "A"), ("v24.9.0", "B"), ("v20.1.0", "C")]
+fresh.fetch_text = lambda url: json.dumps(
+    [{"version": v, "lts": lts, "files": [f"linux-{arch}"]} for v, lts in names]
+)
+assert fresh.node_lts_versions() == ["v26.2.0", "v24.9.0"]
 print("    user-space Node install OK")
 PY
 
