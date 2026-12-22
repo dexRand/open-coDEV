@@ -1477,6 +1477,10 @@ PATH="$FAKE_BIN" HOME="$SYSTEM_HOME" ./install.sh --with-system-deps \
   --non-interactive --skip-extensions --skip-skills --skip-shell >"$TMP_HOME/system-ni.log" 2>&1
 grep -q 'skipping system package installation in --non-interactive' "$TMP_HOME/system-ni.log"
 rm -f "$FAKE_BIN/cargo" "$FAKE_BIN/rustfmt"
+# The base tools count as missing C/Python packages: provide them everywhere.
+for tool in git curl; do
+  [[ -e "$FAKE_BIN/$tool" ]] || ln -s "$(command -v true)" "$FAKE_BIN/$tool"
+done
 PATH="$FAKE_BIN" HOME="$SYSTEM_HOME" ./install.sh --only-lang rust --with-system-deps \
   --dry-run --skip-extensions --skip-skills --skip-shell >"$TMP_HOME/system-rust.log" 2>&1
 grep -Eq 'system packages: .*(rust|build-essential)' "$TMP_HOME/system-rust.log"
