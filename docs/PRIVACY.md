@@ -46,6 +46,8 @@ MCPs are off by default. When enabled:
 - `context7` is remote: queries go to Context7/Upstash;
 - `github` calls GitHub APIs with your token;
 - `browser` drives a local Playwright browser;
+- servers you import do what their author wrote: a remote one receives what the
+  agent sends. Importing from GitHub downloads the README of that repository only;
 - remote providers may log requests according to their policy.
 
 `ocdeps audit` sends only package name/version to `api.osv.dev` (functional

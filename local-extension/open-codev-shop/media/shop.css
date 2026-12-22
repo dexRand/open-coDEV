@@ -320,6 +320,7 @@ input:focus-visible {
 }
 
 .status.disabled,
+.status.needs_auth,
 .status.configured {
   color: var(--vscode-editorWarning-foreground);
   border-color: var(--vscode-editorWarning-foreground);

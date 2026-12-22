@@ -629,12 +629,16 @@ PY
   if ((PURGE)); then
     uninstall_remove_file "$OPENCODE_DIR/secrets.env"
     uninstall_remove_file "$OPENCODE_DIR/skills.user.json"
+    uninstall_remove_file "$OPENCODE_DIR/mcp.user.json"
     uninstall_remove_tree "$HOME/.local/share/open-codev"
     info "    kept: Playwright cache (~/.cache/ms-playwright)"
   else
     info "    kept: $OPENCODE_DIR/secrets.env"
     if [[ -f "$OPENCODE_DIR/skills.user.json" ]]; then
       info "    kept: $OPENCODE_DIR/skills.user.json (list of your imported skills)"
+    fi
+    if [[ -f "$OPENCODE_DIR/mcp.user.json" ]]; then
+      info "    kept: $OPENCODE_DIR/mcp.user.json (list of your imported MCP servers)"
     fi
     info "    kept: user-space dependencies (~/.local/share/open-codev)"
     info "    hint: --purge removes secrets, dependencies, and the import list too"

@@ -18,6 +18,11 @@ with `"disabled": true` instead of failing the install.
 
 Catalog: `mcp/catalog.json`. Manager: `scripts/install_mcp.py`.
 
+Any other server can be added from a GitHub repository, the JSON of a README, a
+URL, or a command, in the Shop or with `scripts/mcp_import.py`:
+[Import an MCP server](SHOP.md#import-an-mcp-server). `--with-mcp` and
+`--without-mcp` then accept its id too.
+
 ## Select
 
 ```bash

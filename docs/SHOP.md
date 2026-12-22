@@ -18,7 +18,7 @@ Three tabs generated from the repository manifests:
 - **MCP** — browser, context7, filesystem, github, jcodemunch, kubernetes,
   proxmox; requirements and secrets.
 - **Skills** — pinned catalog entries, repo, commit, and license, plus the
-  skills you import (badge **imported**).
+  skills you import (badge **imported**). The MCP tab does the same with servers.
 
 Search filters the current tab. The refresh button reloads the catalog.
 
@@ -83,6 +83,57 @@ Actions:
 
 MCP config changes require a chat server restart (`Srv off`, then `↻`) to be
 loaded by the running server.
+
+- **Configure** (Filesystem) — folders the agent can write to, besides the
+  workspace and `/tmp`.
+- **Configure** (Browser) — Chromium, Firefox, or WebKit.
+- **Open config** (top of the tab) — opens `~/.config/opencode/opencode.jsonc`.
+
+## Import an MCP server
+
+**Import MCP…** at the top of the MCP tab adds a server that is not in the
+catalog:
+
+| Source | Example |
+|---|---|
+| GitHub repository | `microsoft/playwright-mcp` |
+| GitHub folder or file link | `https://github.com/modelcontextprotocol/servers/tree/main/src/git` |
+| JSON of a README | `{"mcpServers": {"name": {"command": "npx", ...}}}` |
+| Remote server | `https://mcp.example.com/mcp` |
+| Command | `npx -y some-mcp-server`, `uvx some-server`, `docker run -i ...` |
+| JSON file | `~/mcp.json` |
+
+1. For a GitHub repository the Shop reads the configuration blocks of the README
+   and lists every variant (npx, Docker, remote...): choose one. If the README has
+   none, paste its command instead. Private repositories cannot be read.
+2. A dialog shows the whole command or URL, its settings, and the warnings.
+3. **Import and enable** asks for the missing values, tokens in a hidden field,
+   and enables the server. **Import** only adds the card.
+
+The card works like the others, with these actions:
+
+- **Configure** — command or URL, variables, headers, and tokens; add or remove
+  them. An enabled server is updated at once; restart the chat server to load it.
+- **Sign in** — for a remote server that asks for it: runs
+  `opencode mcp auth <id>` in a terminal.
+- **Disable** — removes it from the config and keeps the card.
+- **Forget** — also deletes the card and the tokens saved for it.
+
+A server that does not start shows the reason OpenCode gives. The same from the
+command line:
+
+```bash
+python3 scripts/mcp_import.py import owner/repo              # preview, confirm
+python3 scripts/mcp_import.py import owner/repo --select a --name b
+python3 scripts/mcp_import.py config <id> [--set env:NAME | --unset env:NAME]
+python3 scripts/mcp_import.py forget <id>
+./install.sh --mcp-only --with-mcp <id>
+```
+
+Without `--value`, `--set` reads the value from stdin. Imports are listed in
+`~/.config/opencode/mcp.user.json`, outside the repo; `--uninstall` keeps it,
+`--purge` deletes it. What is checked:
+[Security policy](../SECURITY.md#imported-mcp-servers).
 
 ## Skills actions
 
@@ -205,6 +256,8 @@ Shop coverage includes:
 - catalog drift (`shop_catalog.py --check`), duplicate ids, missing manifests
 - `apply_lang.py` apply/check/remove and preservation of modified values
 - `install_skills.py remove` dry-run/real and user-added skills
+- `test_mcp_import.py`: MCP sources, refusals, secrets kept out of config and
+  output, the environment a server gets, settings, removal
 - `test_skill_import.py`: every source type, choice, clashes, symlinks, path
   traversal, limits, update, and removal, with local git repositories
 - `test_shop_extension.js`: import, update, and removal through the real

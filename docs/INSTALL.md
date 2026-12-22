@@ -359,14 +359,15 @@ Default removal:
 Kept by default:
 
 - `secrets.env`
-- `skills.user.json`, the list of your imported skills
+- `skills.user.json` and `mcp.user.json`, the lists of your imported skills and MCP
+  servers
 - user-space Node/kubectl/Playwright in `~/.local/share/open-codev`
 - `settings.json`, `keybindings.json`, snippets, projects, and config backups
 - marketplace extensions
 
 `--remove-extensions` also removes the marketplace extensions from
 `extensions.txt` and the language packs. `--purge` also deletes `secrets.env`,
-`skills.user.json`, and `~/.local/share/open-codev`; the Playwright browser cache
+`skills.user.json`, `mcp.user.json`, and `~/.local/share/open-codev`; the Playwright browser cache
 is kept.
 
 ## Code - OSS or VSCodium?

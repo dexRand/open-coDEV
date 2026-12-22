@@ -23,6 +23,7 @@ import urllib.error
 import urllib.request
 
 import install_deps
+import mcp_import
 from oc_lib import load_jsonc, parse_list, resolve_selection, write_json
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -58,8 +59,27 @@ def jcodemunch_config() -> str:
 
 
 def load_catalog() -> dict:
+    """The bundled servers and the ones the user imported (mcp_import.py)."""
     data = load_jsonc(CATALOG)
-    return {item["id"]: item for item in data.get("servers", [])}
+    catalog = {item["id"]: item for item in data.get("servers", [])}
+    try:
+        imported = mcp_import.load_user()
+    except (mcp_import.McpImportError, ValueError, OSError) as error:
+        warn(f"imported MCP servers not read: {error}")
+        imported = []
+    for item in imported:
+        catalog.setdefault(item["id"], {**item, "imported": True})
+    return catalog
+
+
+def configured_browser(config: str) -> str:
+    """The browser chosen for the browser MCP, so Repair does not reset it."""
+    try:
+        server = load_jsonc(config, {})["mcp"]["servers"]["browser"]
+        value = server["environment"]["OPENCODE_MCP_BROWSER"]
+    except (KeyError, TypeError, ValueError):
+        return "chromium"
+    return value if value in ("chromium", "firefox", "webkit") else "chromium"
 
 
 def warn(message: str) -> None:
@@ -219,6 +239,13 @@ def missing_prereqs(
             missing.append(f"Playwright {browser}")
         elif requirement == "proxmox-config" and not os.path.exists(proxmox_config()):
             missing.append(proxmox_config())
+        elif requirement.startswith("command:"):
+            command = os.path.expanduser(requirement.split(":", 1)[1])
+            path = os.pathsep.join([os.path.expanduser("~/.local/bin"), os.environ.get("PATH", "")])
+            if not shutil.which(command, path=path):
+                missing.append(command)
+        elif requirement.startswith("setting:"):
+            missing.append(requirement.split(":", 1)[1])
         elif requirement.startswith("secret:"):
             secret = requirement.split(":", 1)[1]
             if not secrets.get(secret):
@@ -236,7 +263,9 @@ def build_server(
     server_id = entry["id"]
     missing = missing_prereqs(entry, secrets, browser)
 
-    if server_id == "proxmox":
+    if entry.get("imported"):
+        server = mcp_import.server_config(entry)
+    elif server_id == "proxmox":
         uvx = uvx_path() or "uvx"
         config_dir = os.path.expanduser("~/.config/proxmox-mcp-plus")
         server = {
@@ -341,10 +370,16 @@ def backup(path: str) -> None:
 def cmd_list(args) -> int:
     catalog = load_catalog()
     secrets = read_secrets(args.secrets)
+    browser = args.browser or configured_browser(args.config)
+    settings = {
+        "filesystem": {"folders": secrets.get("OPENCODE_MCP_FS_DIRS", "")},
+        "browser": {"browser": browser},
+    }
     entries = []
     for entry in catalog.values():
-        missing = missing_prereqs(entry, secrets, args.browser)
-        entries.append({**entry, "missing": missing, "ready": not missing})
+        missing = missing_prereqs(entry, secrets, browser)
+        extra = {"settings": settings[entry["id"]]} if entry["id"] in settings else {}
+        entries.append({**entry, **extra, "missing": missing, "ready": not missing})
         if args.json:
             continue
         status = "ready" if not missing else "missing: " + ", ".join(missing)
@@ -436,6 +471,9 @@ def cmd_install(args) -> int:
 
     if chosen and not args.no_deps:
         install_deps.ensure_for_ids(chosen, args.browser, args.dry_run)
+        imported = [catalog[item] for item in chosen if catalog[item].get("imported")]
+        if any("npx" in item.get("requires", []) for item in imported):
+            install_deps.ensure_node(args.dry_run)
 
     secrets = read_secrets(args.secrets)
     if "github" in chosen and (
@@ -537,8 +575,9 @@ def main() -> int:
 
     list_cmd = sub.add_parser("list")
     list_cmd.add_argument("--secrets", default=default_secrets())
+    list_cmd.add_argument("--config", default=default_config())
     list_cmd.add_argument(
-        "--browser", choices=("chromium", "firefox", "webkit"), default="chromium"
+        "--browser", choices=("chromium", "firefox", "webkit"), help="default: the configured one"
     )
     list_cmd.add_argument("--json", action="store_true")
 

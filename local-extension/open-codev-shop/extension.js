@@ -225,6 +225,49 @@ function readImportedSkills() {
   };
 }
 
+// MCP servers imported by the user (scripts/mcp_import.py), like the skills above.
+function readImportedMcp() {
+  const file = path.join(os.homedir(), '.config', 'opencode', 'mcp.user.json');
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    const missing = error && error.code === 'ENOENT';
+    return { servers: [], error: missing ? '' : `mcp.user.json: ${errorText(error)}` };
+  }
+  const items = data && Array.isArray(data.servers) ? data.servers : [];
+  return {
+    servers: items
+      .filter((item) => item && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(item.id))
+      .map((item) => ({
+        id: item.id,
+        name: String(item.name || item.id),
+        description: String(item.description || ''),
+        type: item.type === 'remote' ? 'remote' : 'local',
+        default: false,
+        imported: true,
+        requires: Array.isArray(item.requires) ? item.requires : [],
+        secrets: Array.isArray(item.secrets) ? item.secrets : [],
+      })),
+    error: '',
+  };
+}
+
+function mcpPreview(server) {
+  const lines = [
+    `${server.id} (${server.type})`,
+    `${server.type === 'local' ? 'Command' : 'URL'}: ${server.target}`,
+  ];
+  if (server.cwd) {
+    lines.push(`Folder: ${server.cwd}`);
+  }
+  for (const field of server.fields.slice(1)) {
+    const value = field.secret ? (field.set ? 'secret, found' : 'secret, to be set') : field.value;
+    lines.push(`${field.label}: ${value || 'to be set'}`);
+  }
+  return [...lines, ...server.warnings.map((text) => `⚠ ${text}`)].join('\n');
+}
+
 function errorText(error) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -311,6 +354,7 @@ async function mcpRuntimeStates(expected = [], timeoutMs = 12000) {
     for (;;) {
       const { stdout } = await runExec('opencode', ['mcp', 'list'], { timeout: 30000 });
       const states = {};
+      const errors = {};
       for (const line of stdout.split('\n')) {
         const match = line.trim().match(/^\S+\s+([A-Za-z0-9_-]+)\s+([a-z_]+)\b/);
         if (
@@ -318,12 +362,17 @@ async function mcpRuntimeStates(expected = [], timeoutMs = 12000) {
           (/^(connected|disabled|error|failed|pending)$/.test(match[2]) ||
             expected.includes(match[1]))
         ) {
-          states[match[1]] = match[2];
+          // "needs authentication": a remote server that wants a sign-in.
+          states[match[1]] = match[2] === 'needs' ? 'needs_auth' : match[2];
+          const reason = line.match(/\bfailed: (.+)$/);
+          if (reason) {
+            errors[match[1]] = reason[1].trim().slice(0, 300);
+          }
         }
       }
       const settled = expected.every((id) => states[id] && states[id] !== 'pending');
       if (settled || Date.now() >= deadline) {
-        return { states, error: '' };
+        return { states, errors, error: '' };
       }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
@@ -385,6 +434,16 @@ class ShopProvider {
           await this.enableMcp(message.id);
         } else if (message.type === 'disableMcp') {
           await this.disableMcp(message.id);
+        } else if (message.type === 'importMcp') {
+          await this.importMcp();
+        } else if (message.type === 'configureMcp') {
+          await this.configureMcp(message.id);
+        } else if (message.type === 'forgetMcp') {
+          await this.forgetMcp(message.id);
+        } else if (message.type === 'signInMcp') {
+          await this.signInMcp(message.id);
+        } else if (message.type === 'openMcpConfig') {
+          await this.openMcpConfig();
         } else if (message.type === 'setSecret') {
           await this.setSecret(message.id, message.secret);
         } else if (message.type === 'installSkill') {
@@ -559,6 +618,8 @@ class ShopProvider {
           state = 'connected';
         } else if (runtimeState === 'disabled') {
           state = 'disabled';
+        } else if (runtimeState === 'needs_auth') {
+          state = 'needs_auth';
         } else if (runtimeState === 'error' || runtimeState === 'failed') {
           state = 'error';
         } else {
@@ -584,8 +645,10 @@ class ShopProvider {
         disabledReason:
           info && Array.isArray(info.missing) ? info.missing : [],
         requiredSecrets: required,
-        secretActions,
+        // Imported servers have Configure for all of their settings.
+        secretActions: item.imported ? [] : secretActions,
         runtimeError: runtime.error,
+        serverError: (configured && runtime.errors && runtime.errors[item.id]) || '',
         // The card shows Enable/Repair/Disable only when the repo is known.
         repo: true,
       };
@@ -681,6 +744,12 @@ class ShopProvider {
         ...this.catalogs.skills.skills.filter((item) => !importedIds.has(item.id)),
         ...imported.skills,
       ];
+      const importedMcp = readImportedMcp();
+      const bundled = new Set(this.catalogs.mcp.servers.map((item) => item.id));
+      this.catalogs.mcp.servers = [
+        ...this.catalogs.mcp.servers,
+        ...importedMcp.servers.filter((item) => !bundled.has(item.id)),
+      ];
       const [languages, mcp, mechanusModels, proxmox] = await Promise.all([
         Promise.all(
           this.catalogs.languages.languages.map((item) => this.languageStatus(item))
@@ -702,7 +771,11 @@ class ShopProvider {
         data: {
           ...this.catalogs,
           languages: { ...this.catalogs.languages, languages },
-          mcp: { ...this.catalogs.mcp, servers: mcpWithSetup },
+          mcp: {
+            ...this.catalogs.mcp,
+            servers: mcpWithSetup,
+            importError: importedMcp.error,
+          },
           skills: { ...this.catalogs.skills, skills, importError: imported.error },
         },
         repo: findRepo() || null,
@@ -1469,11 +1542,357 @@ class ShopProvider {
     );
   }
 
+  // Runs scripts/mcp_import.py. The input goes through stdin: pasted JSON can
+  // hold tokens, and arguments are visible to other programs and in errors.
+  async runMcpImport(args, input = '') {
+    const root = findRepo();
+    if (!root) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    try {
+      const script = path.join(root, 'scripts', 'mcp_import.py');
+      const { stdout } = await runWithInput('python3', [script, ...args], input, {
+        cwd: root,
+        timeout: 30000,
+      });
+      return stdout;
+    } catch (error) {
+      throw new Error(errorText(error).replace(/^error: /gm, ''));
+    }
+  }
+
+  async importMcp() {
+    const source = await vscode.window.showInputBox({
+      title: 'Import MCP server',
+      prompt:
+        'GitHub repo, "mcpServers" JSON from a README, URL of a remote server, or command (npx, uvx, docker)',
+      placeHolder: 'owner/repo',
+      ignoreFocusOut: true,
+    });
+    if (!source || !source.trim()) {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    const preview = async (args) =>
+      JSON.parse(await this.runMcpImport(['import', '-', '--json', ...args], source));
+    const data = await preview([]);
+    for (const item of data.refused) {
+      this.output.appendLine(`MCP import refused: ${item.id}: ${item.error}`);
+    }
+    if (!data.servers.length) {
+      const reasons = data.refused.slice(0, 3).map((item) => `${item.id}: ${item.error}`);
+      throw new Error(`No MCP server can be imported. ${reasons.join('; ')}`);
+    }
+    // One at a time: each is a program to look at, with its own settings.
+    let server = data.servers[0];
+    if (data.servers.length > 1) {
+      const picked = await vscode.window.showQuickPick(
+        data.servers.map((item) => ({
+          label: item.id,
+          description: item.type,
+          detail: item.target,
+          server: item,
+        })),
+        { title: 'Import MCP server', placeHolder: 'Choose the server', ignoreFocusOut: true }
+      );
+      if (!picked) {
+        this.post({ type: 'actionCancelled' });
+        return;
+      }
+      server = picked.server;
+    }
+    // The key tells apart the variants of one server (npx, docker, remote).
+    const args = ['--select', server.key, '--name', server.id];
+    if (server.taken) {
+      const name = await vscode.window.showInputBox({
+        title: 'Import MCP server',
+        prompt: `"${server.id}" is already there. Choose another name`,
+        value: `${server.id}-2`,
+        ignoreFocusOut: true,
+        validateInput: (value) =>
+          /^[a-z0-9]+(-[a-z0-9]+)*$/.test(value) && value.length <= 40
+            ? undefined
+            : 'Lowercase letters, digits, and hyphens',
+      });
+      if (!name) {
+        this.post({ type: 'actionCancelled' });
+        return;
+      }
+      args[3] = name;
+      server = (await preview(args)).servers[0];
+      if (server.taken) {
+        throw new Error(`"${name}" is already there too.`);
+      }
+    }
+    const answer = await vscode.window.showWarningMessage(
+      `Import the MCP server ${server.id}?`,
+      {
+        modal: true,
+        detail: [
+          mcpPreview(server),
+          server.type === 'local'
+            ? 'It is a program that runs as you: import it only if you trust its author.'
+            : 'The agent sends it data and follows what it returns: import it only if you trust it.',
+        ].join('\n\n'),
+      },
+      'Import and enable',
+      'Import'
+    );
+    if (answer !== 'Import and enable' && answer !== 'Import') {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    const output = await this.runMcpImport(
+      ['import', '-', '--yes', '--expect', server.digest, ...args],
+      source
+    );
+    this.output.appendLine(output.trim());
+    await this.postData();
+    if (answer === 'Import and enable') {
+      await this.enableMcp(server.id);
+      return;
+    }
+    this.post({ type: 'notice', message: `${server.id}: imported. Enable it from its card.` });
+  }
+
+  async mcpFields(id) {
+    return JSON.parse(await this.runMcpImport(['config', id, '--json']));
+  }
+
+  // Asks for one value; returns undefined when the user cancels.
+  async promptMcpField(id, field, hint = '') {
+    const value = await vscode.window.showInputBox({
+      title: `${id}: ${field.label}`,
+      prompt: `Value for ${field.label}${hint}`,
+      value: field.secret ? '' : field.value || '',
+      password: Boolean(field.secret),
+      ignoreFocusOut: true,
+    });
+    if (value === undefined) {
+      return undefined;
+    }
+    if (value.trim()) {
+      await this.runMcpImport(['config', id, '--set', field.key], value);
+    }
+    return value.trim();
+  }
+
+  async configureMcp(id) {
+    const item = this.mcpEntry(id);
+    if (!item) {
+      throw new Error(`unknown MCP server: ${id}`);
+    }
+    if (id === 'filesystem') {
+      return this.configureFolders();
+    }
+    if (id === 'browser') {
+      return this.configureBrowser();
+    }
+    let changed = false;
+    for (;;) {
+      const fields = await this.mcpFields(id);
+      const kind = item.type === 'remote' ? 'header' : 'env';
+      const add = { label: `$(add) Add ${kind === 'env' ? 'a variable' : 'a header'}…`, add: true };
+      const picked = await vscode.window.showQuickPick(
+        [
+          ...fields.map((field) => ({
+            label: field.label,
+            description: field.secret
+              ? field.set
+                ? 'secret, set'
+                : 'secret, not set'
+              : field.value || 'not set',
+            field,
+          })),
+          add,
+        ],
+        {
+          title: `Configure ${item.name}`,
+          placeHolder: changed ? 'Saved. Choose another setting, or Esc to finish' : 'Choose a setting',
+          ignoreFocusOut: true,
+        }
+      );
+      if (!picked) {
+        break;
+      }
+      if (picked.add) {
+        const name = await vscode.window.showInputBox({
+          title: `${id}: new ${kind === 'env' ? 'variable' : 'header'}`,
+          prompt: 'Name',
+          ignoreFocusOut: true,
+        });
+        if (name && name.trim()) {
+          // Hidden: the name does not tell for sure whether the value is a secret.
+          const field = { key: `${kind}:${name.trim()}`, label: name.trim(), secret: true };
+          changed = Boolean(await this.promptMcpField(id, field)) || changed;
+        }
+        continue;
+      }
+      const { field } = picked;
+      if (field.removable) {
+        const remove = 'Remove';
+        const action = await vscode.window.showQuickPick([field.set ? 'Change' : 'Set', remove], {
+          title: `${id}: ${field.label}`,
+          ignoreFocusOut: true,
+        });
+        if (!action) {
+          continue;
+        }
+        if (action === remove) {
+          await this.runMcpImport(['config', id, '--unset', field.key]);
+          changed = true;
+          continue;
+        }
+      }
+      changed = Boolean(await this.promptMcpField(id, field)) || changed;
+    }
+    if (!changed) {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    if (readManagedMcp()[id]) {
+      await this.applyMcp(item);
+      return;
+    }
+    this.post({ type: 'notice', message: `${item.name}: saved. Enable it to use it.` });
+    await this.postData();
+  }
+
+  async configureFolders() {
+    const root = findRepo();
+    const name = 'OPENCODE_MCP_FS_DIRS';
+    const status = (await this.mcpStatus()).find((entry) => entry.id === 'filesystem') || {};
+    let folders = ((status.settings && status.settings.folders) || '').split(':').filter(Boolean);
+    const before = folders.join(':');
+    for (;;) {
+      const add = { label: '$(add) Add folders…', add: true };
+      const picked = await vscode.window.showQuickPick(
+        [...folders.map((folder) => ({ label: folder, description: 'click to remove' })), add],
+        {
+          title: 'Folders the agent can write to',
+          placeHolder: 'The open workspace and /tmp are always included. Esc to finish',
+          ignoreFocusOut: true,
+        }
+      );
+      if (!picked) {
+        break;
+      }
+      if (!picked.add) {
+        folders = folders.filter((folder) => folder !== picked.label);
+        continue;
+      }
+      const chosen = await vscode.window.showOpenDialog({
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: true,
+        defaultUri: vscode.Uri.file(os.homedir()),
+        openLabel: 'Allow writing here',
+      });
+      for (const uri of chosen || []) {
+        if (uri.fsPath.includes(':')) {
+          throw new Error(`folders with ":" in the name are not supported: ${uri.fsPath}`);
+        }
+        if (!folders.includes(uri.fsPath)) {
+          folders.push(uri.fsPath);
+        }
+      }
+    }
+    if (folders.join(':') === before) {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    if (folders.length) {
+      await this.writeSecret(root, name, folders.join(':'));
+    } else {
+      await runExec('python3', [path.join(root, 'scripts', 'secrets.py'), 'unset', name], {
+        cwd: root,
+      });
+    }
+    this.post({
+      type: 'notice',
+      message: 'Filesystem folders saved. Restart the chat server (Srv off, then ↻) to apply them.',
+    });
+    await this.postData();
+  }
+
+  async configureBrowser() {
+    const item = this.mcpEntry('browser');
+    const status = (await this.mcpStatus()).find((entry) => entry.id === 'browser') || {};
+    const current = (status.settings && status.settings.browser) || 'chromium';
+    const picked = await vscode.window.showQuickPick(
+      ['chromium', 'firefox', 'webkit'].map((label) => ({
+        label,
+        description: label === current ? 'current' : '',
+      })),
+      {
+        title: 'Browser',
+        placeHolder: 'Enables the MCP with this browser; Playwright downloads it if missing',
+        ignoreFocusOut: true,
+      }
+    );
+    if (!picked) {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    await this.applyMcp(item, picked.label);
+  }
+
+  async forgetMcp(id) {
+    const item = this.mcpEntry(id);
+    if (!item || !item.imported) {
+      throw new Error(`not an imported MCP server: ${id}`);
+    }
+    const answer = await vscode.window.showWarningMessage(
+      `Forget ${item.name}? Its card, settings, and saved tokens are deleted.`,
+      { modal: true },
+      'Forget'
+    );
+    if (answer !== 'Forget') {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    if (readManagedMcp()[id]) {
+      await this.disableMcp(id);
+    }
+    await this.runMcpImport(['forget', id]);
+    this.post({ type: 'notice', message: `${item.name}: forgotten.` });
+    await this.postData();
+  }
+
+  async signInMcp(id) {
+    if (!this.mcpEntry(id)) {
+      throw new Error(`unknown MCP server: ${id}`);
+    }
+    const terminal = vscode.window.createTerminal({ name: `Sign in: ${id}` });
+    terminal.show();
+    terminal.sendText(`opencode mcp auth ${id}`);
+    this.post({
+      type: 'notice',
+      message: 'Finish the sign-in from the terminal, then press ↻ here.',
+    });
+  }
+
+  async openMcpConfig() {
+    const file = path.join(os.homedir(), '.config', 'opencode', 'opencode.jsonc');
+    await vscode.window.showTextDocument(vscode.Uri.file(file));
+    this.post({ type: 'actionCancelled' });
+  }
+
   async enableMcp(id) {
     const root = findRepo();
     const item = this.mcpEntry(id);
     if (!root || !item) {
       throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    if (item.imported) {
+      for (const field of (await this.mcpFields(id)).filter((entry) => !entry.set)) {
+        const hint = ' (empty to fill it in later)';
+        if ((await this.promptMcpField(id, field, hint)) === undefined) {
+          break;
+        }
+      }
+      await this.applyMcp(item);
+      return;
     }
     const status = (await this.mcpStatus()).find((entry) => entry.id === id) || item;
     for (const secret of status.requiredSecrets || []) {
@@ -1489,17 +1908,31 @@ class ShopProvider {
         await this.writeSecret(root, secret, value);
       }
     }
+    // Repair keeps the browser chosen in Configure.
+    await this.applyMcp(item, (status.settings && status.settings.browser) || '');
+  }
+
+  // Writes the server to opencode.jsonc, with its prerequisites.
+  async applyMcp(item, browser = '') {
+    const root = findRepo();
     const script = path.join(root, 'install.sh');
     const { stdout, stderr } = await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
-        title: `open-coDEV: enabling ${item.name}`,
+        title: `open-coDEV: applying ${item.name}`,
         cancellable: false,
       },
       () =>
         runExec(
           'bash',
-          [script, '--mcp-only', '--with-mcp', id, '--non-interactive'],
+          [
+            script,
+            '--mcp-only',
+            '--with-mcp',
+            item.id,
+            '--non-interactive',
+            ...(browser ? ['--browser', browser] : []),
+          ],
           { cwd: root, timeout: 15 * 60 * 1000 }
         )
     );

@@ -45,6 +45,27 @@ config. The wrappers load `secrets.env`, so a token is not duplicated in
 
 Disable servers you do not need with `ocmcp off` or `/mcps`.
 
+## Imported MCP servers
+
+A local MCP server is a program that runs as you, with your files and network. A
+remote one receives what the agent sends and returns text the agent reads. The
+checks below help you see what you import; they are not a sandbox.
+
+- Nothing runs before you confirm. The dialog shows the whole command or URL, and
+  the import stops if the source changed after that.
+- Warnings cover shell scripts, downloads, packages without a fixed version,
+  Docker with wide access or host folders, and variables such as `NODE_OPTIONS`.
+  No warning does not mean safe.
+- `sudo`, plain `http://` to other computers, credentials in a URL, and hidden or
+  control characters are refused.
+- A source cannot refer to your secrets or files: OpenCode's `{env:...}` and
+  `{file:...}` are refused in commands and URLs, and ignored as values.
+- Tokens go to `secrets.env` under a name of that server (`MCP_<ID>__<NAME>`),
+  never to `opencode.jsonc`, `mcp.user.json`, the webview, or the Output panel.
+- `mcp/bin/run.sh` starts local imports with only their own secrets, instead of all
+  those in `secrets.env`. It prevents handing them over by accident; a malicious
+  program can still read your files.
+
 ## Imported skills
 
 A skill is a set of instructions that your agent follows. Importing one from the

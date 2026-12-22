@@ -95,6 +95,7 @@ open-coDEV/
 │   ├── merge_settings.py       # deep settings merge
 │   ├── install_skills.py       # pinned skill installer
 │   ├── install_mcp.py          # MCP config/manifest manager
+│   ├── mcp_import.py           # import and settings of MCP servers chosen by the user
 │   ├── install_deps.py         # Node/kubectl/Playwright installer
 │   ├── deps.py                 # ocdeps status/check/update/audit
 │   ├── ocdeps                  # dependency command wrapper

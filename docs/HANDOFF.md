@@ -106,6 +106,13 @@ contenuti anonimizzati per la pubblicazione).
   sorgenti GitHub/git/cartella locale, anteprima e conferma, elenco in
   `~/.config/opencode/skills.user.json` unito al catalogo in lettura (anche dallo
   Shop, in `extension.js`). Test: `scripts/test_skill_import.py`.
+- `scripts/mcp_import.py`: `import`/`config`/`forget` di server MCP scelti
+  dall'utente (README GitHub, JSON, URL, comando); elenco in
+  `~/.config/opencode/mcp.user.json`, unito al catalogo da `install_mcp.py` e
+  dallo Shop. I segreti stanno in `secrets.env` come `MCP_<ID>__<NOME>`; nel file
+  utente sono `{secret:NOME}`, tradotti in `{env:NOME}` per i server remoti.
+  `mcp/bin/run.sh` avvia quelli locali passando solo i loro segreti (OpenCode
+  passa a ogni MCP tutto il proprio ambiente). Test: `scripts/test_mcp_import.py`.
 - `scripts/new-project.sh`: C, Python, Rust, Go e Bash.
   - Python: `uv init --author-from none --no-workspace`,
     `uv add --dev pytest ruff basedpyright debugpy`, `uv sync`,

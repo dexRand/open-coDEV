@@ -25,6 +25,7 @@ fs.writeFileSync(
   path.join(home, ".local", "bin", "opencode"),
   `#!/bin/sh
 [ "$1 $2" = "mcp list" ] || exit 0
+[ -f '${home}/mcp-list' ] && exec cat '${home}/mcp-list'
 echo x >> '${counter}'
 case "$(wc -l < '${counter}' | tr -d ' ')" in
   1) echo "No MCP servers configured" ;;
@@ -38,7 +39,15 @@ const mcpCalls = () =>
   fs.existsSync(counter) ? fs.readFileSync(counter, "utf8").split("\n").length - 1 : 0;
 
 // Answers for the dialogs; each test sets what it needs.
-const ui = { input: undefined, pick: () => undefined, answer: () => undefined, dialogs: [] };
+const ui = {
+  input: undefined, // one answer, or a list with one answer per question
+  pick: () => undefined,
+  answer: () => undefined,
+  folders: undefined,
+  dialogs: [],
+  asked: [],
+  terminal: [],
+};
 
 let provider;
 const installed = new Set();
@@ -59,7 +68,12 @@ const vscode = {
       ui.dialogs.push({ message, detail: (options && options.detail) || "", buttons });
       return ui.answer(buttons);
     },
-    showInputBox: async () => ui.input,
+    showInputBox: async (options) => {
+      ui.asked.push(options);
+      return Array.isArray(ui.input) ? ui.input.shift() : ui.input;
+    },
+    showOpenDialog: async () => ui.folders,
+    createTerminal: () => ({ show() {}, sendText: (text) => ui.terminal.push(text) }),
     showQuickPick: async (items) => ui.pick(items),
     showErrorMessage: async () => undefined,
     withProgress: async (_options, fn) => fn({ report() {} }),
@@ -92,8 +106,8 @@ async function cards() {
   return data.data;
 }
 
-// Renders media/shop.js with a tiny DOM and returns what the Skills tab shows.
-function renderSkills(data, repo) {
+// Renders media/shop.js with a tiny DOM and returns what a tab shows.
+function renderTab(data, repo, tab) {
   class Node {
     constructor(tag) {
       Object.assign(this, { tag, children: [], dataset: {}, listeners: {}, textContent: "" });
@@ -129,8 +143,142 @@ function renderSkills(data, repo) {
     postMessage() {},
   }));
   listeners.message({ data: { type: "data", data, repo } });
-  nodes.tabs.listeners.click({ target: { closest: () => ({ dataset: { tab: "skills" } }) } });
+  nodes.tabs.listeners.click({ target: { closest: () => ({ dataset: { tab } }) } });
   return nodes.content.all();
+}
+
+async function testMcpImport() {
+  const config = path.join(home, ".config", "opencode");
+  const read = (name) => {
+    const file = path.join(config, name);
+    return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  };
+  const servers = () => JSON.parse(read("opencode.jsonc")).mcp.servers;
+  const listed = (text) => fs.writeFileSync(path.join(home, "mcp-list"), text);
+  const find = async (id) => (await cards()).mcp.servers.find((item) => item.id === id);
+  const labels = async (id) => {
+    const card = renderTab(await cards(), root, "mcp").find(
+      (node) => node.tag === "article" && node.all().some((item) => item.textContent === id)
+    );
+    return card.all().map((node) => node.textContent);
+  };
+  const logged = [];
+  provider.output.appendLine = (text) => logged.push(text);
+  const tool = path.join(home, ".local", "bin", "acme-tool");
+  fs.writeFileSync(tool, "#!/bin/sh\n", { mode: 0o755 });
+  // A managed server missing from the list would make every refresh wait.
+  fs.rmSync(path.join(config, "mcp-managed.json"));
+  const total = (await cards()).mcp.servers.length;
+  const source = JSON.stringify({
+    mcpServers: {
+      acme: { command: "acme-tool", args: ["--fast"], env: { ACME_TOKEN: "", ACME_KEY: "tok-1" } },
+      other: { url: "https://mcp.other.example/mcp" },
+    },
+  });
+
+  // Cancelled at the confirmation: the whole command was shown, nothing written.
+  ui.input = source;
+  ui.pick = (items) => items.find((item) => item.label === "acme");
+  ui.answer = () => undefined;
+  ui.dialogs = [];
+  await provider.importMcp();
+  for (const part of ["acme-tool --fast", "with your permissions", "ACME_TOKEN: secret, to be set"]) {
+    assert.ok(ui.dialogs[0].detail.includes(part), `preview shows ${part}`);
+  }
+  assert.ok(!ui.dialogs[0].detail.includes("tok-1"), "no token in the preview");
+  assert.strictEqual(read("mcp.user.json") + read("secrets.env"), "");
+
+  // Import and enable: asks for the missing token, hidden, then writes the config.
+  listed("✓ acme  connected\n");
+  ui.input = [source, "tok-2"];
+  ui.asked = [];
+  ui.answer = (buttons) => buttons[0];
+  await provider.importMcp();
+  assert.deepStrictEqual(ui.asked.map((item) => Boolean(item.password)), [false, true]);
+  let card = await find("acme");
+  assert.strictEqual((await cards()).mcp.servers.length, total + 1);
+  assert.strictEqual(card.state, "connected");
+  assert.deepStrictEqual(card.missing, []);
+  assert.ok(!servers().acme.disabled);
+  assert.ok(servers().acme.command.includes("ACME_TOKEN=MCP_ACME__ACME_TOKEN"));
+  let shown = await labels("acme");
+  for (const label of ["imported", "Connected", "Configure", "Disable", "Forget"]) {
+    assert.ok(shown.includes(label), `card shows ${label}`);
+  }
+  assert.match(read("secrets.env"), /tok-1[^]*tok-2/);
+
+  // Configure: change the command, add a variable, then Esc; the config follows.
+  const steps = ["Command", "$(add) Add a variable…", undefined];
+  ui.pick = (items) => {
+    const label = steps.shift();
+    return label && items.find((item) => item.label === label);
+  };
+  ui.input = ["acme-tool --slow", "REGION", "eu"];
+  await provider.configureMcp("acme");
+  assert.strictEqual(servers().acme.command.pop(), "--slow");
+  assert.deepStrictEqual(servers().acme.environment, { REGION: "eu" });
+  // Removing a token deletes it.
+  const removal = ["ACME_KEY", "Remove", undefined];
+  ui.pick = (items) => {
+    const label = removal.shift();
+    return label && items.find((item) => (item.label || item) === label);
+  };
+  await provider.configureMcp("acme");
+  assert.ok(!read("secrets.env").includes("tok-1"));
+
+  // A failure and a sign-in request reach the card.
+  listed("✗ acme  failed: spawn ENOENT\n");
+  shown = await labels("acme");
+  assert.ok(shown.includes("Error") && shown.some((text) => text.includes("spawn ENOENT")));
+  listed("⚠ acme  needs authentication\n");
+  shown = await labels("acme");
+  assert.ok(shown.includes("Sign-in needed") && shown.includes("Sign in"));
+  await provider.signInMcp("acme");
+  assert.deepStrictEqual(ui.terminal, ["opencode mcp auth acme"]);
+
+  // The same name again needs another one; import only.
+  ui.pick = (items) => items.find((item) => item.label === "acme");
+  ui.input = [source, "acme-two"];
+  ui.answer = () => "Import";
+  await provider.importMcp();
+  assert.strictEqual((await find("acme-two")).state, "available");
+  assert.ok(!servers()["acme-two"]);
+
+  // Forget removes the card, the config, and only its own secrets.
+  ui.answer = () => "Forget";
+  await provider.forgetMcp("acme");
+  assert.strictEqual(await find("acme"), undefined);
+  assert.ok(!servers().acme);
+  assert.ok(!read("secrets.env").includes("MCP_ACME__"));
+  assert.ok(read("secrets.env").includes("MCP_ACME_TWO__"));
+  await provider.forgetMcp("acme-two");
+
+  // Settings of the bundled servers.
+  const folder = path.join(home, "my docs");
+  fs.mkdirSync(folder);
+  ui.folders = [{ fsPath: folder }];
+  const adds = [true, false];
+  ui.pick = (items) => (adds.shift() ? items.find((item) => item.add) : undefined);
+  await provider.configureMcp("filesystem");
+  assert.strictEqual((await find("filesystem")).settings.folders, folder);
+  const drops = [folder];
+  ui.pick = (items) => items.find((item) => item.label === drops[0] && drops.shift());
+  await provider.configureMcp("filesystem");
+  assert.strictEqual((await find("filesystem")).settings.folders, "");
+  assert.strictEqual((await find("browser")).settings.browser, "chromium");
+  assert.ok((await labels("Browser")).includes("Configure"));
+
+  // Refusals are clear and tokens never reach the log.
+  ui.input = '{"mcpServers": {"x": {"command": "npx", "args": ["{env:HOME}"], "env": {"K": "tok-3"}}}}';
+  await assert.rejects(provider.importMcp(), /cannot read your secrets or files/);
+  assert.ok(!/tok-\d/.test(logged.join("\n")), "no token in the output");
+  fs.writeFileSync(path.join(config, "mcp.user.json"), "{broken");
+  const data = await cards();
+  assert.strictEqual(data.mcp.servers.length, total);
+  assert.ok(data.mcp.importError);
+  fs.rmSync(path.join(config, "mcp.user.json"));
+  fs.rmSync(path.join(home, "mcp-list"));
+  Object.assign(ui, { input: undefined, pick: () => undefined, answer: () => undefined, dialogs: [] });
 }
 
 async function testImports() {
@@ -194,7 +342,7 @@ async function testImports() {
   assert.strictEqual(card.commit, first);
   assert.ok(!fs.existsSync(path.join(config, "skills", "one", "scripts")));
 
-  const nodes = renderSkills(await cards(), root);
+  const nodes = renderTab(await cards(), root, "skills");
   const view = nodes.find(
     (node) => node.tag === "article" && node.all().some((item) => item.textContent === "one")
   );
@@ -315,6 +463,7 @@ async function main() {
   assert.ok(!fs.existsSync(path.join(windows, "snippets", "markdown.json")));
   delete vscode.env.remoteName;
 
+  await testMcpImport();
   await testImports();
 
   console.log("    shop extension cards OK");

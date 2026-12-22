@@ -67,6 +67,7 @@ function statusBadge(item, tab) {
       available: 'Available',
       configured: 'Configured',
       error: 'Error',
+      needs_auth: 'Sign-in needed',
     };
     const state = item.state || 'available';
     return element('span', `status ${state}`, labels[state] || state);
@@ -117,6 +118,9 @@ function card(item, tab) {
       badges.appendChild(badge('template'));
     }
   } else if (tab === 'mcp') {
+    if (item.imported) {
+      badges.appendChild(badge('imported', true));
+    }
     badges.appendChild(badge(item.type || 'local'));
     for (const requirement of (item.requires || []).slice(0, 3)) {
       badges.appendChild(badge(requirement));
@@ -174,6 +178,15 @@ function card(item, tab) {
           ? `Proxmox config: ${item.setup.host} · ${item.setup.user}`
           : `Proxmox config missing: ${(item.setup.missing || []).join(', ')}`
       );
+    }
+    if (item.settings && item.settings.browser) {
+      meta.push(`Browser: ${item.settings.browser}`);
+    }
+    if (item.settings && item.settings.folders) {
+      meta.push(`Extra folders: ${item.settings.folders.split(':').join(', ')}`);
+    }
+    if (item.serverError) {
+      meta.push(`Failed: ${item.serverError}`);
     }
     if (item.runtimeError) {
       meta.push(`Status unavailable: ${item.runtimeError}`);
@@ -259,7 +272,9 @@ function card(item, tab) {
         actionButton(busy ? 'Working...' : 'Enable', 'enableMcp', item.id, true, busy)
       );
     } else {
-      if (item.state !== 'connected') {
+      if (item.state === 'needs_auth') {
+        actions.appendChild(actionButton('Sign in', 'signInMcp', item.id, true, busy));
+      } else if (item.state !== 'connected') {
         actions.appendChild(
           actionButton(busy ? 'Working...' : 'Repair', 'enableMcp', item.id, true, busy)
         );
@@ -272,6 +287,12 @@ function card(item, tab) {
           secret: secret.name,
         })
       );
+    }
+    if (item.imported || item.settings) {
+      actions.appendChild(actionButton('Configure', 'configureMcp', item.id, false, busy));
+    }
+    if (item.imported) {
+      actions.appendChild(actionButton('Forget', 'forgetMcp', item.id, false, busy));
     }
     if (item.id === 'proxmox') {
       actions.appendChild(
@@ -343,13 +364,20 @@ function noticeBox() {
 }
 
 // Above the cards, so it is there also when the filter matches nothing.
-function importBar() {
+function importBar(tab) {
   const box = element('div', 'import-bar');
-  const busy = Boolean(state.busy && state.busy.action === 'importSkill');
-  box.appendChild(
-    actionButton(busy ? 'Working...' : 'Import skill…', 'importSkill', '', false, busy)
-  );
-  box.appendChild(element('span', 'meta', 'From a GitHub repo, a git URL, or a local folder.'));
+  const action = tab === 'mcp' ? 'importMcp' : 'importSkill';
+  const label = tab === 'mcp' ? 'Import MCP…' : 'Import skill…';
+  const busy = Boolean(state.busy && state.busy.action === action);
+  box.appendChild(actionButton(busy ? 'Working...' : label, action, '', false, busy));
+  if (tab === 'mcp') {
+    box.appendChild(actionButton('Open config', 'openMcpConfig', '', false, false));
+  }
+  const hint =
+    tab === 'mcp'
+      ? 'From a GitHub repo, the JSON of a README, a URL, or a command.'
+      : 'From a GitHub repo, a git URL, or a local folder.';
+  box.appendChild(element('span', 'meta', hint));
   return box;
 }
 
@@ -391,11 +419,13 @@ function render() {
     return;
   }
 
-  if (state.tab === 'skills' && state.repo) {
-    content.appendChild(importBar());
-    if (state.data.skills.importError) {
+  if ((state.tab === 'skills' || state.tab === 'mcp') && state.repo) {
+    content.appendChild(importBar(state.tab));
+    const { importError } = state.data[state.tab];
+    if (importError) {
+      const what = state.tab === 'mcp' ? 'MCP servers' : 'skills';
       content.appendChild(
-        element('div', 'notice error', `Imported skills not shown: ${state.data.skills.importError}`)
+        element('div', 'notice error', `Imported ${what} not shown: ${importError}`)
       );
     }
   }
@@ -453,6 +483,11 @@ content.addEventListener('click', (event) => {
     create: 'createProject',
     enableMcp: 'enableMcp',
     disableMcp: 'disableMcp',
+    importMcp: 'importMcp',
+    configureMcp: 'configureMcp',
+    forgetMcp: 'forgetMcp',
+    signInMcp: 'signInMcp',
+    openMcpConfig: 'openMcpConfig',
     setSecret: 'setSecret',
     installSkill: 'installSkill',
     removeSkill: 'removeSkill',

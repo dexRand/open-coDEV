@@ -28,6 +28,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `~/.config/opencode/skills.user.json`; `--uninstall` keeps it, `--purge`
   deletes it.
 
+- Import MCP servers: **Import MCP…** in Shop → MCP, or `scripts/mcp_import.py`.
+  From a GitHub repository (its README), the JSON of a README, a URL, a command, or
+  a file. Shows the whole command and the warnings first; tokens go to
+  `secrets.env`, and a local server gets only its own. See `docs/SHOP.md`.
+- MCP settings in the Shop: **Configure** edits command, URL, variables, headers,
+  and tokens of imported servers, the folders of Filesystem, and the browser of
+  Browser. **Sign in** for remote servers that need it, **Open config**, and the
+  reason when a server fails to start.
+
 ### Changed
 
 - WSL: the `open-coDEV` shortcut can be pinned to the Windows taskbar (it now points
@@ -42,6 +51,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Shop in a WSL window of VSCodium for Windows: language packs wrote settings and
   snippets to the WSL server folder, which the editor does not read. They now go to
   the Windows profile. For packs installed from the Shop with v0.4.0, press Repair.
+- Shop: Repair on the Browser MCP no longer switches it back to Chromium.
 
 ## [0.4.0] - 2026-12-22
 

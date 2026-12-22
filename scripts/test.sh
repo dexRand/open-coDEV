@@ -716,6 +716,13 @@ python3 scripts/test_skill_import.py 2>"$TMP_HOME/skill-import.log" || {
 }
 echo "    skill import OK"
 
+echo "==> MCP import"
+python3 scripts/test_mcp_import.py 2>"$TMP_HOME/mcp-import.log" || {
+  cat "$TMP_HOME/mcp-import.log"
+  exit 1
+}
+echo "    MCP import OK"
+
 echo "==> search-skills setup"
 SETUP_HOME="$TMP_HOME/search-setup"
 printf '{"exa":"exa_test_value","tavily":"tavily_test_value","grok":"grok_test_value","mineru":"mineru_test_value"}' |
@@ -951,6 +958,7 @@ JSON
 printf 'SECRET=1\n' > "$UN_HOME/.config/opencode/secrets.env"
 chmod 600 "$UN_HOME/.config/opencode/secrets.env"
 printf '{"skills": []}\n' > "$UN_HOME/.config/opencode/skills.user.json"
+printf '{"servers": []}\n' > "$UN_HOME/.config/opencode/mcp.user.json"
 touch "$UN_HOME/.config/opencode/bin/ocdoctor" \
   "$UN_HOME/.config/opencode/mcp/github.sh" \
   "$UN_HOME/.config/opencode/commands/permissions.md" \
@@ -982,6 +990,7 @@ grep -q '# user line' "$UN_HOME/.bashrc"
 grep -q '# after line' "$UN_HOME/.bashrc"
 [[ -f "$UN_HOME/.config/opencode/secrets.env" ]]
 [[ -f "$UN_HOME/.config/opencode/skills.user.json" ]]
+[[ -f "$UN_HOME/.config/opencode/mcp.user.json" ]]
 [[ -d "$UN_HOME/.local/share/open-codev" ]]
 [[ ! -e "$UN_HOME/.local/share/open-codev/wsl-launcher" ]]
 [[ ! -e "$UN_HOME/.config/opencode/mcp" ]]
@@ -1006,6 +1015,7 @@ PY
 HOME="$UN_HOME" EDITOR_CLI=code-does-not-exist ./install.sh --uninstall --purge >/dev/null
 [[ ! -e "$UN_HOME/.config/opencode/secrets.env" ]]
 [[ ! -e "$UN_HOME/.config/opencode/skills.user.json" ]]
+[[ ! -e "$UN_HOME/.config/opencode/mcp.user.json" ]]
 [[ ! -e "$UN_HOME/.local/share/open-codev" ]]
 
 echo "==> WSL launcher"

@@ -20,6 +20,7 @@ It does not fork the editor and does not embed an AI runtime in the webview.
 | `local-extension/opencode-python-debug` | `open-codev-python` debug adapter using the project's `.venv` |
 | `local-extension/open-codev-shop` | catalog webview for languages, MCPs, and skills |
 | `scripts/install_skills.py` + `scripts/skill_import.py` | pinned catalog skills; import and update of skills from the user's sources |
+| `scripts/mcp_import.py` + `mcp/bin/run.sh` | import and settings of MCP servers from the user's sources; start them with only their own secrets |
 | `mcp/catalog.json` + `scripts/install_mcp.py` | MCP catalog, config merge, `disabled` state, wrappers |
 | `scripts/install_deps.py` | user-space Node/kubectl/Playwright installer with SHA256 |
 | `scripts/deps.py` / `ocdeps` | dependency status, check, update, OSV audit |
