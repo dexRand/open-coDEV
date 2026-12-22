@@ -272,6 +272,18 @@ input:focus-visible {
   cursor: default;
 }
 
+.import-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.import-bar .meta {
+  margin-top: 0;
+}
+
 .notice {
   display: flex;
   align-items: flex-start;

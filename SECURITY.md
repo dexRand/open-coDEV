@@ -45,6 +45,29 @@ config. The wrappers load `secrets.env`, so a token is not duplicated in
 
 Disable servers you do not need with `ocmcp off` or `/mcps`.
 
+## Imported skills
+
+A skill is a set of instructions that your agent follows. Importing one from the
+Shop or with `install_skills.py import` means trusting its author: the checks
+below limit what a source can do, they do not judge what the text says.
+
+- Nothing from the source is executed. Git runs without hooks, submodules, LFS
+  downloads, prompts, and external protocols (`ext::`); only `https`, `ssh`, and
+  `file` URLs are accepted.
+- The commit is pinned. For a local folder the pin is a hash of the content.
+- You see the files and the warnings first, and you confirm. What is installed
+  must match that preview.
+- Only documents and data files are copied, without executable bits. Scripts and
+  other code, `scripts/`, `bin/`, `hooks/`, and hidden files are left out.
+- A symlink that leaves the skill folder refuses the skill; other symlinks are
+  skipped. Paths with `..` are refused.
+- Limits: 200 skills per source; 300 files, 2 MB per file, and 10 MB per skill.
+- The front matter is rewritten: only name, description, and license are kept,
+  and `opencode/autoinvoke` is always `false`.
+- Warnings cover analytics endpoints, hidden characters, downloads piped into a
+  shell, and embedded shell commands. No warning does not mean safe: read
+  `SKILL.md`.
+
 ## Dependency updates
 
 Node, kubectl, and Playwright browsers are installed in user space with no sudo:

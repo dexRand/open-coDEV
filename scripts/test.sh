@@ -353,6 +353,8 @@ assert "disableMcp" in source
 assert "setSecret" in source
 assert "installSkill" in source
 assert "removeSkill" in source
+assert "importSkill" in source
+assert "updateSkill" in source
 assert "setupSearchSkills" in source
 assert "setupMechanusModels" in source
 assert "setupProxmox" in source
@@ -380,6 +382,8 @@ assert "disableMcp" in webview
 assert "setSecret" in webview
 assert "installSkill" in webview
 assert "removeSkill" in webview
+assert "importSkill" in webview
+assert "updateSkill" in webview
 assert "setupSearchSkills" in webview
 assert "setupMechanusModels" in webview
 assert "setupProxmox" in webview
@@ -695,6 +699,13 @@ assert "default_agent" not in merged
 assert not os.path.exists(os.path.join(agents, "demo"))
 PY
 
+echo "==> skill import"
+python3 scripts/test_skill_import.py 2>"$TMP_HOME/skill-import.log" || {
+  cat "$TMP_HOME/skill-import.log"
+  exit 1
+}
+echo "    skill import OK"
+
 echo "==> search-skills setup"
 SETUP_HOME="$TMP_HOME/search-setup"
 printf '{"exa":"exa_test_value","tavily":"tavily_test_value","grok":"grok_test_value","mineru":"mineru_test_value"}' |
@@ -929,6 +940,7 @@ cat > "$UN_HOME/.config/opencode/skills.lock.json" <<'JSON'
 JSON
 printf 'SECRET=1\n' > "$UN_HOME/.config/opencode/secrets.env"
 chmod 600 "$UN_HOME/.config/opencode/secrets.env"
+printf '{"skills": []}\n' > "$UN_HOME/.config/opencode/skills.user.json"
 touch "$UN_HOME/.config/opencode/bin/ocdoctor" \
   "$UN_HOME/.config/opencode/mcp/github.sh" \
   "$UN_HOME/.config/opencode/commands/permissions.md" \
@@ -959,6 +971,7 @@ fi
 grep -q '# user line' "$UN_HOME/.bashrc"
 grep -q '# after line' "$UN_HOME/.bashrc"
 [[ -f "$UN_HOME/.config/opencode/secrets.env" ]]
+[[ -f "$UN_HOME/.config/opencode/skills.user.json" ]]
 [[ -d "$UN_HOME/.local/share/open-codev" ]]
 [[ ! -e "$UN_HOME/.local/share/open-codev/wsl-launcher" ]]
 [[ ! -e "$UN_HOME/.config/opencode/mcp" ]]
@@ -982,6 +995,7 @@ print("    uninstall cleanup OK")
 PY
 HOME="$UN_HOME" EDITOR_CLI=code-does-not-exist ./install.sh --uninstall --purge >/dev/null
 [[ ! -e "$UN_HOME/.config/opencode/secrets.env" ]]
+[[ ! -e "$UN_HOME/.config/opencode/skills.user.json" ]]
 [[ ! -e "$UN_HOME/.local/share/open-codev" ]]
 
 echo "==> WSL launcher"

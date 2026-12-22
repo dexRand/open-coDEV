@@ -34,7 +34,8 @@ open-coDEV installa lo stesso stack di sviluppo su ogni macchina:
   `./install.sh --with-lang rust,go,bash,markdown`; vedi [Languages](docs/LANGUAGES.md).
 - **OpenCode** nella sidebar destra, con la web UI ufficiale e la stessa config
   della CLI.
-- **Skill curate**, nessun MCP attivo di default, MCP on/off a runtime.
+- **Skill curate**, più quelle che [importi](docs/SHOP.md#import-a-skill) da
+  qualsiasi repository o cartella; nessun MCP attivo di default, MCP on/off a runtime.
 - **Segreti in `secrets.env` (600)** e guardrail per l'agente; vedi [Privacy](docs/PRIVACY.md).
 - **Dipendenze user-space** per gli MCP (Node/kubectl/Playwright) con checksum e
   aggiornamenti via `ocdeps`.

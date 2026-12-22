@@ -33,6 +33,11 @@ Markdown and reference files only:
 - no executable payloads: `scripts/`/`bin/`/`hooks/` excluded, `x` bit removed
 - `impeccable` ships guidelines only, not its binary engine
 
+Skills you import follow the same rules. **Import** and **Update** contact only
+the git host you typed, with your git credentials if the repository needs them.
+The source address is saved in `~/.config/opencode/skills.user.json`; a URL that
+contains a token is refused. A local folder never leaves the machine.
+
 ## MCP
 
 MCPs are off by default. When enabled:

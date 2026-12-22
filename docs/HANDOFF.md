@@ -102,6 +102,10 @@ contenuti anonimizzati per la pubblicazione).
 - `scripts/merge_settings.py`: deep merge base + pack + settings utente.
 - `scripts/install_skills.py`: clone sparse, commit pinnati, copia sicura,
   autoinvoke off, audit endpoint, lock.
+- `scripts/skill_import.py`: comandi `import` e `update` di `install_skills.py`;
+  sorgenti GitHub/git/cartella locale, anteprima e conferma, elenco in
+  `~/.config/opencode/skills.user.json` unito al catalogo in lettura (anche dallo
+  Shop, in `extension.js`). Test: `scripts/test_skill_import.py`.
 - `scripts/new-project.sh`: C, Python, Rust, Go e Bash.
   - Python: `uv init --author-from none --no-workspace`,
     `uv add --dev pytest ruff basedpyright debugpy`, `uv sync`,
