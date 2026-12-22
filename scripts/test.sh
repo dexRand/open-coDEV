@@ -39,6 +39,15 @@ else
   echo "    fish not installed, skipping"
 fi
 
+echo "==> executable bits"
+# ruff checks this too (EXE001), but not on WSL.
+for file in install.sh scripts/* mcp/bin/*; do
+  if [[ -f "$file" && ! -x "$file" && "$(head -c 2 "$file")" == "#!" ]]; then
+    echo "    not executable: $file (chmod +x)"
+    exit 1
+  fi
+done
+
 echo "==> shellcheck"
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck -x install.sh scripts/new-project.sh scripts/test.sh scripts/mcp-toggle.sh scripts/ocdeps scripts/ocsecrets scripts/ocdoctor scripts/ocsmoke scripts/ocupdate mcp/bin/*.sh
