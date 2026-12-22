@@ -59,7 +59,13 @@ contain a feature set; patch releases contain fixes and documentation updates.
 
 ## Current release
 
+- **v0.4.0** (2026-12-22) — WSL support on Windows (launcher, VSCodium for
+  Windows with Open Remote - WSL, interop repair), per-server MCP switches in
+  the chat, OpenCode 2 check and 2.6 compatibility, dark theme by default, and
+  Shop, Node, and MCP status fixes.
+
+## Previous releases
+
 - **v0.3.0** (2026-12-16) — Shop (catalogs, webview, Languages/MCP/Skills),
   MCP smoke tests, browser wrapper fix, `ocupdate`, `--with-system-deps`,
   backup retention, `ocdoctor`, uninstall, and WSL launcher generation.
-  Follow-up (`Unreleased`): CI Debian/Fedora matrix.

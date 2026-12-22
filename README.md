@@ -116,7 +116,7 @@ checklist is in **[Install](docs/INSTALL.md)**.
 
 Phase 1 (languages, skills, shell/secrets, Python debugger), Phase 2 (MCP,
 runtime toggle, dependency management), MCP smoke tests, the open-coDEV Shop
-(catalogs, Languages/MCP/Skills actions), self-update, and the `v0.3.0`
+(catalogs, Languages/MCP/Skills actions), self-update, and the `v0.4.0`
 release are implemented. See [Roadmap](docs/ROADMAP.md).
 
 ## License

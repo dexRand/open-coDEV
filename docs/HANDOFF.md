@@ -1,7 +1,7 @@
 # HANDOFF — stato del progetto open-coDEV
 
 Questo file serve a ripartire dopo un compact. Leggilo prima di toccare codice.
-Ultimo aggiornamento: **2026-12-16** (fasi 1–3 completate; release v0.3.0;
+Ultimo aggiornamento: **2026-12-22** (fasi 1–3 completate; release v0.4.0;
 contenuti anonimizzati per la pubblicazione).
 
 ## Dove siamo
@@ -314,7 +314,7 @@ Il lavoro residuo è tracciato su GitHub. Chiuse: **#1** (epic Shop),
 
 - **#13** Kubernetes, bloccata finché non esiste un nodo/kubeconfig.
 
-Release corrente: **v0.3.0** (2026-12-16), vedi `docs/RELEASE.md`.
+Release corrente: **v0.4.0** (2026-12-22), vedi `docs/RELEASE.md`.
 - WSL/Windows: launcher installabile da WSL; vedi sezione Windows/WSL.
 
 ## Come ripartire

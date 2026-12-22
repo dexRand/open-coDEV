@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
 ### Added
 
 - README (EN/IT): Windows (WSL) quick start.
@@ -65,7 +67,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   with different DPI.
 - Chat `⧉` button: on OpenCode 2.6+ it opens the web UI in the system browser
   (`vscode.env.openExternal`), since Simple Browser is a webview too.
-
 - Chat web UI compatibility: OpenCode 2.6's full web UI can segfault the
   `DedicatedWorker` inside the VS Code/Electron webview and freeze the window.
   The extension default is now `native` for new setups; to keep the full web UI
@@ -89,7 +90,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   passed with `--cd` instead of shell quoting, editor started from an
   interactive login shell so `PATH` matches a terminal; new
   `uninstall-shortcut.ps1`.
-
 - CI now runs a container matrix for Debian (`debian:bookworm`) and Fedora
   (`fedora:latest`) in addition to Ubuntu.
 
@@ -118,7 +118,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The web chat follows the editor theme: the iframe gets `color-scheme`
   from VS Code's `vscode-dark`/`vscode-light` body class, so the OpenCode web
   UI is no longer white under WSLg (where the OS reports a light scheme).
-
 - The installer checks the OpenCode version: with 1.x it stops before writing
   anything (OpenCode 1 rejects the V2 permissions in `opencode.jsonc`) and,
   after confirmation, upgrades through `https://opencode.ai/v2/install`,
