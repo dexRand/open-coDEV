@@ -113,6 +113,7 @@ Rules:
 - install path `~/.config/opencode/skills/<name>/`
 - pinned commits in `skills/catalog.json`
 - lock in `~/.config/opencode/skills.lock.json`
+- your own sources: [Import a skill](SHOP.md#import-a-skill)
 - no hooks/plugins; behavioral skills do not auto-activate
 - no executable files: `x` bit removed, `scripts/`/`bin/`/`hooks/` excluded
 

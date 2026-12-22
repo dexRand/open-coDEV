@@ -17,7 +17,8 @@ Three tabs generated from the repository manifests:
   and prerequisites.
 - **MCP** — browser, context7, filesystem, github, jcodemunch, kubernetes,
   proxmox; requirements and secrets.
-- **Skills** — pinned catalog entries, repo, commit, and license.
+- **Skills** — pinned catalog entries, repo, commit, and license, plus the
+  skills you import (badge **imported**).
 
 Search filters the current tab. The refresh button reloads the catalog.
 
@@ -121,6 +122,56 @@ Plugins also install and remove agent definitions; see [Plugins](PLUGINS.md).
 For `mechanus`, **Setup models** picks a model for each of the four agents from
 `opencode models`, with the current/default model preselected.
 
+## Import a skill
+
+**Import skill…** at the top of the Skills tab adds skills from a source you
+choose:
+
+| Source | Example |
+|---|---|
+| GitHub repository | `owner/repo` |
+| GitHub folder link | `https://github.com/owner/repo/tree/main/skills/my-skill` |
+| Git URL (`https`, `ssh`, `file`) | `git@host:group/repo.git` |
+| Local folder | `~/my-skills` |
+
+1. The source is read without installing anything. If it holds several
+   `SKILL.md`, choose the ones you want.
+2. A dialog shows the commit, the files that would be copied, what is left out,
+   and any warning. The full list is in Output → **open-coDEV Shop**.
+3. **Import** installs exactly the content you saw; if the source changed in the
+   meantime, the import stops.
+
+The card then works like the others, with two more actions:
+
+- **Install / Repair** — reinstalls the pinned commit. For a local folder the
+  pin is a hash of its content: if the folder changed, use Update.
+- **Update** — reads the branch or tag again, shows old and new commit and the
+  changed files, and asks before replacing.
+- **Remove** — deletes the installed files and keeps the card.
+- **Forget** — also deletes the card.
+
+A skill with the name of a catalog skill, of an installed one, or of a folder
+you made in `~/.config/opencode/skills` is refused, never overwritten. The
+reverse holds too: a catalog pack skips a skill you imported.
+
+The same from the command line:
+
+```bash
+python3 scripts/install_skills.py import owner/repo              # choose, preview, confirm
+python3 scripts/install_skills.py import owner/repo --select a,b
+python3 scripts/install_skills.py import owner/repo --dry-run    # preview only
+python3 scripts/install_skills.py update [--ids a,b]
+```
+
+`--yes` skips the question (needed without a terminal). `--json` prints the
+preview and writes nothing. `--select` also takes a folder path, for a source
+with two skills of the same name.
+
+Imports are listed in `~/.config/opencode/skills.user.json`, outside the repo,
+so `ocupdate` never conflicts with them. `--uninstall` keeps that list,
+`--purge` deletes it. What is copied and what is not:
+[Security policy](../SECURITY.md#imported-skills).
+
 ## Catalogs
 
 ```bash
@@ -134,7 +185,8 @@ Do not edit `local-extension/open-codev-shop/catalog/*.json` by hand.
 
 - CSP `default-src 'none'`; scripts use a nonce.
 - No remote resources and no network calls from the webview.
-- The webview only reads bundled catalog JSON; it does not receive secrets.
+- The webview only gets the bundled catalogs, the list of imported skills, and
+  their status; it does not receive secrets.
 - Actions run local repo scripts. Extension install/uninstall uses the normal VS
   Code extension API and marketplace.
 
@@ -149,6 +201,10 @@ Shop coverage includes:
 - catalog drift (`shop_catalog.py --check`), duplicate ids, missing manifests
 - `apply_lang.py` apply/check/remove and preservation of modified values
 - `install_skills.py remove` dry-run/real and user-added skills
+- `test_skill_import.py`: every source type, choice, clashes, symlinks, path
+  traversal, limits, update, and removal, with local git repositories
+- `test_shop_extension.js`: import, update, and removal through the real
+  extension, and the rendered cards
 - `install.sh --mcp-only --dry-run`, `install_mcp.py list --json`,
   `secrets.py set --stdin`
 - `node --check` for extension/webview JS, package JSON contributions, CSP and
@@ -165,6 +221,7 @@ After `./install.sh` and a full window reload:
    check runtime status
 4. **Skills**: Install/Remove a skill; confirm a user-added skill directory is
    untouched; external entries have no action buttons
+   **Import skill…** with a repository that holds several skills; Update; Forget
 5. confirm the webview makes no external requests and shows no secret values
 
 Screenshots are not stored in the repo yet.

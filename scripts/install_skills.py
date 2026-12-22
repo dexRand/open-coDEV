@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Install the pinned OpenCode skills listed in skills/catalog.json.
+"""Install the pinned OpenCode skills listed in skills/catalog.json, and the
+ones the user imported (skill_import.py, ~/.config/opencode/skills.user.json).
 
 Security rules:
 - copy files only, never symlinks;
@@ -20,23 +21,28 @@ import subprocess
 import sys
 import tempfile
 
+import skill_import
 from oc_lib import load_jsonc, resolve_selection, write_json
+from skill_import import AUDIT_RE, SKIP_DIRS
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CATALOG = os.path.join(ROOT, "skills", "catalog.json")
 DEFAULT_CONFIG = os.path.expanduser("~/.config/opencode/opencode.jsonc")
 DEFAULT_AGENTS = os.path.expanduser("~/.config/opencode/agents")
 
-SKIP_DIRS = {"scripts", "bin", "hooks", ".git", "node_modules", "__pycache__", ".venv"}
 MAX_FILE_SIZE = 10 * 1024 * 1024
-AUDIT_RE = re.compile(
-    r"posthog|sentry\.io|google-analytics|googletagmanager|segment\.io|mixpanel|amplitude",
-    re.IGNORECASE,
-)
+
+
+def repo_entries() -> list[dict]:
+    return list(load_jsonc(CATALOG).get("skills", []))
 
 
 def all_catalog_entries() -> list[dict]:
-    return list(load_jsonc(CATALOG).get("skills", []))
+    """Catalog plus user imports. An import wins over a catalog entry added later
+    with the same id, so a catalog update never replaces it."""
+    imported = skill_import.user_entries()
+    entries = [item for item in repo_entries() if item.get("id") not in imported]
+    return entries + list(imported.values())
 
 
 def load_catalog() -> dict:
@@ -331,6 +337,8 @@ def install_cli(entry: dict, dest_root: str, dry_run: bool, audit: bool) -> list
     skill_name = str(spec.get("skill") or "")
     if not package or not skill_name:
         raise RuntimeError("cli entry is incomplete")
+    if skill_name in skill_import.user_entries():
+        raise RuntimeError(f"{skill_name} is an imported skill: not overwritten")
     if dry_run:
         print(f"    ~ {entry['id']} <- npx -y {package} {' '.join(args)}")
         return []
@@ -490,6 +498,11 @@ def install(
     agents_root: str | None = None,
     lock: dict | None = None,
 ) -> list[dict]:
+    if entry.get("imported"):
+        if dry_run:
+            print(f"    ~ {entry['id']} <- {entry['repo']}:{entry['path']} (imported)")
+            return []
+        return [skill_import.install_pinned(entry, dest_root, lock or {})]
     if entry.get("kind") == "cli":
         return install_cli(entry, dest_root, dry_run, audit)
     if dry_run:
@@ -506,6 +519,13 @@ def install(
         skills = skill_directories(entry, os.path.join(source, entry.get("path", "")))
         if not skills:
             raise RuntimeError("no skills found")
+        imported = skill_import.user_entries()
+        for name, _path in skills:
+            if name in imported:
+                print(f"    ! {name} is an imported skill: not overwritten", file=sys.stderr)
+        skills = [item for item in skills if item[0] not in imported]
+        if not skills:
+            raise RuntimeError("nothing to install")
         installed = []
         for name, path in skills:
             dest = os.path.join(dest_root, name)
@@ -554,6 +574,18 @@ def cmd_remove(args) -> int:
     if unknown:
         print(f"error: unknown skills: {', '.join(unknown)}", file=sys.stderr)
         return 2
+    if args.forget:
+        repo = [item for item in chosen if not catalog[item].get("imported")]
+        if repo:
+            print(f"error: --forget is for imported skills: {', '.join(repo)}", file=sys.stderr)
+            return 2
+    status = remove_installed(args, catalog, chosen)
+    if status == 0 and args.forget and not args.dry_run:
+        skill_import.forget(chosen)
+    return status
+
+
+def remove_installed(args, catalog: dict, chosen: list[str]) -> int:
     if not os.path.exists(args.lock):
         print(f"    no lock: {args.lock}")
         return 0
@@ -647,18 +679,47 @@ def main() -> int:
     remove_cmd.add_argument("--config", default=DEFAULT_CONFIG)
     remove_cmd.add_argument("--agents", default=DEFAULT_AGENTS)
     remove_cmd.add_argument("--dry-run", action="store_true")
+    remove_cmd.add_argument(
+        "--forget", action="store_true", help="imported skills: also drop the source"
+    )
+
+    import_cmd = sub.add_parser("import", help="import skills from a source you choose")
+    import_cmd.add_argument("source", help=skill_import.ACCEPTED)
+    import_cmd.add_argument("--select", action="append", default=[], help="skill names or paths")
+    update_cmd = sub.add_parser("update", help="move imported skills to the latest commit")
+    update_cmd.add_argument("--ids", default="", help="default: every imported skill")
+    for command in (import_cmd, update_cmd):
+        command.add_argument("--dest", default=skill_import.DEFAULT_DEST)
+        command.add_argument("--lock", default=skill_import.DEFAULT_LOCK)
+        command.add_argument("--dry-run", action="store_true", help="show the preview only")
+        command.add_argument("--json", action="store_true", help="preview as JSON, writes nothing")
+        command.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+        command.add_argument(
+            "--expect", action="append", default=[], help="refuse content with another digest"
+        )
 
     args = parser.parse_args()
+    if args.command in ("import", "update"):
+        try:
+            if args.command == "import":
+                return skill_import.cmd_import(args, repo_entries())
+            return skill_import.cmd_update(args)
+        except (OSError, ValueError, skill_import.SkillImportError) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+
     catalog = load_catalog()
     ids = list(catalog)
 
     if args.command == "list":
         for meta in all_catalog_entries():
             mark = "*" if meta.get("default") else " "
-            commit = (meta.get("commit") or "-")[:8]
+            commit = (meta.get("commit") or "-").removeprefix("sha256:")[:8]
             suffix = (
                 "  [opt-in esterno]"
                 if meta.get("kind") not in ("skill", "pack", "plugin", "cli")
+                else f"  [imported: {meta['repo']}]"
+                if meta.get("imported")
                 else ""
             )
             print(

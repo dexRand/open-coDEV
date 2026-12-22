@@ -32,6 +32,8 @@
   server started by the launcher, WSL interop fix
 - [x] **open-coDEV Shop** — catalogs, webview, Languages, MCP, and Skills actions
   (+ tests and docs; epic #1)
+- [x] **Skill import** — from GitHub, a git URL, or a local folder, with
+  preview, pinned commit, and update; shown in the Shop with the catalog skills
 - [x] **Runtime MCP smoke tests** — `ocsmoke` for filesystem, GitHub, Context7,
   jCodeMunch, Proxmox, and browser
 - [x] **Self-update** — `ocupdate --check|--dry-run|--force` with ff-only pull and

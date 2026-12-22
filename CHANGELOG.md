@@ -5,6 +5,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Import skills from a source you choose: `owner/repo`, a git URL, a GitHub
+  folder link, or a local folder. **Import skill…** in Shop → Skills, or
+  `python3 scripts/install_skills.py import <source> [--select a,b]`. Shows the
+  files and the warnings before installing, pins the commit, and never
+  overwrites a catalog or user-made skill. See `docs/SHOP.md` and `SECURITY.md`.
+- Imported skills appear in the Shop with the catalog ones (badge `imported`),
+  with Install/Repair/Remove, **Update** (old and new commit, then a
+  confirmation), and **Forget**. The list is in
+  `~/.config/opencode/skills.user.json`; `--uninstall` keeps it, `--purge`
+  deletes it.
+
+### Fixed
+
+- Shop: skill cards show their repository instead of `true`.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

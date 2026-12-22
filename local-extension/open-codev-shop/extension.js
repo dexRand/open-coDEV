@@ -177,6 +177,74 @@ function readSkillsLock() {
   }
 }
 
+// Skills imported by the user (scripts/skill_import.py). They live outside the
+// repo and are merged with the bundled catalog every time the Shop loads.
+function readImportedSkills() {
+  const file = path.join(os.homedir(), '.config', 'opencode', 'skills.user.json');
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    const missing = error && error.code === 'ENOENT';
+    return { skills: [], error: missing ? '' : `skills.user.json: ${errorText(error)}` };
+  }
+  const items = data && Array.isArray(data.skills) ? data.skills : [];
+  return {
+    skills: items
+      .filter((item) => item && /^[a-z0-9]+([._-][a-z0-9]+)*$/.test(item.id))
+      .map((item) => ({
+        id: item.id,
+        name: String(item.name || item.id),
+        description: String(item.description || ''),
+        default: false,
+        kind: 'skill',
+        imported: true,
+        type: item.type === 'local' ? 'local' : 'git',
+        repo: String(item.repo || ''),
+        ref: String(item.ref || ''),
+        commit: String(item.commit || ''),
+        path: String(item.path || ''),
+        license: String(item.license || 'UNKNOWN'),
+        autoinvoke: false,
+      })),
+    error: '',
+  };
+}
+
+function errorText(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function shortCommit(value) {
+  return String(value || '').replace(/^(sha256:)?(.{0,12}).*$/, '$1$2');
+}
+
+// What the user must see before an import or an update, for a modal dialog.
+function skillPreview(skill) {
+  const size = skill.files.reduce((sum, file) => sum + file.size, 0);
+  const some = (items, max) =>
+    items.slice(0, max).join(', ') +
+    (items.length > max ? `, +${items.length - max} more (see Output)` : '');
+  const lines = [
+    `${skill.id} (${skill.path}) — license: ${skill.license}`,
+    skill.description.slice(0, 200),
+    `Copies ${skill.files.length} file(s), ${(size / 1024).toFixed(1)} KB: ${some(
+      skill.files.map((file) => file.path),
+      8
+    )}`,
+  ];
+  if (skill.skipped.length) {
+    lines.push(`Left out: ${some(skill.skipped.map((item) => item.path), 6)}`);
+  }
+  for (const warning of skill.warnings.slice(0, 5)) {
+    lines.push(`⚠ ${warning}`);
+  }
+  if (skill.warnings.length > 5) {
+    lines.push(`⚠ +${skill.warnings.length - 5} more warnings (see Output)`);
+  }
+  return lines.join('\n');
+}
+
 function readSearchSetupKeys() {
   const keys = [];
   try {
@@ -309,6 +377,12 @@ class ShopProvider {
           await this.installSkill(message.id);
         } else if (message.type === 'removeSkill') {
           await this.removeSkill(message.id);
+        } else if (message.type === 'importSkill') {
+          await this.importSkill();
+        } else if (message.type === 'updateSkill') {
+          await this.updateSkill(message.id);
+        } else if (message.type === 'forgetSkill') {
+          await this.removeSkill(message.id, true);
         } else if (message.type === 'setupSearchSkills') {
           await this.setupSearchSkills(message.id);
         } else if (message.type === 'setupMechanusModels') {
@@ -534,6 +608,8 @@ class ShopProvider {
         status,
         lockError: lock.error,
         repo: hasRepo,
+        // `repo` above says whether actions are available; this is the origin.
+        origin: item.repo,
         setupKeys,
       };
     });
@@ -579,6 +655,12 @@ class ShopProvider {
     }
     try {
       this.catalogs = readCatalogs(this.extensionUri);
+      const imported = readImportedSkills();
+      const importedIds = new Set(imported.skills.map((item) => item.id));
+      this.catalogs.skills.skills = [
+        ...this.catalogs.skills.skills.filter((item) => !importedIds.has(item.id)),
+        ...imported.skills,
+      ];
       const [languages, mcp, mechanusModels, proxmox] = await Promise.all([
         Promise.all(
           this.catalogs.languages.languages.map((item) => this.languageStatus(item))
@@ -601,7 +683,7 @@ class ShopProvider {
           ...this.catalogs,
           languages: { ...this.catalogs.languages, languages },
           mcp: { ...this.catalogs.mcp, servers: mcpWithSetup },
-          skills: { ...this.catalogs.skills, skills },
+          skills: { ...this.catalogs.skills, skills, importError: imported.error },
         },
         repo: findRepo() || null,
       });
@@ -827,7 +909,180 @@ class ShopProvider {
     }
     this.post({
       type: 'notice',
-      message: `${item.name}: installed from the pinned catalog.`,
+      message: item.imported
+        ? `${item.name}: installed from ${item.repo} at the imported version.`
+        : `${item.name}: installed from the pinned catalog.`,
+    });
+    await this.postData();
+  }
+
+  async runSkills(title, args) {
+    const root = findRepo();
+    if (!root) {
+      throw new Error('open-coDEV repository not found; set openCodev.repoPath');
+    }
+    const script = path.join(root, 'scripts', 'install_skills.py');
+    try {
+      const { stdout, stderr } = await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `open-coDEV: ${title}`,
+          cancellable: false,
+        },
+        () => runExec('python3', [script, ...args], { cwd: root, timeout: 10 * 60 * 1000 })
+      );
+      if (stderr) {
+        this.output.appendLine(stderr.trim());
+      }
+      return stdout;
+    } catch (error) {
+      // The script explains refusals on stderr; execFile adds the command line.
+      const text = error && error.stderr ? String(error.stderr).trim() : errorText(error);
+      throw new Error(text.replace(/^error: /gm, ''));
+    }
+  }
+
+  async importSkill() {
+    const source = await vscode.window.showInputBox({
+      title: 'Import skill',
+      prompt: 'owner/repo, git URL, GitHub folder link, or local folder (/path or ~/path)',
+      placeHolder: 'owner/repo',
+      ignoreFocusOut: true,
+      validateInput: (value) => {
+        const text = value.trim();
+        if (text.startsWith('-')) {
+          return 'The source cannot start with a hyphen';
+        }
+        return /^\.\.?(\/|$)/.test(text) ? 'Use a full path for a local folder' : undefined;
+      },
+    });
+    if (!source || !source.trim()) {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    const data = JSON.parse(
+      await this.runSkills('reading the source', ['import', source.trim(), '--json'])
+    );
+    const refused = data.skills.filter((item) => item.error);
+    for (const item of refused) {
+      this.output.appendLine(`import refused: ${item.path}: ${item.error}`);
+    }
+    const available = data.skills.filter((item) => !item.error);
+    if (!available.length) {
+      const reasons = refused.slice(0, 3).map((item) => `${item.path}: ${item.error}`);
+      throw new Error(`No skill can be imported from ${data.source}. ${reasons.join('; ')}`);
+    }
+    let chosen = available;
+    if (data.skills.length > 1) {
+      const picked = await vscode.window.showQuickPick(
+        available.map((item) => ({
+          label: item.id,
+          description: item.path + (item.warnings.length ? ` · ${item.warnings.length} warning(s)` : ''),
+          detail: item.description,
+          skill: item,
+        })),
+        {
+          title: `Import skills from ${data.source}`,
+          placeHolder: refused.length
+            ? `Choose the skills (${refused.length} not available, see Output)`
+            : 'Choose the skills',
+          canPickMany: true,
+          matchOnDescription: true,
+          matchOnDetail: true,
+          ignoreFocusOut: true,
+        }
+      );
+      if (!picked || !picked.length) {
+        this.post({ type: 'actionCancelled' });
+        return;
+      }
+      chosen = picked.map((item) => item.skill);
+    }
+    if (new Set(chosen.map((item) => item.id)).size !== chosen.length) {
+      throw new Error('Two selected skills have the same name: import only one of them.');
+    }
+    this.output.appendLine(`import preview: ${JSON.stringify(chosen, null, 2)}`);
+    const version = data.commit
+      ? `${data.ref} @ ${shortCommit(data.commit)}`
+      : 'local folder, current content';
+    const previews = chosen.slice(0, 4).map(skillPreview);
+    if (chosen.length > 4) {
+      const rest = chosen.slice(4);
+      const warned = rest.filter((item) => item.warnings.length).map((item) => item.id);
+      previews.push(
+        `+${rest.length} more: ${rest.map((item) => item.id).join(', ')} (details in Output)` +
+          (warned.length ? `\n⚠ warnings in: ${warned.join(', ')}` : '')
+      );
+    }
+    const answer = await vscode.window.showWarningMessage(
+      `Import ${chosen.length} skill(s) from ${data.source}?`,
+      {
+        modal: true,
+        detail: [
+          version,
+          ...previews,
+          'A skill is instructions for your agent: import it only if you trust the source. Auto-invoke stays off.',
+        ].join('\n\n'),
+      },
+      'Import'
+    );
+    if (answer !== 'Import') {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    const args = ['import', source.trim(), '--yes'];
+    for (const item of chosen) {
+      args.push('--select', item.path, '--expect', item.digest);
+    }
+    this.output.appendLine((await this.runSkills('importing skills', args)).trim());
+    this.post({
+      type: 'notice',
+      message: `Imported from ${data.source}: ${chosen.map((item) => item.id).join(', ')}.`,
+    });
+    await this.postData();
+  }
+
+  async updateSkill(id) {
+    const item = this.skillEntry(id);
+    if (!item || !item.imported) {
+      throw new Error(`${id} is not an imported skill`);
+    }
+    const [update] = JSON.parse(
+      await this.runSkills(`checking ${item.name}`, ['update', '--ids', id, '--json'])
+    ).updates;
+    if (update.upToDate) {
+      this.post({
+        type: 'notice',
+        message: `${item.name}: already up to date (${shortCommit(update.old)}).`,
+      });
+      return;
+    }
+    this.output.appendLine(`update preview: ${JSON.stringify(update, null, 2)}`);
+    const changes = Object.entries(update.changes)
+      .filter(([, names]) => names.length)
+      .map(([kind, names]) => `${kind}: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ', …' : ''}`);
+    const answer = await vscode.window.showWarningMessage(
+      `Update ${item.name} from ${update.source}?`,
+      {
+        modal: true,
+        detail: [
+          `Old: ${shortCommit(update.old)}\nNew: ${shortCommit(update.new)}`,
+          changes.length ? changes.join('\n') : 'The installed files do not change.',
+          skillPreview(update.skill),
+          'The installed copy is replaced, including your changes to it.',
+        ].join('\n\n'),
+      },
+      'Update'
+    );
+    if (answer !== 'Update') {
+      this.post({ type: 'actionCancelled' });
+      return;
+    }
+    const args = ['update', '--ids', id, '--yes', '--expect', update.skill.digest];
+    this.output.appendLine((await this.runSkills(`updating ${item.name}`, args)).trim());
+    this.post({
+      type: 'notice',
+      message: `${item.name}: updated ${shortCommit(update.old)} → ${shortCommit(update.new)}.`,
     });
     await this.postData();
   }
@@ -1098,19 +1353,22 @@ class ShopProvider {
     await this.postData();
   }
 
-  async removeSkill(id) {
+  async removeSkill(id, forget = false) {
     const root = findRepo();
     const item = this.skillEntry(id);
     if (!root || !item) {
       throw new Error('open-coDEV repository not found; set openCodev.repoPath');
     }
     const status = this.skillsStatus().find((entry) => entry.id === id) || item;
-    const answer = await vscode.window.showWarningMessage(
-      `Remove ${item.name}? This removes the skill directories listed in the lock for this catalog entry. User-added skills are untouched.`,
-      { modal: true },
-      'Remove'
-    );
-    if (answer !== 'Remove') {
+    let question = `Remove ${item.name}? This removes the skill directories listed in the lock for this catalog entry. User-added skills are untouched.`;
+    if (item.imported) {
+      question = forget
+        ? `Forget ${item.name}? Its card disappears; import it again from ${item.repo} to get it back.`
+        : `Remove ${item.name}? The card stays, so you can install it again. Forget also removes the card.`;
+    }
+    const buttons = forget ? ['Forget'] : item.imported ? ['Remove', 'Forget'] : ['Remove'];
+    const answer = await vscode.window.showWarningMessage(question, { modal: true }, ...buttons);
+    if (!buttons.includes(answer)) {
       this.post({ type: 'actionCancelled' });
       return;
     }
@@ -1127,6 +1385,7 @@ class ShopProvider {
         dest,
         '--lock',
         lock,
+        ...(answer === 'Forget' ? ['--forget'] : []),
       ],
       { cwd: root, timeout: 60000 }
     );
@@ -1138,7 +1397,10 @@ class ShopProvider {
     }
     this.post({
       type: 'notice',
-      message: `${item.name}: removed ${status.installedCount || 0} skill(s) from the lock.`,
+      message:
+        answer === 'Forget'
+          ? `${item.name}: import forgotten.`
+          : `${item.name}: removed ${status.installedCount || 0} skill(s) from the lock.`,
     });
     await this.postData();
   }

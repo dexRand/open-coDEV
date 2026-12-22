@@ -110,6 +110,9 @@ EDITOR_CLI=codium ./install.sh   # VSCodium
 | `--list-skills` | Show the skill catalog |
 | `--skip-skills` | Do not install skills |
 
+To add skills from other sources, see [Import a skill](SHOP.md#import-a-skill).
+Imported skills are listed by `--list-skills` and accepted by these flags.
+
 ### MCP
 
 | Flag | Behavior |
@@ -351,13 +354,15 @@ Default removal:
 Kept by default:
 
 - `secrets.env`
+- `skills.user.json`, the list of your imported skills
 - user-space Node/kubectl/Playwright in `~/.local/share/open-codev`
 - `settings.json`, `keybindings.json`, snippets, projects, and config backups
 - marketplace extensions
 
 `--remove-extensions` also removes the marketplace extensions from
-`extensions.txt` and the language packs. `--purge` also deletes `secrets.env`
-and `~/.local/share/open-codev`; the Playwright browser cache is kept.
+`extensions.txt` and the language packs. `--purge` also deletes `secrets.env`,
+`skills.user.json`, and `~/.local/share/open-codev`; the Playwright browser cache
+is kept.
 
 ## Code - OSS or VSCodium?
 

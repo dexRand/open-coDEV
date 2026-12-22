@@ -8,6 +8,7 @@ const state = {
   loading: true,
   busy: null,
   notice: null,
+  repo: null,
 };
 
 const content = document.getElementById('content');
@@ -36,7 +37,7 @@ function matches(item) {
   if (!state.query) {
     return true;
   }
-  const haystack = [item.id, item.name, item.description, item.type, item.kind]
+  const haystack = [item.id, item.name, item.description, item.type, item.kind, item.origin, item.imported && 'imported']
     .filter(Boolean)
     .join(' ')
     .toLowerCase();
@@ -121,9 +122,12 @@ function card(item, tab) {
       badges.appendChild(badge(requirement));
     }
   } else {
+    if (item.imported) {
+      badges.appendChild(badge('imported', true));
+    }
     badges.appendChild(badge(item.kind || 'skill'));
-    if (item.repo) {
-      badges.appendChild(badge(item.repo));
+    if (item.origin) {
+      badges.appendChild(badge(item.origin));
     }
   }
   node.appendChild(badges);
@@ -176,7 +180,9 @@ function card(item, tab) {
     }
   } else {
     if (item.commit) {
-      meta.push(`Pinned: ${item.commit.slice(0, 12)}`);
+      const content = item.commit.startsWith('sha256:');
+      const pin = item.commit.replace('sha256:', '').slice(0, 12);
+      meta.push(content ? `Content: ${pin}` : `Pinned: ${pin}`);
     }
     if (item.license) {
       meta.push(`License: ${item.license}`);
@@ -294,6 +300,12 @@ function card(item, tab) {
     if (item.status !== 'missing') {
       actions.appendChild(actionButton('Remove', 'removeSkill', item.id, false, busy));
     }
+    if (item.imported) {
+      actions.appendChild(actionButton('Update', 'updateSkill', item.id, false, busy));
+      if (item.status === 'missing') {
+        actions.appendChild(actionButton('Forget', 'forgetSkill', item.id, false, busy));
+      }
+    }
     if (item.id === 'search-skills' && item.status !== 'missing') {
       actions.appendChild(
         actionButton('Setup keys', 'setupSearchSkills', item.id, false, busy)
@@ -324,6 +336,17 @@ function noticeBox() {
     render();
   });
   box.appendChild(dismiss);
+  return box;
+}
+
+// Above the cards, so it is there also when the filter matches nothing.
+function importBar() {
+  const box = element('div', 'import-bar');
+  const busy = Boolean(state.busy && state.busy.action === 'importSkill');
+  box.appendChild(
+    actionButton(busy ? 'Working...' : 'Import skill…', 'importSkill', '', false, busy)
+  );
+  box.appendChild(element('span', 'meta', 'From a GitHub repo, a git URL, or a local folder.'));
   return box;
 }
 
@@ -363,6 +386,15 @@ function render() {
     box.appendChild(retry);
     content.appendChild(box);
     return;
+  }
+
+  if (state.tab === 'skills' && state.repo) {
+    content.appendChild(importBar());
+    if (state.data.skills.importError) {
+      content.appendChild(
+        element('div', 'notice error', `Imported skills not shown: ${state.data.skills.importError}`)
+      );
+    }
   }
 
   const items = itemsFor(state.tab).filter(matches);
@@ -421,6 +453,9 @@ content.addEventListener('click', (event) => {
     setSecret: 'setSecret',
     installSkill: 'installSkill',
     removeSkill: 'removeSkill',
+    importSkill: 'importSkill',
+    updateSkill: 'updateSkill',
+    forgetSkill: 'forgetSkill',
     setupSearchSkills: 'setupSearchSkills',
     setupMechanusModels: 'setupMechanusModels',
     setupProxmox: 'setupProxmox',
@@ -439,6 +474,7 @@ window.addEventListener('message', (event) => {
   const message = event.data;
   if (message.type === 'data') {
     state.data = message.data;
+    state.repo = message.repo;
     state.error = null;
     state.loading = false;
     state.busy = null;
