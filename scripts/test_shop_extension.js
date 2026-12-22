@@ -295,6 +295,26 @@ async function main() {
   assert.strictEqual(installed.size, 0, "nothing left");
   ui.answer = () => undefined;
 
+  // WSL window: the editor reads the Windows profile, not the server folder.
+  const windows = path.join(home, "windows", "VSCodium", "User");
+  const server = path.join(home, "User", "snippets", "markdown.json");
+  fs.mkdirSync(windows, { recursive: true });
+  fs.writeFileSync(
+    path.join(home, ".config", "opencode", "wsl-editor.json"),
+    JSON.stringify({ exe: "x", user_dir: windows })
+  );
+  vscode.env.remoteName = "wsl";
+  await provider.installLanguage("markdown");
+  assert.ok(fs.existsSync(path.join(windows, "snippets", "markdown.json")));
+  assert.ok(!fs.existsSync(server), "nothing in the WSL server folder");
+  data = await cards();
+  assert.strictEqual(pack("markdown").status, "installed");
+  ui.answer = () => "Remove";
+  await provider.removeLanguage("markdown");
+  ui.answer = () => undefined;
+  assert.ok(!fs.existsSync(path.join(windows, "snippets", "markdown.json")));
+  delete vscode.env.remoteName;
+
   await testImports();
 
   console.log("    shop extension cards OK");

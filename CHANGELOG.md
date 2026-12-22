@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Optional language packs **Rust**, **Go**, **Bash**, and **Markdown**:
   `./install.sh --with-lang rust,go,bash,markdown` or Shop → Languages. The default
   is still C + Python.
+- The Markdown pack is for Obsidian-like notes: `[[links]]`, backlinks, graph, tags,
+  and daily notes (Foam), plus tables.
 - `new-project.sh --lang rust|go|bash` (also Shop → Create project): `cargo init`,
   `go mod init`, or a strict Bash script, with `F6` run and `F5` debug.
 - The installer, the Shop, and `new-project.sh` list the missing tools of these
@@ -32,6 +34,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (CodeLLDB is used by C and Rust).
 - Removing a pack no longer leaves an empty `code-runner.executorMap` in the settings.
 - Shop: skill cards show their repository instead of `true`.
+- Shop in a WSL window of VSCodium for Windows: language packs wrote settings and
+  snippets to the WSL server folder, which the editor does not read. They now go to
+  the Windows profile. For packs installed from the Shop with v0.4.0, press Repair.
 
 ## [0.4.0] - 2026-12-22
 

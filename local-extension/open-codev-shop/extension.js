@@ -85,7 +85,21 @@ function findRepo() {
   return undefined;
 }
 
+// Where the editor reads user settings and snippets. In a WSL window this
+// extension runs in the WSL server, whose own User folder the editor ignores:
+// use the Windows profile that scripts/wsl_editor.py saved at install time.
 function userDir(context) {
+  if (vscode.env.remoteName === 'wsl') {
+    try {
+      const file = path.join(os.homedir(), '.config', 'opencode', 'wsl-editor.json');
+      const windows = JSON.parse(fs.readFileSync(file, 'utf8')).user_dir;
+      if (windows && fs.existsSync(windows)) {
+        return windows;
+      }
+    } catch {
+      // not set up by open-coDEV: use the server folder
+    }
+  }
   return path.dirname(path.dirname(context.globalStorageUri.fsPath));
 }
 

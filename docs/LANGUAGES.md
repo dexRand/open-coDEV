@@ -169,15 +169,30 @@ file: run (`F6`), check (`Ctrl+Shift+B`: `bash -n` + ShellCheck), and trace
 
 ## Markdown (optional)
 
+Notes that work like in Obsidian. Obsidian itself is closed source and cannot run
+inside the editor; the same notes folder can be open in both.
+
 Extensions:
 
-- `DavidAnson.vscode-markdownlint` — lint, and fixes on save
-- `yzhang.markdown-all-in-one` — lists, tables, table of contents, shortcuts
+- `foam.foam-vscode` — `[[links]]` with completion, `[[note#section]]`, `![[embeds]]`,
+  backlinks, tags, daily notes, graph; renaming a note updates its links
+- `yzhang.markdown-all-in-one` — aligns tables, continues lists on `Enter`,
+  `Ctrl+B` / `Ctrl+I`
 
-No tools to install and no project template. The line-length rule (`MD013`) is
-off; a `.markdownlint.json` in the project overrides these settings.
-Snippets: `code`, `table`, `task` (press `Ctrl+Space`: the editor does not suggest
-while you type in Markdown).
+| Do | How |
+|---|---|
+| Link a note | type `[[` and pick it; `Ctrl+Click` opens it, or creates it if missing |
+| Backlinks, tags, orphans | sections at the bottom of the Explorer |
+| Graph | `F1` → *Foam: Show Graph* |
+| Daily note | `Alt+D` |
+| Go to a note | `Ctrl+Alt+P` |
+| Table | type `table`, then `Tab`; *Format Document* aligns it |
+| Preview | `Ctrl+K`, then `V` (Mermaid diagrams and math included) |
+
+Open the **notes folder** (your Obsidian vault works), not your whole home: Foam
+indexes every note in the open folder. Hidden folders and build output are skipped.
+Obsidian plugins, Canvas, and Bases do not exist here. No linter is included: it
+rewrote `#tag` as a heading on save. No tools to install, no project template.
 
 ## Missing tools
 

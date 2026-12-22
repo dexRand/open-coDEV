@@ -93,11 +93,11 @@
     },
     {
       "id": "markdown",
-      "name": "Markdown",
-      "description": "markdownlint, tables, lists, and table of contents (optional).",
+      "name": "Markdown notes",
+      "description": "Obsidian-like notes: [[links]], backlinks, graph, tags, and tables (optional).",
       "default": false,
       "extensions": [
-        "DavidAnson.vscode-markdownlint",
+        "foam.foam-vscode",
         "yzhang.markdown-all-in-one"
       ],
       "settings": "settings.json",

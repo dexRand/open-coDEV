@@ -311,8 +311,14 @@ NODE_BIN="$(command -v node 2>/dev/null || true)"
 if [[ -z "$NODE_BIN" && -x "$HOME/.local/share/open-codev/node/current/bin/node" ]]; then
   NODE_BIN="$HOME/.local/share/open-codev/node/current/bin/node"
 fi
-# No Node: the Electron of an installed editor can run plain Node scripts.
+# No Node: use the one of the VSCodium server (WSL), or the Electron of an
+# installed editor, which can run plain Node scripts.
 NODE_ENV_PREFIX=()
+if [[ -z "$NODE_BIN" ]]; then
+  for node in "$HOME"/.vscodium-server/bin/*/node; do
+    [[ -x "$node" ]] && NODE_BIN="$node"
+  done
+fi
 if [[ -z "$NODE_BIN" ]]; then
   for editor in /usr/share/codium/codium /usr/share/code/code /usr/lib/code/code.js; do
     if [[ -x "$editor" ]]; then
@@ -480,6 +486,10 @@ for lang, section in (("rust", "[rust]"), ("go", "[go]"), ("bash", "[shellscript
     assert status["settingsMissing"] == [] and status["snippetsMissing"] == [], status
     meta = json.load(open(f"languages/{lang}/language.json", encoding="utf-8"))
     assert meta["default"] is False
+    if lang == "markdown":  # a formatter on save rewrote "#tag" as a heading
+        assert "editor.formatOnSave" not in settings[section]
+        assert "**/.*/**/*" in settings["foam.files.exclude"]
+        continue
     assert settings[section]["editor.formatOnSave"] is True
     assert settings[section]["editor.defaultFormatter"] in meta["extensions"]
 assert settings["telemetry.telemetryLevel"] == "off"
@@ -504,7 +514,7 @@ settings = json.load(open(os.path.join(user, "settings.json"), encoding="utf-8")
 assert settings["editor.fontSize"] == 15
 assert settings["[rust]"] == {"editor.tabSize": 2}
 assert settings["[go]"] == {"editor.formatOnSave": False}
-for key in ("[shellscript]", "[markdown]", "markdownlint.config", "go.survey.prompt", "code-runner.executorMap"):
+for key in ("[shellscript]", "[markdown]", "foam.files.exclude", "go.survey.prompt", "code-runner.executorMap"):
     assert key not in settings, key
 assert sorted(name for name in os.listdir(os.path.join(user, "snippets")) if ".bak." not in name) == [
     "shellscript.json"
@@ -1065,7 +1075,9 @@ SH
 # wsl.exe -l -q prints UTF-16LE with a BOM.
 printf '#!/usr/bin/env bash\nprintf "\\xff\\xfeT\\0e\\0s\\0t\\0D\\0i\\0s\\0t\\0r\\0o\\0\\r\\0\\n\\0"\n' \
   > "$WIN_BIN/wsl.exe"
-chmod +x "$WIN_BIN/powershell.exe" "$WIN_BIN/wslpath" "$WIN_BIN/wsl.exe"
+# A Linux editor: without it `codium` can be the one of Windows, in PATH on WSL.
+printf '#!/bin/sh\nexit 0\n' > "$WIN_BIN/codium"
+chmod +x "$WIN_BIN"/*
 if PATH="$WIN_BIN:$PATH" python3 scripts/wsl_launcher.py install-windows \
   --distro Missing >"$TMP_HOME/wsl-missing.log" 2>&1; then
   echo "    expected an unknown WSL distro to fail"
@@ -1555,7 +1567,7 @@ HOME="$TMP_HOME" ./install.sh --only-lang python --dry-run --skip-extensions --s
 HOME="$TMP_HOME" ./install.sh --with-lang java --dry-run --skip-extensions --skip-skills --skip-shell >/dev/null
 HOME="$TMP_HOME" ./install.sh --with-lang rust,go,bash,markdown --dry-run --skip-skills --skip-shell >"$TMP_HOME/packs.log"
 for ext in rust-lang.rust-analyzer golang.go mads-hartmann.bash-ide-vscode rogalmic.bash-debug \
-  DavidAnson.vscode-markdownlint yzhang.markdown-all-in-one; do
+  foam.foam-vscode yzhang.markdown-all-in-one; do
   grep -q -- "- $ext\$" "$TMP_HOME/packs.log"
 done
 
