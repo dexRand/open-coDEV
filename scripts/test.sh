@@ -172,6 +172,62 @@ assert report["checks"], "doctor produced no checks"
 assert report["summary"]["error"] >= 1, "doctor did not flag the missing config"
 print("    doctor output OK")
 PY
+# Cold OpenCode service: the MCP list is empty, then pending, then connected.
+COLD="$TMP_HOME/cold-mcp"
+mkdir -p "$COLD/bin" "$COLD/home/.config/opencode"
+cat > "$COLD/bin/opencode" <<'SH'
+#!/bin/sh
+case "$1 $2" in
+  "mcp list"|"api GET") ;;
+  *) echo 2.5.1; exit 0 ;;
+esac
+echo x >> "$COLD_CALLS"
+case "$(wc -l < "$COLD_CALLS" | tr -d ' ')" in
+  1) state="" ;;
+  2) state=pending ;;
+  *) state=connected ;;
+esac
+[ -n "$COLD_EMPTY" ] && state=""
+if [ "$1" = api ]; then
+  [ -n "$state" ] && row="{\"name\": \"context7\", \"status\": {\"status\": \"$state\"}}"
+  echo "{\"data\": [$row]}"
+elif [ -n "$state" ]; then
+  echo "* context7  $state"
+else
+  echo "No MCP servers configured"
+fi
+SH
+chmod +x "$COLD/bin/opencode"
+export COLD_CALLS="$COLD/calls"
+cold_doctor() {
+  rm -f "$COLD_CALLS"
+  PATH="$COLD/bin:$PATH" HOME="$COLD/home" python3 scripts/doctor.py --no-network --json || true
+}
+echo '{"mcp": {"servers": {"context7": {"type": "remote", "url": "http://127.0.0.1:1"}}}}' \
+  > "$COLD/home/.config/opencode/opencode.jsonc"
+cold_doctor > "$COLD/one.json"
+rm -f "$COLD_CALLS"
+PATH="$COLD/bin:$PATH" bash scripts/mcp-toggle.sh status > "$COLD/ocmcp.txt"
+grep -Eq 'context7 +connected' "$COLD/ocmcp.txt"
+rm -f "$COLD_CALLS"
+COLD_EMPTY=1 PATH="$COLD/bin:$PATH" bash scripts/mcp-toggle.sh status | grep -q 'no MCP configured'
+echo '{}' > "$COLD/home/.config/opencode/opencode.jsonc"
+cold_doctor > "$COLD/none.json"
+[[ "$(wc -l < "$COLD_CALLS")" -eq 1 ]]
+python3 - "$COLD/one.json" "$COLD/none.json" <<'PY'
+import json
+import sys
+
+
+def mcp(path):
+    checks = json.load(open(path, encoding="utf-8"))["checks"]
+    return next((c["status"], c["message"]) for c in checks if c["name"] == "mcp")
+
+
+assert mcp(sys.argv[1]) == ("ok", "1 connected"), mcp(sys.argv[1])
+assert mcp(sys.argv[2]) == ("info", "no servers configured"), mcp(sys.argv[2])
+print("    MCP status on a cold service OK")
+PY
 
 echo "==> mcp smoke"
 SMOKE_HOME="$TMP_HOME/smoke"

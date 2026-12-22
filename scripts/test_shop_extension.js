@@ -16,6 +16,26 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), "oc-shop-test-"));
 process.env.HOME = home;
 fs.mkdirSync(path.join(home, ".config", "opencode"), { recursive: true });
 
+// `opencode mcp list` as right after the service starts: empty, then pending,
+// then connected. The Shop looks in ~/.local/bin first, so this one is used.
+const counter = path.join(home, "mcp-calls");
+fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
+fs.writeFileSync(
+  path.join(home, ".local", "bin", "opencode"),
+  `#!/bin/sh
+[ "$1 $2" = "mcp list" ] || exit 0
+echo x >> '${counter}'
+case "$(wc -l < '${counter}' | tr -d ' ')" in
+  1) echo "No MCP servers configured" ;;
+  2) echo "○ context7  pending" ;;
+  *) echo "✓ context7  connected" ;;
+esac
+`,
+  { mode: 0o755 }
+);
+const mcpCalls = () =>
+  fs.existsSync(counter) ? fs.readFileSync(counter, "utf8").split("\n").length - 1 : 0;
+
 let provider;
 const vscode = {
   workspace: {
@@ -79,6 +99,20 @@ async function main() {
   for (const item of data.mcp.servers) assert.strictEqual(item.repo, true, `mcp ${item.id}`);
   for (const item of data.skills.skills) assert.strictEqual(item.repo, true, `skill ${item.id}`);
   for (const item of data.languages.languages) assert.strictEqual(item.repo, true, `lang ${item.id}`);
+
+  // No managed MCP: one call, no waiting.
+  assert.strictEqual(mcpCalls(), 1, "nothing to wait for without managed MCPs");
+
+  // A managed MCP on a cold service: the card waits past empty and pending.
+  fs.rmSync(counter);
+  fs.writeFileSync(
+    path.join(home, ".config", "opencode", "mcp-managed.json"),
+    JSON.stringify({ version: 1, managed: { context7: {} } })
+  );
+  data = await cards();
+  const context7 = data.mcp.servers.find((item) => item.id === "context7");
+  assert.strictEqual(context7.state, "connected", "waits for a pending MCP");
+  assert.strictEqual(mcpCalls(), 3);
 
   console.log("    shop extension cards OK");
 }

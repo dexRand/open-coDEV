@@ -28,8 +28,24 @@ EOF
 
 command -v opencode >/dev/null 2>&1 || die "opencode not found"
 
+# OpenCode starts MCP servers lazily: when this call also starts the background
+# service the list is empty for a moment, then "pending" for some seconds.
 mcp_json() {
-  opencode api GET /api/mcp
+  local attempt json state
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    json="$(opencode api GET /api/mcp)" || return 1
+    state="$(python3 -c '
+import json, sys
+rows = json.load(sys.stdin).get("data", [])
+pending = any((row.get("status") or {}).get("status") == "pending" for row in rows)
+print("empty" if not rows else "pending" if pending else "ready")
+' <<< "$json")" || return 1
+    [[ "$state" == ready ]] && break
+    # Really no MCP configured: do not wait as long as for a slow server.
+    [[ "$state" == empty ]] && ((attempt >= 3)) && break
+    sleep 1
+  done
+  printf '%s\n' "$json"
 }
 
 all_names() {

@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from glob import glob
@@ -47,7 +48,9 @@ BACKUP_GLOBS = (
 )
 BACKUP_WARN = 20
 SECRET_RE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
-MCP_LINE_RE = re.compile(r"^\S+\s+([A-Za-z0-9_-]+)\s+(connected|disabled|error|failed)\b")
+MCP_LINE_RE = re.compile(r"^\S+\s+([A-Za-z0-9_-]+)\s+([a-z_]+)\b")
+MCP_STATES = ("connected", "disabled", "error", "failed", "pending")
+MCP_SETTLE_SECONDS = 12
 URL_RE = re.compile(r"https?://\S+")
 
 MARKERS = {"ok": "[ ok ]", "info": "[info]", "warn": "[warn]", "error": "[fail]"}
@@ -273,25 +276,47 @@ def check_service(report: Report, context: dict) -> None:
         report.add("service", "info", "not running")
 
 
+def mcp_states(binary: str, expected: set[str]) -> tuple[int, str, dict[str, str]]:
+    """`opencode mcp list` once the expected servers are past "pending".
+
+    OpenCode starts MCP servers lazily: when this call also starts the
+    background service, the list is empty at first and then "pending" for some
+    seconds. Without expected servers there is nothing to wait for.
+    """
+    deadline = time.monotonic() + MCP_SETTLE_SECONDS
+    while True:
+        code, output = run([binary, "mcp", "list"], timeout=30)
+        states: dict[str, str] = {}
+        for line in output.splitlines():
+            match = MCP_LINE_RE.match(line.strip())
+            if match and (match.group(2) in MCP_STATES or match.group(1) in expected):
+                states[match.group(1)] = match.group(2)
+        settled = all(states.get(name, "pending") != "pending" for name in expected)
+        if code != 0 or settled or time.monotonic() >= deadline:
+            return code, output, states
+        time.sleep(1)
+
+
 def check_mcp(report: Report, context: dict) -> None:
     binary = context.get("opencode")
     if not binary or not context.get("config_ok"):
         return
-    code, output = run([binary, "mcp", "list"], timeout=30)
+    mcp_config = (context.get("config") or {}).get("mcp") or {}
+    expected = set(mcp_config.get("servers") or {})
+    code, output, states = mcp_states(binary, expected)
     if code != 0:
         report.add("mcp", "warn", f"list failed: {output.strip()[:100]}")
         return
-    states: dict[str, str] = {}
-    for line in output.splitlines():
-        match = MCP_LINE_RE.match(line.strip())
-        if match:
-            states[match.group(1)] = match.group(2)
+    if not states and expected:
+        report.add("mcp", "warn", f"{len(expected)} configured, but OpenCode lists none")
+        return
     if not states:
         report.add("mcp", "info", "no servers configured")
         return
     connected = sum(1 for state in states.values() if state == "connected")
     broken = [name for name, state in states.items() if state in ("error", "failed")]
     disabled = [name for name, state in states.items() if state == "disabled"]
+    pending = [name for name, state in states.items() if state == "pending"]
     managed = {}
     if os.path.exists(MCP_MANIFEST):
         try:
@@ -305,6 +330,8 @@ def check_mcp(report: Report, context: dict) -> None:
     message = f"{connected} connected"
     if disabled:
         message += f", {len(disabled)} disabled ({'; '.join(details)})"
+    if pending:
+        message += f", {len(pending)} still starting ({', '.join(pending)})"
     if broken:
         report.add("mcp", "error", message + f", {len(broken)} error ({', '.join(broken)})")
     else:

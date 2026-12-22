@@ -3,7 +3,7 @@
   "displayName": "open-coDEV Shop",
   "description": "Local catalog for open-coDEV languages, MCP servers, and skills.",
   "publisher": "local",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "engines": {
     "vscode": "^1.85.0"
   },

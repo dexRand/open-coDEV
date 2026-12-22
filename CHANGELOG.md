@@ -95,6 +95,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `ocdoctor`, `ocmcp`, and the Shop said no MCP was configured (or not connected)
+  when the OpenCode background service had just started: servers are listed only
+  after a moment and stay `pending` for some seconds. They now wait for the
+  configured servers, with a limit.
 - User-space Node install could keep the downloaded archive instead of the
   extracted folder (both start with `node-`; it depended on directory order),
   leaving `node/current/bin/npx` missing: the `modern-web` skill and the

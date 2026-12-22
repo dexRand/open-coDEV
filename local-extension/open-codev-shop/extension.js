@@ -220,19 +220,31 @@ function readManagedMcp() {
   }
 }
 
-async function mcpRuntimeStates() {
+// OpenCode starts MCP servers lazily: when this call also starts the background
+// service, the list is empty at first and then "pending" for some seconds. Wait
+// for the servers we manage; with none there is nothing to wait for.
+async function mcpRuntimeStates(expected = [], timeoutMs = 12000) {
+  const deadline = Date.now() + timeoutMs;
   try {
-    const { stdout } = await runExec('opencode', ['mcp', 'list'], { timeout: 30000 });
-    const states = {};
-    for (const line of stdout.split('\n')) {
-      const match = line
-        .trim()
-        .match(/^\S+\s+([A-Za-z0-9_-]+)\s+(connected|disabled|error|failed)\b/);
-      if (match) {
-        states[match[1]] = match[2];
+    for (;;) {
+      const { stdout } = await runExec('opencode', ['mcp', 'list'], { timeout: 30000 });
+      const states = {};
+      for (const line of stdout.split('\n')) {
+        const match = line.trim().match(/^\S+\s+([A-Za-z0-9_-]+)\s+([a-z_]+)\b/);
+        if (
+          match &&
+          (/^(connected|disabled|error|failed|pending)$/.test(match[2]) ||
+            expected.includes(match[1]))
+        ) {
+          states[match[1]] = match[2];
+        }
       }
+      const settled = expected.every((id) => states[id] && states[id] !== 'pending');
+      if (settled || Date.now() >= deadline) {
+        return { states, error: '' };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
     }
-    return { states, error: '' };
   } catch (error) {
     return {
       states: {},
@@ -432,7 +444,7 @@ class ShopProvider {
     try {
       [catalog, runtime] = await Promise.all([
         mcpCatalogStatus(root),
-        mcpRuntimeStates(),
+        mcpRuntimeStates(Object.keys(readManagedMcp())),
       ]);
     } catch (error) {
       runtime = {
