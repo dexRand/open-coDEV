@@ -714,9 +714,25 @@ cat > "$TOOLS_BIN/go" <<'SH'
 [[ "$1 $2" == "mod init" ]] || exit 2
 printf 'module %s\n' "$3" > go.mod
 SH
-chmod +x "$TOOLS_BIN/cargo" "$TOOLS_BIN/go"
+cat > "$TOOLS_BIN/uv" <<'SH'
+#!/usr/bin/env bash
+[[ "${1:-}" == "init" ]] || exit 2
+name="$2"
+script="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed -E 's/[._-]+/-/g')"
+module="${script//-/_}"
+mkdir -p "$name/src/$module"
+printf '[project]\nname = "%s"\nversion = "0.1.0"\n\n[project.scripts]\n%s = "%s:main"\n' \
+  "$script" "$script" "$module" > "$name/pyproject.toml"
+printf 'def main() -> None:\n    print("Hello from %s!")\n' "$module" \
+  > "$name/src/$module/__init__.py"
+SH
+chmod +x "$TOOLS_BIN/cargo" "$TOOLS_BIN/go" "$TOOLS_BIN/uv"
 for lang in rust go bash; do
   (cd "$PROJECTS" && PATH="$TOOLS_BIN:$PATH" "$ROOT/scripts/new-project.sh" --lang "$lang" "my.$lang-app" >/dev/null)
+done
+for name in MyApp my--app my.app myapp my-app my_app; do
+  (cd "$PROJECTS" && HOME="$TMP_HOME" PATH="$TOOLS_BIN:$PATH" \
+    "$ROOT/scripts/new-project.sh" --lang python --offline "$name" >"$TMP_HOME/python-$name.out")
 done
 python3 - "$PROJECTS" <<'PY'
 import json
@@ -740,6 +756,45 @@ for project in (rust, go, bash):
     before = json.loads(launch)["configurations"][0].get("preLaunchTask")
     assert before is None or before in {task["label"] for task in tasks}
 assert "target/debug/my-rust-app" in (rust / ".vscode/launch.json").read_text(encoding="utf-8")
+PY
+python3 - "$PROJECTS" "$TMP_HOME" <<'PY'
+import json
+import pathlib
+import sys
+
+projects, tmp = (pathlib.Path(item) for item in sys.argv[1:3])
+cases = {
+    "MyApp": ("myapp", "myapp"),
+    "my--app": ("my-app", "my_app"),
+    "my.app": ("my-app", "my_app"),
+    "myapp": ("myapp", "myapp"),
+    "my-app": ("my-app", "my_app"),
+    "my_app": ("my-app", "my_app"),
+}
+for name, (script, module) in cases.items():
+    project = projects / name
+    assert (project / "src" / module / "__main__.py").is_file(), (name, module)
+    smoke = (project / "tests/test_smoke.py").read_text(encoding="utf-8")
+    assert f"from {module} import main" in smoke, (name, smoke)
+    pyproject = (project / "pyproject.toml").read_text(encoding="utf-8")
+    assert f'name = "{script}"' in pyproject, (name, pyproject)
+    assert f'{script} = "{module}:main"' in pyproject, (name, pyproject)
+    launch_text = (project / ".vscode/launch.json").read_text(encoding="utf-8")
+    tasks_text = (project / ".vscode/tasks.json").read_text(encoding="utf-8")
+    settings_text = (project / ".vscode/settings.json").read_text(encoding="utf-8")
+    for text in (launch_text, tasks_text, settings_text):
+        assert "{{" not in text, name
+    launch = json.loads(launch_text)
+    module_cfg = next(c for c in launch["configurations"] if c["name"] == "Python: debug module")
+    assert module_cfg["module"] == module, (name, module_cfg)
+    tasks = json.loads(tasks_text)["tasks"]
+    app = next(t for t in tasks if t["label"] == "Python: app")
+    assert app["command"] == f"uv run {script}", (name, app)
+    lines = (tmp / f"python-{name}.out").read_text(encoding="utf-8").splitlines()
+    assert f"  uv run {script}" in lines, (name, lines)
+    assert f"  uv run python -m {module}" in lines, (name, lines)
+    assert f"Python project created: {name} (module {module})" in lines, (name, lines)
+print("    Python project layouts OK")
 PY
 [[ "$(bash "$PROJECTS/my.bash-app/main.sh" test)" == "Hello from test" ]]
 if command -v shellcheck >/dev/null 2>&1; then

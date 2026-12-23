@@ -66,6 +66,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   An unknown name stops it before anything is disconnected.
 - `install.sh` saves your own snippets as `.bak.<timestamp>` before installing those of a
   language pack.
+- `new-project.sh --lang python` works with capitals, dots, and repeated separators in the
+  name, and prints the right run commands.
 
 ## [0.4.0] - 2026-12-22
 

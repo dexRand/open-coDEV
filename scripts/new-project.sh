@@ -103,18 +103,21 @@ case "$LANG" in
   python)
     command -v uv >/dev/null 2>&1 || die "uv not found: install uv (https://docs.astral.sh/uv/)"
     uv init "$NAME" --author-from none --no-workspace
-    MODULE="${NAME//-/_}"
-    MODULE="${MODULE//./_}"
+    # uv normalises the project/script name: lowercase, each run of ., _, -
+    # collapsed to a single -; the module replaces - with _.
+    SCRIPT_NAME="$(printf '%s' "$NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[._-]+/-/g')"
+    MODULE="${SCRIPT_NAME//-/_}"
     cp -R "$TEMPLATE/." "$NAME/"
-    python3 - "$NAME" "$MODULE" <<'PY'
+    python3 - "$NAME" "$MODULE" "$SCRIPT_NAME" <<'PY'
 import pathlib, sys
 
 root = pathlib.Path(sys.argv[1])
 module = sys.argv[2]
+script = sys.argv[3]
 for path in (root / ".vscode").glob("*.json"):
     text = path.read_text(encoding="utf-8")
     path.write_text(
-        text.replace("{{MODULE}}", module).replace("{{NAME}}", root.name),
+        text.replace("{{MODULE}}", module).replace("{{NAME}}", script),
         encoding="utf-8",
     )
 
@@ -160,7 +163,7 @@ PY
     echo
     info "Python project created: $NAME (module $MODULE)"
     info "  cd $NAME"
-    info "  uv run $NAME"
+    info "  uv run $SCRIPT_NAME"
     info "  uv run python -m $MODULE"
     info "  uv run pytest / uv run ruff check . / uv run basedpyright ."
     info "  F6 = run, F5 = debug (debugpy from .venv/bin/python)"
