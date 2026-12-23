@@ -335,6 +335,187 @@ async function main() {
   });
   delete settings.model;
 
+  // 6e. onEvent closes the run on interrupted, reports failed runs and tool
+  //     errors, and ignores events for other sessions.
+  const previousSessionID = provider.sessionID;
+  const originalRefreshInbox = provider.refreshInbox;
+  const originalRefreshPermissions = provider.refreshPermissions;
+  let inboxRefreshes = 0;
+  provider.sessionID = "ses_test";
+  provider.refreshInbox = async () => {
+    inboxRefreshes += 1;
+  };
+  provider.refreshPermissions = async () => {};
+
+  provider.running = false;
+  provider.onEvent({
+    type: "session.execution.started",
+    data: { sessionID: "ses_test" },
+  });
+  assert.strictEqual(provider.running, true);
+  assert.ok(posted.some((item) => item.type === "running" && item.value === true));
+
+  // Stop: interrupted clears the active state, permissions and queue.
+  posted.length = 0;
+  inboxRefreshes = 0;
+  provider.onEvent({
+    type: "session.execution.interrupted",
+    data: { sessionID: "ses_test", reason: "user" },
+  });
+  await Promise.resolve();
+  assert.strictEqual(provider.running, false);
+  assert.ok(posted.some((item) => item.type === "running" && item.value === false));
+  assert.ok(
+    posted.some(
+      (item) => item.type === "permission" && Array.isArray(item.items) && item.items.length === 0
+    )
+  );
+  assert.strictEqual(inboxRefreshes, 1, "queue is refreshed on interrupted");
+
+  // Failed run: error.message reaches the webview.
+  posted.length = 0;
+  inboxRefreshes = 0;
+  provider.running = true;
+  provider.onEvent({
+    type: "session.execution.failed",
+    data: {
+      sessionID: "ses_test",
+      error: { type: "auth", message: "bad key", status: 401 },
+    },
+  });
+  await Promise.resolve();
+  assert.strictEqual(provider.running, false);
+  assert.ok(posted.some((item) => item.type === "running" && item.value === false));
+  assert.ok(
+    posted.some(
+      (item) => item.type === "permission" && Array.isArray(item.items) && item.items.length === 0
+    ),
+    "permissions are cleared on failed run"
+  );
+  assert.strictEqual(inboxRefreshes, 1, "queue is refreshed on failed run");
+  const failedError = posted.find((item) => item.type === "error");
+  assert.ok(failedError, "failed run posts an error");
+  assert.ok(/bad key/.test(failedError.message), "error contains the server message");
+
+  // Failed run without an error object does not throw and still shows a message.
+  posted.length = 0;
+  provider.onEvent({
+    type: "session.execution.failed",
+    data: { sessionID: "ses_test", error: null },
+  });
+  const fallbackError = posted.find((item) => item.type === "error");
+  assert.ok(fallbackError, "failed run without error posts an error");
+  assert.ok(
+    typeof fallbackError.message === "string" && fallbackError.message.length > 0,
+    "fallback error message is non-empty"
+  );
+
+  // Failed run with a string error shows the string.
+  posted.length = 0;
+  provider.onEvent({
+    type: "session.execution.failed",
+    data: { sessionID: "ses_test", error: "plain failure" },
+  });
+  assert.strictEqual(
+    posted.find((item) => item.type === "error").message,
+    "plain failure"
+  );
+
+  // Tool failure: error object without content yields its message.
+  posted.length = 0;
+  provider.onEvent({
+    type: "session.tool.failed",
+    data: {
+      sessionID: "ses_test",
+      id: "tool_1",
+      error: { type: "tool.execution", message: "File not found: missing.txt" },
+    },
+  });
+  const failedTool = posted.find((item) => item.type === "toolEnd");
+  assert.strictEqual(failedTool.ok, false);
+  assert.strictEqual(failedTool.text, "File not found: missing.txt");
+  assert.ok(!failedTool.text.includes("[object Object]"));
+
+  // Tool failure: empty content still falls back to the error message.
+  posted.length = 0;
+  provider.onEvent({
+    type: "session.tool.failed",
+    data: {
+      sessionID: "ses_test",
+      id: "tool_empty",
+      content: [],
+      error: { type: "tool.execution", message: "File not found: empty.txt" },
+    },
+  });
+  const emptyContentTool = posted.find((item) => item.type === "toolEnd");
+  assert.strictEqual(emptyContentTool.ok, false);
+  assert.strictEqual(emptyContentTool.text, "File not found: empty.txt");
+
+  // Tool failure: error object without a message never prints [object Object].
+  posted.length = 0;
+  provider.onEvent({
+    type: "session.tool.failed",
+    data: { sessionID: "ses_test", id: "tool_2", error: { type: "tool.execution" } },
+  });
+  assert.notStrictEqual(
+    posted.find((item) => item.type === "toolEnd").text,
+    "[object Object]"
+  );
+
+  // Tool failure: string error is preserved.
+  posted.length = 0;
+  provider.onEvent({
+    type: "session.tool.failed",
+    data: { sessionID: "ses_test", id: "tool_3", error: "boom" },
+  });
+  const stringTool = posted.find((item) => item.type === "toolEnd");
+  assert.strictEqual(stringTool.ok, false);
+  assert.strictEqual(stringTool.text, "boom");
+
+  // Tool success: content text extraction is unchanged.
+  posted.length = 0;
+  provider.onEvent({
+    type: "session.tool.success",
+    data: {
+      sessionID: "ses_test",
+      id: "tool_4",
+      content: [
+        { type: "text", text: "hel" },
+        { type: "image", data: "ignored" },
+        { type: "text", text: "lo" },
+      ],
+    },
+  });
+  const successTool = posted.find((item) => item.type === "toolEnd");
+  assert.strictEqual(successTool.ok, true);
+  assert.strictEqual(successTool.text, "hello");
+
+  // Events for another session are ignored.
+  posted.length = 0;
+  inboxRefreshes = 0;
+  provider.running = true;
+  provider.onEvent({
+    type: "session.execution.interrupted",
+    data: { sessionID: "ses_other", reason: "user" },
+  });
+  provider.onEvent({
+    type: "session.execution.failed",
+    data: { sessionID: "ses_other", error: { message: "not mine" } },
+  });
+  provider.onEvent({
+    type: "session.tool.failed",
+    data: { sessionID: "ses_other", id: "tool_5", error: "not mine" },
+  });
+  await Promise.resolve();
+  assert.strictEqual(provider.running, true, "other session leaves running state alone");
+  assert.strictEqual(inboxRefreshes, 0, "other session does not refresh the queue");
+  assert.deepStrictEqual(posted, [], "other session posts nothing");
+
+  provider.running = false;
+  provider.refreshInbox = originalRefreshInbox;
+  provider.refreshPermissions = originalRefreshPermissions;
+  provider.sessionID = previousSessionID;
+
   // 7. Srv off offers to stop the background service too.
   let offered = [];
   warningAnswer = (rest) => {
