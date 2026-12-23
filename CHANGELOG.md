@@ -80,6 +80,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the config and restores yours.
 - Installing a catalog skill no longer replaces a skill folder you made with the same name;
   an interrupted install can be repeated.
+- Chat: new sessions work again when `opencodeChat.model` is set.
 
 ## [0.4.0] - 2026-12-22
 

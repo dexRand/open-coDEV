@@ -23,6 +23,8 @@ const mcp = {
   broken: "failed",
 };
 const calls = [];
+const sessionBodies = [];
+let sessionCounter = 0;
 let mcpReads = 0;
 let infoVersion = "2.5.1";
 
@@ -33,6 +35,25 @@ const server = http.createServer((req, res) => {
     res.end(body === undefined ? "" : JSON.stringify(body));
   };
   if (url.pathname === "/api/info") return send(200, { version: infoVersion });
+  if (url.pathname === "/api/session" && req.method === "POST") {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+    });
+    req.on("end", () => {
+      let body = {};
+      try {
+        body = raw ? JSON.parse(raw) : {};
+      } catch {}
+      sessionBodies.push(body);
+      if (body.model && !body.model.id) {
+        return send(400, { error: { message: 'Missing key at ["model"]["id"]' } });
+      }
+      sessionCounter += 1;
+      return send(200, { data: { id: `ses_${sessionCounter}`, location: body.location } });
+    });
+    return;
+  }
   if (url.pathname === "/api/mcp") {
     mcpReads += 1;
     // OpenCode boots MCP lazily: the first read after start is empty.
@@ -274,6 +295,45 @@ async function main() {
   settings.webOnNewServers = false;
   delete settings.startInSession;
   warningAnswer = null;
+
+  // 6d. Session creation sends OpenCode 2's model shape {providerID, id}.
+  const lastSessionBody = () => sessionBodies[sessionBodies.length - 1];
+  sessionBodies.length = 0;
+
+  settings.model = "deepseek/deepseek-flash";
+  await provider.createSessionRaw();
+  assert.deepStrictEqual(lastSessionBody().model, {
+    providerID: "deepseek",
+    id: "deepseek-flash",
+  });
+  assert.ok(!("model" in lastSessionBody().model), "body.model uses id, not model");
+
+  settings.model = "openrouter/a/b";
+  await provider.createSessionRaw();
+  assert.deepStrictEqual(lastSessionBody().model, {
+    providerID: "openrouter",
+    id: "a/b",
+  });
+
+  settings.model = "";
+  await provider.createSessionRaw();
+  assert.ok(!("model" in lastSessionBody()), "empty setting sends no model");
+
+  settings.model = "slow";
+  await provider.createSessionRaw();
+  assert.ok(!("model" in lastSessionBody()), "model without slash sends no model");
+
+  // A configured model still creates a session through ensureSession/ready path.
+  settings.model = "deepseek/deepseek-flash";
+  provider.sessionID = "";
+  delete state["opencodeChat.sessionID"];
+  await provider.ensureSession();
+  assert.ok(provider.sessionID, "session created with configured model");
+  assert.deepStrictEqual(lastSessionBody().model, {
+    providerID: "deepseek",
+    id: "deepseek-flash",
+  });
+  delete settings.model;
 
   // 7. Srv off offers to stop the background service too.
   let offered = [];
