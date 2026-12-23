@@ -42,8 +42,18 @@ SMOKE: dict[str, list[tuple[str, dict]]] = {
 TOKEN_RE = re.compile(r"(ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|Bearer\s+\S+)")
 
 
-def sanitize(value: object, limit: int = 220) -> str:
-    text = TOKEN_RE.sub("***", str(value))
+def sanitize(value: object, limit: int = 220, redact: tuple[str, ...] = ()) -> str:
+    text = str(value)
+    variants = set()
+    for secret in redact:
+        if secret:
+            variants.add(secret)
+            escaped = json.dumps(secret)[1:-1]
+            if escaped != secret:
+                variants.add(escaped)
+    for secret in sorted(variants, key=len, reverse=True):
+        text = text.replace(secret, "***")
+    text = TOKEN_RE.sub("***", text)
     text = " ".join(text.split())
     return text[:limit]
 
@@ -65,16 +75,53 @@ def read_env_file(path: str) -> dict[str, str]:
     return values
 
 
+ENV_RE = re.compile(r"\$?\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
+SECRET_WORD_RE = re.compile(
+    r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|PWD|CREDENTIAL|PAT|AUTH)S?\d*$"
+)
+
+
 def resolve_env(value: str, secrets: dict[str, str]) -> str:
-    if value.startswith("${env:") and value.endswith("}"):
-        name = value[6:-1]
-        return secrets.get(name, os.environ.get(name, ""))
-    return value
+    return ENV_RE.sub(
+        lambda match: secrets.get(match.group(1), os.environ.get(match.group(1), "")),
+        value,
+    )
+
+
+def is_secret_name(name: str) -> bool:
+    return any(SECRET_WORD_RE.search(part) for part in name.upper().split("_"))
+
+
+def known_secrets(server: dict, secrets: dict[str, str]) -> tuple[str, ...]:
+    values = {
+        value for name, value in secrets.items() if is_secret_name(name) and len(value) >= 6
+    }
+    for section in ("headers", "environment"):
+        entries = server.get(section)
+        if not isinstance(entries, dict):
+            continue
+        for raw in entries.values():
+            for name in ENV_RE.findall(str(raw)):
+                if not is_secret_name(name):
+                    continue
+                value = os.environ.get(name, "")
+                if len(value) >= 6:
+                    values.add(value)
+    return tuple(sorted(values, key=len, reverse=True))
 
 
 class StdioClient:
-    def __init__(self, command: list[str], *, cwd: str | None, env: dict[str, str], timeout: float):
+    def __init__(
+        self,
+        command: list[str],
+        *,
+        cwd: str | None,
+        env: dict[str, str],
+        timeout: float,
+        redact: tuple[str, ...] = (),
+    ):
         self.timeout = timeout
+        self.redact = redact
         self.process = subprocess.Popen(
             command,
             cwd=cwd,
@@ -104,7 +151,7 @@ class StdioClient:
                 self.errors.pop(0)
 
     def _stderr_text(self) -> str:
-        return sanitize(" | ".join(self.errors[-3:]))
+        return sanitize(" | ".join(self.errors[-3:]), redact=self.redact)
 
     def _send(self, payload: dict) -> None:
         assert self.process.stdin is not None
@@ -138,7 +185,7 @@ class StdioClient:
             if "error" in message:
                 error = message["error"]
                 text = error.get("message", error) if isinstance(error, dict) else error
-                raise RuntimeError(sanitize(text))
+                raise RuntimeError(sanitize(text, redact=self.redact))
             return message.get("result") or {}
         raise RuntimeError(f"timed out after {self.timeout:g}s")
 
@@ -159,7 +206,7 @@ class StdioClient:
     def call_tool(self, name: str, arguments: dict) -> dict:
         result = self.request("tools/call", {"name": name, "arguments": arguments})
         if result.get("isError"):
-            raise RuntimeError(tool_error(result, name))
+            raise RuntimeError(tool_error(result, name, self.redact))
         return result
 
     def close(self) -> None:
@@ -173,21 +220,24 @@ class StdioClient:
             self.process.wait(timeout=3)
 
 
-def tool_error(result: dict, name: str) -> str:
+def tool_error(result: dict, name: str, redact: tuple[str, ...] = ()) -> str:
     content = result.get("content") or []
     parts = []
     if isinstance(content, list):
         for item in content:
             if isinstance(item, dict) and item.get("text"):
                 parts.append(str(item["text"]))
-    return sanitize(" ".join(parts) or f"{name} returned isError")
+    return sanitize(" ".join(parts) or f"{name} returned isError", redact=redact)
 
 
 class HttpClient:
-    def __init__(self, url: str, headers: dict[str, str], timeout: float):
+    def __init__(
+        self, url: str, headers: dict[str, str], timeout: float, redact: tuple[str, ...] = ()
+    ):
         self.url = url
         self.headers = headers
         self.timeout = timeout
+        self.redact = redact
         self.session = ""
         self.next_id = 1
 
@@ -232,16 +282,18 @@ class HttpClient:
                 content_type = response.headers.get("Content-Type", "")
         except urllib.error.HTTPError as error:
             body = error.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"HTTP {error.code}: {sanitize(body)}") from None
+            raise RuntimeError(
+                f"HTTP {error.code}: {sanitize(body, redact=self.redact)}"
+            ) from None
         except (urllib.error.URLError, TimeoutError) as error:
-            raise RuntimeError(sanitize(error)) from None
+            raise RuntimeError(sanitize(error, redact=self.redact)) from None
         if not expect_response:
             return {}
         message = self._parse(body, content_type, payload.get("id"))
         if "error" in message:
             error = message["error"]
             text = error.get("message", error) if isinstance(error, dict) else error
-            raise RuntimeError(sanitize(text))
+            raise RuntimeError(sanitize(text, redact=self.redact))
         return message.get("result") or {}
 
     def request(self, method: str, params: dict | None = None) -> dict:
@@ -268,20 +320,25 @@ class HttpClient:
     def call_tool(self, name: str, arguments: dict) -> dict:
         result = self.request("tools/call", {"name": name, "arguments": arguments})
         if result.get("isError"):
-            raise RuntimeError(tool_error(result, name))
+            raise RuntimeError(tool_error(result, name, self.redact))
         return result
 
     def close(self) -> None:
         pass
 
 
-def build_client(server: dict, secrets: dict[str, str], timeout: float):
+def build_client(
+    server: dict,
+    secrets: dict[str, str],
+    timeout: float,
+    redact: tuple[str, ...] = (),
+):
     if server.get("type") == "remote":
         headers = {
             key: resolve_env(str(value), secrets)
             for key, value in (server.get("headers") or {}).items()
         }
-        return HttpClient(str(server.get("url") or ""), headers, timeout)
+        return HttpClient(str(server.get("url") or ""), headers, timeout, redact)
     command = server.get("command")
     if not isinstance(command, list) or not command:
         raise RuntimeError("missing local command")
@@ -294,6 +351,7 @@ def build_client(server: dict, secrets: dict[str, str], timeout: float):
         cwd=server.get("cwd"),
         env=env,
         timeout=timeout,
+        redact=redact,
     )
 
 
@@ -302,12 +360,13 @@ def run_server(server_id: str, server: dict, secrets: dict[str, str], timeout: f
     if not steps:
         return {"server": server_id, "status": "skipped", "detail": "no smoke test defined"}
     client = None
+    redact = known_secrets(server, secrets)
     temp_cwd = ""
     if server_id == "browser" and not server.get("cwd"):
         temp_cwd = tempfile.mkdtemp(prefix="open-codev-browser-smoke-")
         server = {**server, "cwd": temp_cwd}
     try:
-        client = build_client(server, secrets, timeout)
+        client = build_client(server, secrets, timeout, redact)
         client.initialize()
         for tool, arguments in steps:
             client.call_tool(tool, arguments)
@@ -322,7 +381,7 @@ def run_server(server_id: str, server: dict, secrets: dict[str, str], timeout: f
             "server": server_id,
             "status": "failed",
             "tool": ", ".join(tool for tool, _ in steps),
-            "detail": sanitize(error),
+            "detail": sanitize(error, redact=redact),
         }
     finally:
         if client is not None:

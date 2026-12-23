@@ -431,6 +431,524 @@ report = json.load(open(sys.argv[1], encoding="utf-8"))
 assert report["summary"]["failed"] == 1, report
 assert "fake failure" in report["results"][0]["detail"]
 PY
+cat > "$SMOKE_HOME/env_test.py" <<'PY'
+import json
+import os
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+work = sys.argv[1]
+secret = "ctx7-smoke-good-key-123456"
+state = {
+    "expected": {},
+    "seen": {},
+    "requests": 0,
+    "echo": False,
+    "reason": "invalid credentials",
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        state["requests"] += 1
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length)
+        for name, value in state["expected"].items():
+            state["seen"][name] = self.headers.get(name)
+            if self.headers.get(name) != value:
+                if state["echo"]:
+                    received = self.headers.get(name) or ""
+                    payload = json.dumps({"error": f"invalid api key {received}"}).encode()
+                else:
+                    payload = json.dumps({"error": state["reason"]}).encode()
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+        message = json.loads(body.decode("utf-8"))
+        if message.get("method", "").startswith("notifications/"):
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if message.get("method") == "initialize":
+            result = {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "serverInfo": {"name": "fake", "version": "1"},
+            }
+        else:
+            result = {"content": [{"type": "text", "text": "ok"}]}
+        payload = json.dumps({"jsonrpc": "2.0", "id": message.get("id"), "result": result}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+url = f"http://127.0.0.1:{server.server_address[1]}/mcp"
+
+secrets_path = os.path.join(work, "env-secrets.env")
+with open(secrets_path, "w", encoding="utf-8") as handle:
+    handle.write(f"CONTEXT7_API_KEY={secret}\n")
+
+home = os.path.join(work, "env-home")
+config = os.path.join(home, ".config", "opencode", "opencode.jsonc")
+manifest = os.path.join(home, ".config", "opencode", "mcp-managed.json")
+bindir = os.path.join(home, ".config", "opencode", "mcp")
+install_env = os.environ.copy()
+install_env["HOME"] = home
+subprocess.run(
+    [
+        "python3", "scripts/install_mcp.py", "install",
+        "--with-mcp", "context7", "--no-deps", "--non-interactive",
+        "--config", config, "--manifest", manifest,
+        "--secrets", secrets_path, "--bin", bindir,
+    ],
+    env=install_env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+)
+with open(config, encoding="utf-8") as handle:
+    installed = json.load(handle)
+server_cfg = installed["mcp"]["servers"]["context7"]
+assert server_cfg["headers"] == {"CONTEXT7_API_KEY": "{env:CONTEXT7_API_KEY}"}, server_cfg
+server_cfg["url"] = url
+
+smoke_env = os.environ.copy()
+smoke_env["HOME"] = home
+smoke_env["CONTEXT7_API_KEY"] = "ctx7-wrong-process-key"
+smoke_env["SMOKE_PROC_TOKEN"] = "proc-only-value"
+smoke_env["SMOKE_PROC_ONLY"] = "plain-setting-value-123"
+
+
+def write_config(name, server):
+    path = os.path.join(work, name)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump({"mcp": {"servers": {"context7": server}}}, handle)
+    return path
+
+
+def invoke_smoke(config_path, only="context7", timeout="5"):
+    return subprocess.run(
+        [
+            "python3", "scripts/mcp_smoke.py",
+            "--config", config_path, "--manifest", manifest,
+            "--secrets", secrets_path, "--only", only, "--timeout", timeout, "--json",
+        ],
+        env=smoke_env, capture_output=True, text=True,
+    )
+
+
+def run_smoke(config_path, only="context7"):
+    proc = invoke_smoke(config_path, only)
+    output = proc.stdout + proc.stderr
+    assert secret not in output, "resolved secret leaked into smoke output"
+    assert proc.returncode == 0, (proc.returncode, output)
+    report = json.loads(proc.stdout)
+    assert report["summary"]["ok"] == 1, report
+    return report
+
+
+installed_path = os.path.join(work, "env-installed.jsonc")
+with open(installed_path, "w", encoding="utf-8") as handle:
+    json.dump(installed, handle)
+
+# install_mcp.py writes {env:CONTEXT7_API_KEY}; secrets.env wins over process env.
+state["expected"] = {"CONTEXT7_API_KEY": secret}
+run_smoke(installed_path)
+assert state["seen"].get("CONTEXT7_API_KEY") == secret, "header did not carry the secret"
+assert state["requests"] > 0
+
+# Placeholder inside a longer header value.
+bearer = write_config(
+    "env-bearer.json",
+    {"type": "remote", "url": url, "headers": {"Authorization": "Bearer {env:CONTEXT7_API_KEY}"}},
+)
+state["expected"] = {"Authorization": f"Bearer {secret}"}
+run_smoke(bearer)
+assert state["seen"].get("Authorization") == f"Bearer {secret}", "Bearer header mismatch"
+
+# Legacy ${env:NAME} form still works.
+legacy = write_config(
+    "env-legacy.json",
+    {"type": "remote", "url": url, "headers": {"CONTEXT7_API_KEY": "${env:CONTEXT7_API_KEY}"}},
+)
+state["expected"] = {"CONTEXT7_API_KEY": secret}
+run_smoke(legacy)
+assert state["seen"].get("CONTEXT7_API_KEY") == secret, "legacy header mismatch"
+
+# Placeholder inside a longer environment entry, plus process-env fallback.
+fake_env = os.path.join(work, "fake_env_mcp.py")
+with open(fake_env, "w", encoding="utf-8") as handle:
+    handle.write(
+        "import json, os, sys\n"
+        f"if os.environ.get('SMOKE_TOKEN') != {'Bearer ' + secret!r}:\n"
+        "    sys.stderr.write('token mismatch\\n'); sys.exit(1)\n"
+        "if os.environ.get('PROC_TOKEN') != 'proc-only-value':\n"
+        "    sys.stderr.write('proc token mismatch\\n'); sys.exit(1)\n"
+        "for line in sys.stdin:\n"
+        "    message = json.loads(line)\n"
+        "    if message.get('method') == 'initialize':\n"
+        "        print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': {'protocolVersion': '2024-11-05', 'capabilities': {}, 'serverInfo': {'name': 'fake', 'version': '1'}}}), flush=True)\n"
+        "    elif message.get('method') == 'tools/call':\n"
+        "        print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': {'content': [{'type': 'text', 'text': 'ok'}]}}), flush=True)\n"
+    )
+env_config = os.path.join(work, "env-local.json")
+with open(env_config, "w", encoding="utf-8") as handle:
+    json.dump(
+        {"mcp": {"servers": {"filesystem": {
+            "type": "local",
+            "command": ["python3", fake_env],
+            "environment": {
+                "SMOKE_TOKEN": "Bearer {env:CONTEXT7_API_KEY}",
+                "PROC_TOKEN": "{env:SMOKE_PROC_TOKEN}",
+            },
+        }}}},
+        handle,
+    )
+run_smoke(env_config, only="filesystem")
+
+# 401 body echoing the resolved header must not leak the secret.
+echo_config = write_config(
+    "env-echo.json",
+    {"type": "remote", "url": url, "headers": {"CONTEXT7_API_KEY": "{env:CONTEXT7_API_KEY}"}},
+)
+state["echo"] = True
+state["expected"] = {"CONTEXT7_API_KEY": "force-unauthorized"}
+proc = invoke_smoke(echo_config)
+state["echo"] = False
+combined = proc.stdout + proc.stderr
+assert proc.returncode == 1, proc.returncode
+assert secret not in combined, "resolved secret leaked into smoke output"
+report = json.loads(proc.stdout)
+assert report["summary"]["failed"] == 1, report
+detail = report["results"][0]["detail"]
+assert "***" in detail, detail
+assert secret not in detail, "resolved secret leaked into JSON detail"
+
+# Local stderr echoing resolved environment entries must be redacted.
+fake_leak = os.path.join(work, "fake_leak_mcp.py")
+with open(fake_leak, "w", encoding="utf-8") as handle:
+    handle.write(
+        "import os, sys\n"
+        "sys.stderr.write(os.environ.get('SMOKE_TOKEN', '') + ' ' + os.environ.get('PROC_TOKEN', '') + '\\n')\n"
+        "sys.stderr.flush()\n"
+        "sys.exit(1)\n"
+    )
+leak_config = os.path.join(work, "env-leak-local.json")
+with open(leak_config, "w", encoding="utf-8") as handle:
+    json.dump(
+        {"mcp": {"servers": {"filesystem": {
+            "type": "local",
+            "command": ["python3", fake_leak],
+            "environment": {
+                "SMOKE_TOKEN": "{env:CONTEXT7_API_KEY}",
+                "PROC_TOKEN": "{env:SMOKE_PROC_TOKEN}",
+            },
+        }}}},
+        handle,
+    )
+proc = invoke_smoke(leak_config, only="filesystem", timeout="1")
+combined = proc.stdout + proc.stderr
+assert proc.returncode == 1, proc.returncode
+assert secret not in combined and "proc-only-value" not in combined, "local stderr leaked"
+report = json.loads(proc.stdout)
+assert report["summary"]["failed"] == 1, report
+detail = report["results"][0]["detail"]
+assert "***" in detail, detail
+assert secret not in detail and "proc-only-value" not in detail, "detail leaked"
+
+# Single pass, multiple placeholders, unknown and malformed names.
+sys.path.insert(0, "scripts")
+from mcp_smoke import resolve_env
+
+assert resolve_env("{env:OPEN_CODEV_TEST_UNSET_VAR}", {}) == ""
+assert resolve_env("${env:OPEN_CODEV_TEST_UNSET_VAR}", {}) == ""
+assert resolve_env("{env:NAME", {"NAME": "x"}) == "{env:NAME"
+assert resolve_env("${env:NAME", {"NAME": "x"}) == "${env:NAME"
+assert resolve_env("{env:}", {"": "x"}) == "{env:}"
+assert resolve_env("${env:}", {"": "x"}) == "${env:}"
+assert resolve_env("${env:A}-{env:B}", {"A": "1", "B": "2"}) == "1-2"
+assert resolve_env("{env:A}/{env:A}", {"A": "1"}) == "1/1"
+assert resolve_env("{env:A}", {"A": "{env:B}", "B": "x"}) == "{env:B}"
+assert resolve_env("Bearer {env:BAD-NAME}", {}) == "Bearer {env:BAD-NAME}"
+
+# Human-readable output on a failing smoke run must redact the secret too.
+state["echo"] = True
+state["expected"] = {"CONTEXT7_API_KEY": "force-unauthorized"}
+human = subprocess.run(
+    [
+        "python3", "scripts/mcp_smoke.py",
+        "--config", echo_config, "--manifest", manifest,
+        "--secrets", secrets_path, "--only", "context7", "--timeout", "5",
+    ],
+    env=smoke_env, capture_output=True, text=True,
+)
+state["echo"] = False
+human_output = human.stdout + human.stderr
+assert human.returncode == 1, human.returncode
+assert secret not in human_output, "resolved secret leaked into text output"
+assert "***" in human.stdout, human.stdout
+
+# Remote header resolved from process env only must be redacted as well.
+proc_echo = write_config(
+    "env-proc-echo.json",
+    {"type": "remote", "url": url, "headers": {"X-Token": "{env:SMOKE_PROC_TOKEN}"}},
+)
+state["echo"] = True
+state["expected"] = {"X-Token": "force-unauthorized"}
+proc = invoke_smoke(proc_echo)
+state["echo"] = False
+combined = proc.stdout + proc.stderr
+assert proc.returncode == 1, proc.returncode
+assert "proc-only-value" not in combined, "process env secret leaked"
+report = json.loads(proc.stdout)
+assert "***" in report["results"][0]["detail"], report
+
+# JSON-escaped secrets echoed in a JSON body must be redacted.
+json_secret = 'ctx-"7\\key-999'
+with open(secrets_path, "a", encoding="utf-8") as handle:
+    handle.write(f"JSON_KEY={json_secret}\n")
+json_echo = write_config(
+    "env-json-echo.json",
+    {"type": "remote", "url": url, "headers": {"CONTEXT7_API_KEY": "{env:JSON_KEY}"}},
+)
+state["echo"] = True
+state["expected"] = {"CONTEXT7_API_KEY": "force-unauthorized"}
+proc = invoke_smoke(json_echo)
+state["echo"] = False
+combined = proc.stdout + proc.stderr
+assert proc.returncode == 1, proc.returncode
+report = json.loads(proc.stdout)
+detail = report["results"][0]["detail"]
+assert json_secret not in detail, "raw secret leaked"
+assert json.dumps(json_secret)[1:-1] not in detail, "escaped secret leaked"
+assert "***" in detail, detail
+
+# tool_error and JSON-RPC error messages must redact the secret.
+fake_proto = os.path.join(work, "fake_proto_mcp.py")
+with open(fake_proto, "w", encoding="utf-8") as handle:
+    handle.write(
+        "import json, os, sys\n"
+        "mode = sys.argv[1]\n"
+        "secret = os.environ.get('SMOKE_TOKEN', '')\n"
+        "for line in sys.stdin:\n"
+        "    message = json.loads(line)\n"
+        "    method = message.get('method')\n"
+        "    if method == 'initialize':\n"
+        "        print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': {'protocolVersion': '2024-11-05', 'capabilities': {}, 'serverInfo': {'name': 'fake', 'version': '1'}}}), flush=True)\n"
+        "    elif method == 'tools/call':\n"
+        "        if mode == 'tool':\n"
+        "            result = {'isError': True, 'content': [{'type': 'text', 'text': 'bad ' + secret}]}\n"
+        "            print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}), flush=True)\n"
+        "        else:\n"
+        "            print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'error': {'message': 'bad ' + secret}}), flush=True)\n"
+    )
+for mode in ("tool", "rpc"):
+    proto_config = os.path.join(work, f"env-proto-{mode}.json")
+    with open(proto_config, "w", encoding="utf-8") as handle:
+        json.dump(
+            {"mcp": {"servers": {"filesystem": {
+                "type": "local",
+                "command": ["python3", fake_proto, mode],
+                "environment": {"SMOKE_TOKEN": "{env:CONTEXT7_API_KEY}"},
+            }}}},
+            handle,
+        )
+    proc = invoke_smoke(proto_config, only="filesystem")
+    combined = proc.stdout + proc.stderr
+    assert proc.returncode == 1, (mode, proc.returncode)
+    assert secret not in combined, (mode, "secret leaked")
+    report = json.loads(proc.stdout)
+    detail = report["results"][0]["detail"]
+    assert "***" in detail and secret not in detail, (mode, detail)
+
+# Malformed headers/environment must report a failed server, not crash the run.
+malformed = os.path.join(work, "env-malformed.json")
+with open(malformed, "w", encoding="utf-8") as handle:
+    json.dump(
+        {"mcp": {"servers": {
+            "context7": {"type": "remote", "url": url, "headers": ["X"]},
+            "filesystem": {
+                "type": "local",
+                "command": ["python3", fake_env],
+                "environment": "nope",
+            },
+        }}},
+        handle,
+    )
+proc = invoke_smoke(malformed, only="context7,filesystem")
+combined = proc.stdout + proc.stderr
+assert proc.returncode == 1, (proc.returncode, combined)
+report = json.loads(proc.stdout)
+assert report["summary"]["failed"] == 2, report
+assert {item["server"] for item in report["results"]} == {"context7", "filesystem"}
+
+# Non-secret names and short values must not be redacted.
+with open(secrets_path, "a", encoding="utf-8") as handle:
+    handle.write("SHORT_KEY=abcde\nSMOKE_PLAIN_ONLY=plain-secret-long-value\n")
+
+plain_config = write_config(
+    "env-plain.json",
+    {"type": "remote", "url": url, "headers": {
+        "X-Setting": "{env:SMOKE_PLAIN_ONLY}:{env:SMOKE_PROC_ONLY}",
+    }},
+)
+state["echo"] = True
+state["expected"] = {"X-Setting": "force-unauthorized"}
+proc = invoke_smoke(plain_config)
+state["echo"] = False
+assert proc.returncode == 1, proc.returncode
+report = json.loads(proc.stdout)
+detail = report["results"][0]["detail"]
+assert "plain-secret-long-value" in detail, detail
+assert "plain-setting-value-123" in detail, detail
+assert "***" not in detail, detail
+
+short_config = write_config(
+    "env-short.json",
+    {"type": "remote", "url": url, "headers": {"X-Short": "{env:SHORT_KEY}"}},
+)
+state["echo"] = True
+state["expected"] = {"X-Short": "force-unauthorized"}
+proc = invoke_smoke(short_config)
+state["echo"] = False
+assert proc.returncode == 1, proc.returncode
+report = json.loads(proc.stdout)
+detail = report["results"][0]["detail"]
+assert "abcde" in detail, detail
+assert "***" not in detail, detail
+
+# Joined, plural and numbered secret names are redacted end to end.
+joined_key = "ctx7-joined-key-999"
+with open(secrets_path, "a", encoding="utf-8") as handle:
+    handle.write(f"CONTEXT7_APIKEY={joined_key}\n")
+joined_config = write_config(
+    "env-joined.json",
+    {"type": "remote", "url": url, "headers": {"CONTEXT7_API_KEY": "{env:CONTEXT7_APIKEY}"}},
+)
+state["echo"] = True
+state["expected"] = {"CONTEXT7_API_KEY": "force-unauthorized"}
+proc = invoke_smoke(joined_config)
+state["echo"] = False
+combined = proc.stdout + proc.stderr
+assert proc.returncode == 1, proc.returncode
+assert joined_key not in combined, "joined key leaked into smoke output"
+report = json.loads(proc.stdout)
+detail = report["results"][0]["detail"]
+assert joined_key not in detail, "joined key leaked into detail"
+assert "***" in detail, detail
+
+# Shipped example secrets (non-secret 0/1 values) must not break diagnostics.
+example_secrets = os.path.abspath("dotfiles/opencode-secrets.env.example")
+hang = os.path.join(work, "hang_mcp.py")
+with open(hang, "w", encoding="utf-8") as handle:
+    handle.write("import time\ntime.sleep(30)\n")
+example_config = os.path.join(work, "env-example.json")
+with open(example_config, "w", encoding="utf-8") as handle:
+    json.dump(
+        {"mcp": {"servers": {
+            "context7": {
+                "type": "remote",
+                "url": url,
+                "headers": {"CONTEXT7_API_KEY": "{env:CONTEXT7_API_KEY}"},
+            },
+            "filesystem": {"type": "local", "command": ["python3", hang]},
+        }}},
+        handle,
+    )
+example_env = {
+    key: value
+    for key, value in os.environ.items()
+    if key not in ("CONTEXT7_API_KEY", "SMOKE_PROC_TOKEN")
+}
+example_env["HOME"] = home
+state["expected"] = {"CONTEXT7_API_KEY": "force-unauthorized"}
+state["reason"] = "invalid credentials, retry in 210s"
+json_proc = subprocess.run(
+    [
+        "python3", "scripts/mcp_smoke.py",
+        "--config", example_config, "--manifest", manifest,
+        "--secrets", example_secrets, "--only", "context7,filesystem",
+        "--timeout", "2", "--json",
+    ],
+    env=example_env, capture_output=True, text=True,
+)
+combined = json_proc.stdout + json_proc.stderr
+assert json_proc.returncode == 1, json_proc.returncode
+assert "***" not in combined, combined
+report = json.loads(json_proc.stdout)
+assert report["summary"]["failed"] == 2, report
+details = {item["server"]: item["detail"] for item in report["results"]}
+assert details["context7"].startswith("HTTP 401:"), details["context7"]
+assert "retry in 210s" in details["context7"], details["context7"]
+assert details["filesystem"] == "timed out after 2s", details["filesystem"]
+
+text_proc = subprocess.run(
+    [
+        "python3", "scripts/mcp_smoke.py",
+        "--config", example_config, "--manifest", manifest,
+        "--secrets", example_secrets, "--only", "context7,filesystem",
+        "--timeout", "2",
+    ],
+    env=example_env, capture_output=True, text=True,
+)
+text_output = text_proc.stdout + text_proc.stderr
+assert text_proc.returncode == 1, text_proc.returncode
+assert "HTTP 401" in text_proc.stdout, text_proc.stdout
+assert "retry in 210s" in text_proc.stdout, text_proc.stdout
+assert "timed out after 2s" in text_proc.stdout, text_proc.stdout
+assert "***" not in text_output, text_output
+state["reason"] = "invalid credentials"
+
+# Secret-name recognition table and minimum value length.
+sys.path.insert(0, "scripts")
+from mcp_smoke import is_secret_name, known_secrets
+
+for name in (
+    "CONTEXT7_API_KEY", "JSON_KEY", "SMOKE_PROC_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN",
+    "CONTEXT7_APIKEY", "CONTEXT7_API_KEYS", "CONTEXT7_KEY2", "GITHUB_TOKENS",
+    "GITHUB_PAT", "DB_PASSPHRASE", "CONTEXT7_AUTH", "DB_PASSWORD", "APP_CREDENTIALS",
+    "MY_SECRET", "DB_PWD",
+):
+    assert is_secret_name(name), name
+for name in (
+    "DISABLE_TELEMETRY", "JCODEMUNCH_TOKENIZER_DOWNLOAD", "KUBECONFIG",
+    "PROXMOX_MCP_CONFIG", "OPENCODE_MCP_FS_DIRS", "SMOKE_PROC_ONLY", "SMOKE_PLAIN_ONLY",
+):
+    assert not is_secret_name(name), name
+assert known_secrets({}, {
+    "CONTEXT7_APIKEY": "abcdef",
+    "CONTEXT7_AUTH": "abcde",
+    "DISABLE_TELEMETRY": "123456",
+}) == ("abcdef",)
+os.environ["SMOKE_TABLE_KEY2"] = "proc-table-secret"
+try:
+    assert "proc-table-secret" in known_secrets(
+        {"headers": {"X-Key": "{env:SMOKE_TABLE_KEY2}"}}, {}
+    )
+    os.environ["JCODEMUNCH_TOKENIZER_DOWNLOAD"] = "proc-table-plain"
+    try:
+        assert "proc-table-plain" not in known_secrets(
+            {"environment": {"X": "{env:JCODEMUNCH_TOKENIZER_DOWNLOAD}"}}, {}
+        )
+    finally:
+        del os.environ["JCODEMUNCH_TOKENIZER_DOWNLOAD"]
+finally:
+    del os.environ["SMOKE_TABLE_KEY2"]
+
+server.shutdown()
+PY
+python3 "$SMOKE_HOME/env_test.py" "$SMOKE_HOME"
 python3 - <<'PY'
 text = open("mcp/bin/browser.sh", encoding="utf-8").read()
 assert 'chromium|firefox|webkit) args+=(--browser "$browser")' in text
