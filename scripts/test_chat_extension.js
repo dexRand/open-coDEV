@@ -27,6 +27,7 @@ const sessionBodies = [];
 let sessionCounter = 0;
 let mcpReads = 0;
 let infoVersion = "2.5.1";
+let inboxRows = [];
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
@@ -53,6 +54,9 @@ const server = http.createServer((req, res) => {
       return send(200, { data: { id: `ses_${sessionCounter}`, location: body.location } });
     });
     return;
+  }
+  if (/^\/api\/session\/[^/]+\/inbox$/.test(url.pathname) && req.method === "GET") {
+    return send(200, { data: inboxRows });
   }
   if (url.pathname === "/api/mcp") {
     mcpReads += 1;
@@ -515,6 +519,61 @@ async function main() {
   provider.refreshInbox = originalRefreshInbox;
   provider.refreshPermissions = originalRefreshPermissions;
   provider.sessionID = previousSessionID;
+
+  // 6f. refreshInbox reads the text from the real GET /inbox row shape
+  //     (top-level payload), keeps delivery values, and still accepts the
+  //     older nested/text shapes without crashing.
+  const inboxSessionID = provider.sessionID;
+  provider.sessionID = "ses_test";
+  const latestQueue = () => posted.filter((item) => item.type === "queue").pop();
+
+  inboxRows = [
+    {
+      id: "msg_1",
+      type: "user",
+      payload: { text: "second message" },
+      delivery: "queue",
+    },
+  ];
+  posted.length = 0;
+  await provider.refreshInbox();
+  assert.deepStrictEqual(latestQueue().items, [
+    { id: "msg_1", text: "second message", delivery: "queue" },
+  ]);
+
+  inboxRows = [
+    { id: "msg_2", payload: { text: "steer me" }, delivery: "steer" },
+    { id: "msg_3", payload: { text: "queued" }, delivery: "queue" },
+  ];
+  posted.length = 0;
+  await provider.refreshInbox();
+  assert.deepStrictEqual(latestQueue().items, [
+    { id: "msg_2", text: "steer me", delivery: "steer" },
+    { id: "msg_3", text: "queued", delivery: "queue" },
+  ]);
+
+  inboxRows = [
+    { id: "msg_4", item: { payload: { text: "nested" }, delivery: "steer" } },
+    { id: "msg_5", text: "flat" },
+    { id: "msg_6", type: "user" },
+    {
+      id: "msg_7",
+      item: { payload: { text: "nested wins" } },
+      payload: { text: "top-level" },
+    },
+  ];
+  posted.length = 0;
+  await provider.refreshInbox();
+  assert.deepStrictEqual(latestQueue().items, [
+    { id: "msg_4", text: "nested", delivery: "steer" },
+    { id: "msg_5", text: "flat", delivery: "queue" },
+    { id: "msg_6", text: "", delivery: "queue" },
+    { id: "msg_7", text: "nested wins", delivery: "queue" },
+  ]);
+
+  inboxRows = [];
+  posted.length = 0;
+  provider.sessionID = inboxSessionID;
 
   // 7. Srv off offers to stop the background service too.
   let offered = [];

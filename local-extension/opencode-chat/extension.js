@@ -786,7 +786,7 @@ class ChatProvider {
       const rows = Array.isArray(response?.data) ? response.data : [];
       this.queue = rows.map((row) => ({
         id: String(row.id || row.inboxID || ""),
-        text: String(row.item?.payload?.text ?? row.text ?? ""),
+        text: String(row.item?.payload?.text ?? row.payload?.text ?? row.text ?? ""),
         delivery: String(row.delivery || row.item?.delivery || "queue"),
       }));
       this.post("queue", { items: this.queue });
