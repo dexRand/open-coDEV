@@ -691,7 +691,7 @@ class ChatProvider {
       const parts = model.split("/");
       const providerID = parts.shift();
       if (providerID && parts.length) {
-        body.model = { providerID, model: parts.join("/") };
+        body.model = { providerID, id: parts.join("/") };
       }
     }
     const response = await this.server.json("/api/session", {
