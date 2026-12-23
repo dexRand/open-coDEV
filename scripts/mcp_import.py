@@ -303,13 +303,15 @@ def guess_name(raw: dict) -> str:
 # ---------- server ----------
 
 
-def setting(ident: str, name: str, value: str, header: bool = False) -> tuple[dict, dict]:
+def setting(
+    ident: str, name: str, value: str, header: bool = False, placeholder: bool = True
+) -> tuple[dict, dict]:
     """One environment variable or header, and the secrets to store for it."""
     prefix = ""
     match = SCHEME_RE.fullmatch(value) if header else None
     if match:
         prefix, value = match.groups()
-    unset = is_placeholder(value)
+    unset = placeholder and is_placeholder(value)
     if prefix or is_secret(name, value):
         key = secret_name(ident, name)
         item = {"secret": key, **({"prefix": prefix} if prefix else {})}
@@ -801,16 +803,15 @@ def change(entry: dict, key: str, args) -> None:
             raise McpImportError(f"invalid name: {name}")
         no_reference(value, name)
         item = entry[group].get(name)
-        if item is None:
-            item = setting(ident, name, value, group == "headers")[0]
-            entry[group][name] = item
-        if "secret" in item:
+        if item is not None and "secret" in item:
             prefix = item.get("prefix", "")
             if prefix and value.lower().startswith(prefix.lower()):
                 value = value[len(prefix) :]
             store_secrets({item["secret"]: value})
         else:
-            item["value"] = value
+            item, found = setting(ident, name, value, group == "headers", placeholder=False)
+            entry[group][name] = item
+            store_secrets(found)
     elif kind == "secret" and name in secret_names(entry):
         store_secrets({name: value})
     else:
