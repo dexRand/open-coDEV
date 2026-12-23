@@ -78,6 +78,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reinstalling `search-skills` keeps the saved MinerU token.
 - Removing `mechanus` after more than one install takes its agents and default agent out of
   the config and restores yours.
+- Installing a catalog skill no longer replaces a skill folder you made with the same name;
+  an interrupted install can be repeated.
 
 ## [0.4.0] - 2026-12-22
 

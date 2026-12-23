@@ -168,6 +168,17 @@ Actions:
   `--telemetry=false`, `DISABLE_TELEMETRY=1`, and `~/.mwgrc` `"telemetry": false`.
   `search-skills` copies its three skills with scripts and creates
   `~/.local/share/open-codev/search-skills-venv`.
+  A catalog install/repair never overwrites a skill folder it did not create
+  (recorded in the lock) and never follows or replaces a symlink at the
+  destination: the folder or link is left untouched and a warning names the
+  skill. A pack skips only the clashing skill and installs and locks the rest;
+  when nothing could be installed the entry counts as failed, so `--strict`
+  exits with code 1. Failed installs roll back the folders copied in that run
+  and restore any previously installed ones, leaving no partial folders.
+  The `.env`-only `mineru-extract` folder created by **Setup keys** is not a
+  user skill: the skill is installed into it and `.env` (and its backups) are
+  kept. The `modern-web` CLI entry checks its destination the same way before
+  running the vendor CLI.
 - **Setup keys** (search-skills) — asks for Exa, Tavily, Grok, and MinerU values
   with password inputs (empty skips/keeps existing). It writes
   `~/.openclaw/credentials/search.json` and
@@ -213,8 +224,11 @@ The card then works like the others, with two more actions:
   dialog.
 
 A skill with the name of a catalog skill, of an installed one, or of a folder
-you made in `~/.config/opencode/skills` is refused, never overwritten. The
-reverse holds too: a catalog pack skips a skill you imported.
+you made in `~/.config/opencode/skills` is refused, never overwritten. Catalog
+installs are protected in the other direction too: a skill, pack, or CLI entry
+never overwrites a folder it did not create (including a symlink); a pack skips
+only the clashing skill and warns about it, and your imported skills are still
+skipped when a catalog pack has a skill with the same name.
 
 The same from the command line:
 
