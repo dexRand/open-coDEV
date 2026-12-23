@@ -1156,20 +1156,50 @@ else
   fi
 fi
 
+install_file_if_changed() {
+  local src="$1" dst="$2"
+  if ((DRY_RUN)); then
+    info "    ~ would copy $src -> $dst"
+    return
+  fi
+  mkdir -p "$(dirname "$dst")"
+  if [[ -f "$dst" ]]; then
+    if python3 - "$src" "$dst" <<'PY'
+import sys
+
+try:
+    with open(sys.argv[1], "rb") as src_handle, open(sys.argv[2], "rb") as dst_handle:
+        same = src_handle.read() == dst_handle.read()
+except OSError:
+    same = False
+raise SystemExit(0 if same else 1)
+PY
+    then
+      info "    already up to date: $dst"
+      return
+    fi
+  fi
+  if [[ -f "$dst" ]]; then
+    cp "$dst" "$dst.bak.$(date +%s)"
+  fi
+  local tmp="$dst.tmp.$$"
+  if ! cp "$src" "$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  if ! mv -f "$tmp" "$dst"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  info "    installed: $dst"
+}
+
 # ---------- 4/9 snippet ----------
 step "4/9  Snippet"
-if ((DRY_RUN)); then
-  while IFS=$'\t' read -r src base; do
-    info "    ~ $src -> $USER_DIR/snippets/$base"
-  done < <(python3 "$SCRIPT_DIR/scripts/lang.py" snippets --only-lang "$LANGS_CSV")
-else
-  mkdir -p "$USER_DIR/snippets"
-  while IFS=$'\t' read -r src base; do
-    [[ -n "$src" ]] || continue
-    cp -f "$src" "$USER_DIR/snippets/$base"
-    info "    installed: $USER_DIR/snippets/$base"
-  done < <(python3 "$SCRIPT_DIR/scripts/lang.py" snippets --only-lang "$LANGS_CSV")
-fi
+while IFS=$'\t' read -r src base; do
+  [[ -n "$src" ]] || continue
+  install_file_if_changed "$src" "$USER_DIR/snippets/$base"
+done < <(python3 "$SCRIPT_DIR/scripts/lang.py" snippets --only-lang "$LANGS_CSV")
 
 # ---------- 5/9 shell + secrets ----------
 step "5/9  Shell and OpenCode secrets"
@@ -1215,32 +1245,6 @@ else:
             os.remove(tmp)
     print(f"    updated: {path}")
 PY
-}
-
-install_file_if_changed() {
-  local src="$1" dst="$2"
-  if ((DRY_RUN)); then
-    info "    ~ would copy $src -> $dst"
-    return
-  fi
-  mkdir -p "$(dirname "$dst")"
-  if [[ -f "$dst" ]] && cmp -s "$src" "$dst"; then
-    info "    already up to date: $dst"
-    return
-  fi
-  if [[ -f "$dst" ]]; then
-    cp "$dst" "$dst.bak.$(date +%s)"
-  fi
-  local tmp="$dst.tmp.$$"
-  if ! cp "$src" "$tmp"; then
-    rm -f "$tmp"
-    return 1
-  fi
-  if ! mv -f "$tmp" "$dst"; then
-    rm -f "$tmp"
-    return 1
-  fi
-  info "    installed: $dst"
 }
 
 install_secrets_example() {
