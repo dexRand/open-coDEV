@@ -15,6 +15,35 @@ const MCP_OFF_KEY = "opencodeChat.mcpOff";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const enc = (value) => encodeURIComponent(value);
 
+function errorText(error) {
+  if (error && typeof error === "object") {
+    const message = error.message;
+    if (message !== undefined && message !== null) {
+      const text = String(message);
+      if (text && text !== "[object Object]") return text;
+    }
+    try {
+      const json = JSON.stringify(error);
+      if (json && json !== "{}" && json !== "[object Object]") return json;
+    } catch {}
+    return "";
+  }
+  if (error === undefined || error === null) return "";
+  const text = String(error);
+  return text === "[object Object]" ? "" : text;
+}
+
+function toolText(data) {
+  if (Array.isArray(data.content)) {
+    const text = data.content
+      .filter((part) => part && part.type === "text")
+      .map((part) => String(part.text || ""))
+      .join("");
+    if (text) return text;
+  }
+  return errorText(data.error) || String(data.text || "");
+}
+
 function config() {
   return vscode.workspace.getConfiguration("opencodeChat");
 }
@@ -987,10 +1016,16 @@ class ChatProvider {
         break;
       case "session.execution.succeeded":
       case "session.execution.failed":
+      case "session.execution.interrupted":
         this.running = false;
         this.post("running", { value: false });
         this.post("permission", { items: [] });
         this.refreshInbox().catch(() => {});
+        if (event.type === "session.execution.failed") {
+          this.post("error", {
+            message: errorText(data.error) || "Run failed",
+          });
+        }
         break;
       case "session.text.started":
         this.post("assistantStart", {
@@ -1037,12 +1072,7 @@ class ChatProvider {
           messageID: data.assistantMessageID || "assistant",
           id: data.id,
           ok: event.type === "session.tool.success",
-          text: Array.isArray(data.content)
-            ? data.content
-                .filter((part) => part && part.type === "text")
-                .map((part) => String(part.text || ""))
-                .join("")
-            : String(data.error || data.text || ""),
+          text: toolText(data),
         });
         break;
       case "session.inbox.enqueued":
