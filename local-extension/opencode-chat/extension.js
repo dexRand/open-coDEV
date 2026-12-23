@@ -64,6 +64,100 @@ function secretsPath() {
   return configured;
 }
 
+function envValue(name) {
+  const value = process.env[name];
+  return value === undefined ? "" : String(value);
+}
+
+/* Read $NAME or ${NAME} at index i; null means leave the $ literal. */
+function readVariable(raw, i) {
+  if (raw[i + 1] === "{") {
+    const match = raw.slice(i + 2).match(/^([A-Za-z_][A-Za-z0-9_]*)\}/);
+    if (!match) return null;
+    return { value: envValue(match[1]), next: i + 2 + match[0].length };
+  }
+  const match = raw.slice(i + 1).match(/^[A-Za-z_][A-Za-z0-9_]*/);
+  if (!match) return null;
+  return { value: envValue(match[0]), next: i + 1 + match[0].length };
+}
+
+/* Parse a secrets.env value like bash does for the safe subset we write:
+ * single quotes literal, double quotes expand $NAME and \" \\ \$, unquoted
+ * expands $NAME, backslash escapes and a leading ~. No command substitution. */
+function parseSecretValue(raw) {
+  let out = "";
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === "'") {
+      const end = raw.indexOf("'", i + 1);
+      if (end === -1) {
+        out += raw.slice(i + 1);
+        i = raw.length;
+      } else {
+        out += raw.slice(i + 1, end);
+        i = end + 1;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      i += 1;
+      while (i < raw.length && raw[i] !== '"') {
+        const c = raw[i];
+        if (c === "\\") {
+          const next = raw[i + 1];
+          if (next === '"' || next === "\\" || next === "$" || next === "`") {
+            out += next;
+            i += 2;
+            continue;
+          }
+          out += "\\";
+          i += 1;
+          continue;
+        }
+        if (c === "$") {
+          const variable = readVariable(raw, i);
+          if (variable) {
+            out += variable.value;
+            i = variable.next;
+            continue;
+          }
+        }
+        out += c;
+        i += 1;
+      }
+      if (i < raw.length) i += 1;
+      continue;
+    }
+    if (ch === "\\") {
+      if (i + 1 < raw.length) {
+        out += raw[i + 1];
+        i += 2;
+      } else {
+        out += "\\";
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "~" && i === 0 && (raw.length === 1 || raw[1] === "/")) {
+      out += os.homedir();
+      i += 1;
+      continue;
+    }
+    if (ch === "$") {
+      const variable = readVariable(raw, i);
+      if (variable) {
+        out += variable.value;
+        i = variable.next;
+        continue;
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 /* Load KEY=VALUE from secrets.env without logging values. */
 function loadSecrets() {
   const file = secretsPath();
@@ -82,21 +176,7 @@ function loadSecrets() {
       /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/
     );
     if (!match) continue;
-    let value = match[2].trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    value = value
-      .replace(/^~(?=\/|$)/, os.homedir())
-      .replace(/\$\{HOME\}|\$HOME/g, os.homedir());
-    value = value.replace(
-      /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g,
-      (_match, braced, bare) => process.env[braced || bare] || ""
-    );
-    secrets[match[1]] = value;
+    secrets[match[1]] = parseSecretValue(match[2].trim());
   }
   return secrets;
 }
@@ -1525,4 +1605,4 @@ function activate(context) {
 
 function deactivate() {}
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, loadSecrets };
