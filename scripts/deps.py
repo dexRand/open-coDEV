@@ -135,7 +135,9 @@ def update(browser: str | None = None) -> int:
     playwright = lock.get("playwright") or {}
     if playwright:
         selected = browser or playwright.get("browser", "chromium")
-        install_deps.ensure_playwright_browser(selected, force=True)
+        if not install_deps.ensure_playwright_browser(selected, force=True):
+            warn("update incomplete")
+            return 1
     info("update complete")
     return 0
 

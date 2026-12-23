@@ -68,6 +68,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   language pack.
 - `new-project.sh --lang python` works with capitals, dots, and repeated separators in the
   name, and prints the right run commands.
+- `ocdeps update` exits with an error when the Playwright update fails, instead of saying
+  `update complete`.
 
 ## [0.4.0] - 2026-12-22
 

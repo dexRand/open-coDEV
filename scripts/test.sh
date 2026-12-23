@@ -1970,6 +1970,94 @@ fi
 snip_same "$SNIP_HOME/original.json" "${snip_backups[0]}"
 snip_same "$SNIP_PACK" "$SNIP_NOCMP_HOME/.config/Code - OSS/User/snippets/python.json"
 
+echo "==> ocdeps update"
+DEPS_HOME="$TMP_HOME/ocdeps-update"
+mkdir -p "$DEPS_HOME"
+HOME="$DEPS_HOME" python3 - "$TMP_HOME/ocdeps-update" <<'PY'
+import contextlib
+import io
+import os
+import pathlib
+import sys
+
+os.environ.pop("PLAYWRIGHT_BROWSERS_PATH", None)
+sys.path.insert(0, "scripts")
+import deps  # noqa: E402
+import install_deps  # noqa: E402
+
+root = pathlib.Path(sys.argv[1])
+
+
+def stub_npx(name: str, body: str) -> str:
+    path = root / name
+    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    path.chmod(0o755)
+    return str(path)
+
+
+bad_npx = stub_npx("npx-fail", "echo ECONNRESET >&2\nexit 1")
+silent_npx = stub_npx("npx-silent", "exit 0")
+good_npx = stub_npx(
+    "npx-ok", 'mkdir -p "$HOME/.cache/ms-playwright/chromium-stub"\nexit 0'
+)
+install_deps.latest_npm = lambda package: {
+    "version": "0.0.2",
+    "dependencies": {"playwright": "1"},
+}
+sys.argv = ["deps.py", "update"]
+
+
+def run_update():
+    out = io.StringIO()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = deps.main()
+    return code, out.getvalue(), err.getvalue()
+
+
+# Failed browser download: non-zero exit, incomplete message, old lock entry.
+install_deps.write_lock(
+    {"playwright": {"mcpVersion": "0.0.1", "browser": "chromium"}}
+)
+install_deps.ensure_node = lambda *a, **k: bad_npx
+code, out, err = run_update()
+assert code == 1, f"expected exit 1, got {code}"
+assert "warning: update incomplete" in err, err
+assert "update complete" not in out + err, out + err
+assert install_deps.read_lock()["playwright"]["mcpVersion"] == "0.0.1"
+
+# npx exits 0 but leaves no browser: still a failed update.
+install_deps.write_lock(
+    {"playwright": {"mcpVersion": "0.0.1", "browser": "chromium"}}
+)
+install_deps.ensure_node = lambda *a, **k: silent_npx
+code, out, err = run_update()
+assert code == 1, f"expected exit 1, got {code}"
+assert "warning: update incomplete" in err, err
+assert "update complete" not in out + err, out + err
+assert install_deps.read_lock()["playwright"]["mcpVersion"] == "0.0.1"
+
+# Successful browser update: exit 0, complete message, lock updated.
+install_deps.write_lock(
+    {"playwright": {"mcpVersion": "0.0.1", "browser": "chromium"}}
+)
+install_deps.ensure_node = lambda *a, **k: good_npx
+code, out, err = run_update()
+assert code == 0, (code, out, err)
+assert "update complete" in out, out
+assert "update incomplete" not in out + err, out + err
+assert install_deps.read_lock()["playwright"]["mcpVersion"] == "0.0.2"
+
+# No dependencies installed: exit 0 and the existing message.
+install_deps.write_lock({})
+code, out, err = run_update()
+assert code == 0, (code, out, err)
+assert "no dependencies installed" in out, out
+assert "update complete" not in out + err, out + err
+assert "update incomplete" not in out + err, out + err
+print("    ocdeps update OK")
+PY
+
 echo "==> dry-run in a temporary HOME"
 HOME="$TMP_HOME" ./install.sh --dry-run --skip-extensions --skip-skills --skip-shell >/dev/null
 HOME="$TMP_HOME" ./install.sh --only-lang python --dry-run --skip-extensions --skip-skills --skip-shell >/dev/null
