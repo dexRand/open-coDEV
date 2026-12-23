@@ -47,12 +47,13 @@ The install copies:
 4. All four agents default to `deepseek/deepseek-flash` (MONOLITH-00 with `#high`
    reasoning effort, ARBITER with `#low`). In Shop → Skills → mechanus use
    **Setup models** to pick a model per agent from `opencode models`; the current
-   model is preselected and entries containing `free` are marked `free` (OpenCode
-   free models such as `opencode/deepseek-v4.1-flash-free` and
-   `opencode/nemotron-3.5-super-vl-free` are listed when available). Changes are
-   written to `~/.config/opencode/opencode.jsonc` with a backup. You can also
-   edit the `model` fields manually. **Setup models** lists models without the
-   effort suffix: after using it, add `#high` / `#low` back by hand if you want it.
+   model, including any effort suffix such as `#high` / `#low`, is preselected,
+   and the plain models are still available to choose. Entries containing `free`
+   are marked `free` (OpenCode free models such as
+   `opencode/deepseek-v4.1-flash-free` and `opencode/nemotron-3.5-super-vl-free`
+   are listed when available). Changes are written to
+   `~/.config/opencode/opencode.jsonc` with a backup. You can also edit the
+   `model` fields manually.
 
 ### Remove
 

@@ -1279,8 +1279,10 @@ class ShopProvider {
     for (const [name, role] of agents) {
       const chosen = current[name] || '';
       if (models.length) {
+        const base = chosen.split('#')[0];
+        const listed = chosen && (models.includes(chosen) || models.includes(base));
         const items = [
-          ...(chosen && models.includes(chosen) ? [chosen] : []),
+          ...(listed ? [chosen] : []),
           ...models.filter((model) => model !== chosen),
         ].map((model) => ({
           label: model,
