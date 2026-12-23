@@ -157,11 +157,40 @@ case "$action" in
     fi
     ;;
   restart)
-    mapfile -t connected < <(connected_names)
-    if ((${#connected[@]} > 0)); then
-      "$0" off "${connected[@]}" || true
+    if (($# == 0)); then
+      mapfile -t connected < <(connected_names)
+      if ((${#connected[@]} > 0)); then
+        "$0" off "${connected[@]}" || true
+      fi
+      "$0" on
+    else
+      failed=0
+      names=()
+      for name in "$@"; do
+        is_known "$name" || { warn "unknown MCP: $name"; failed=1; }
+        found=0
+        for prev in "${names[@]}"; do
+          [[ "$prev" == "$name" ]] && { found=1; break; }
+        done
+        ((found)) || names+=("$name")
+      done
+      if ((failed)); then
+        exit 1
+      fi
+      online="$(connected_names)"
+      targets=()
+      for name in "${names[@]}"; do
+        if grep -Fxq "$name" <<< "$online"; then
+          targets+=("$name")
+        fi
+      done
+      failed=0
+      if ((${#targets[@]} > 0)); then
+        "$0" off "${targets[@]}" || failed=$?
+      fi
+      "$0" on "${names[@]}" || failed=$?
+      exit "$failed"
     fi
-    "$0" on "$@"
     ;;
   -h|--help|help)
     usage
