@@ -9,9 +9,12 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 SCRIPT = pathlib.Path(__file__).resolve().parent / "install_skills.py"
@@ -19,6 +22,33 @@ SCRIPT = pathlib.Path(__file__).resolve().parent / "install_skills.py"
 
 def skill(name: str, text: str = "Body.\n", extra: str = "") -> str:
     return f"---\nname: {name}\ndescription: About {name}.\n{extra}---\n\n{text}"
+
+
+def wait_for_marker(test: unittest.TestCase, path: pathlib.Path, proc) -> None:
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if path.exists():
+            return
+        if proc.poll() is not None:
+            out, err = proc.communicate()
+            test.fail(f"process exited before marker: {out}{err}")
+        time.sleep(0.02)
+    test.fail(f"marker not reached: {path}")
+
+
+def stop_process(test: unittest.TestCase, proc, signum: int, group: bool = False) -> int:
+    if group:
+        os.killpg(proc.pid, signum)
+    else:
+        proc.send_signal(signum)
+    try:
+        proc.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        test.fail("process did not stop after signal")
+    test.assertNotEqual(proc.returncode, 0)
+    return proc.returncode
 
 
 class ImportTest(unittest.TestCase):
@@ -425,6 +455,374 @@ class ImportTest(unittest.TestCase):
         self.run_cli("list")
 
 
+class CatalogInstallTest(unittest.TestCase):
+    """Catalog installs never overwrite folders they did not create."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory(prefix="oc-catalog-test-")
+        self.addCleanup(temp.cleanup)
+        self.root = pathlib.Path(temp.name).resolve()
+        self.home = self.root / "home"
+        self.config = self.home / ".config" / "opencode"
+        self.config.mkdir(parents=True)
+        self.skills = self.config / "skills"
+        self.lock_path = self.config / "skills.lock.json"
+        (self.home / ".gitconfig").write_text(
+            f'[url "file://{self.root}/github/"]\n\tinsteadOf = https://github.com/\n'
+            "[user]\n\tname = Test\n\temail = test@example.com\n"
+            "[init]\n\tdefaultBranch = main\n",
+            encoding="utf-8",
+        )
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(HOME=str(self.home), PYTHONDONTWRITEBYTECODE="1")
+
+    # ---------- helpers ----------
+
+    def remote(self, repo: str) -> pathlib.Path:
+        return self.root / "github" / f"{repo}.git"
+
+    def git(self, repo: str, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(self.remote(repo)), *args],
+            env=self.env, check=True, capture_output=True, text=True,
+        ).stdout.strip()  # fmt: skip
+
+    def commit(self, repo: str, files: dict[str, str | None]) -> str:
+        path = self.remote(repo)
+        if not path.exists():
+            path.mkdir(parents=True)
+            self.git(repo, "init", "-q")
+        for rel, text in files.items():
+            target = path / rel
+            if text is None:
+                target.unlink()
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "change")
+        return self.git(repo, "rev-parse", "HEAD")
+
+    def run_cli(self, *args: str, code: int = 0) -> str:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            env=self.env, cwd=self.root, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, code, output)
+        self.assertNotIn("Traceback", output)
+        return output if code else result.stdout
+
+    def install_args(self, ident: str, strict: bool = False) -> list[str]:
+        args = [
+            "install", "--ids", ident,
+            "--dest", str(self.skills), "--lock", str(self.lock_path),
+        ]
+        if strict:
+            args.append("--strict")
+        return args
+
+    def lock(self) -> dict:
+        if not self.lock_path.exists():
+            return {}
+        return json.loads(self.lock_path.read_text())["skills"]
+
+    def snapshot(self, folder: pathlib.Path) -> dict[str, bytes]:
+        return {
+            str(path.relative_to(folder)): path.read_bytes()
+            for path in sorted(folder.rglob("*"))
+            if path.is_file()
+        }
+
+    # ---------- catalog installs ----------
+
+    def test_single_user_folder_is_not_overwritten(self) -> None:
+        self.commit(
+            "vercel-labs/skills", {"skills/find-skills/SKILL.md": skill("find-skills")}
+        )
+        folder = self.skills / "find-skills"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("MINE\n", encoding="utf-8")
+        (folder / "notes.md").write_text("notes\n", encoding="utf-8")
+        before = self.snapshot(folder)
+
+        # Without --strict a skipped skill is only a warning.
+        self.run_cli(*self.install_args("find-skills"))
+        self.assertEqual(self.snapshot(folder), before)
+        self.assertNotIn("find-skills", self.lock())
+
+        output = self.run_cli(*self.install_args("find-skills", strict=True), code=1)
+        self.assertIn("find-skills", output)
+        self.assertIn("was not created by open-coDEV: not overwritten", output)
+        self.assertIn("failed: find-skills", output)
+        self.assertEqual(self.snapshot(folder), before)
+        self.assertNotIn("find-skills", self.lock())
+
+        # Removing the entry never deletes the user's folder.
+        self.run_cli(
+            "remove", "--ids", "find-skills",
+            "--dest", str(self.skills), "--lock", str(self.lock_path),
+        )  # fmt: skip
+        self.assertEqual(self.snapshot(folder), before)
+        self.assertNotIn("find-skills", self.lock())
+
+    def test_pack_skips_only_clashing_skill(self) -> None:
+        self.commit(
+            "addyosmani/agent-skills",
+            {
+                "skills/alpha/SKILL.md": skill("alpha"),
+                "skills/beta/SKILL.md": skill("beta"),
+                "skills/gamma/SKILL.md": skill("gamma"),
+            },
+        )
+        user = self.skills / "beta"
+        user.mkdir(parents=True)
+        (user / "SKILL.md").write_text("MINE\n", encoding="utf-8")
+        before = self.snapshot(user)
+
+        self.run_cli(*self.install_args("agent-skills", strict=True))
+
+        self.assertEqual(self.snapshot(user), before)
+        self.assertTrue((self.skills / "alpha/SKILL.md").is_file())
+        self.assertTrue((self.skills / "gamma/SKILL.md").is_file())
+        locked = self.lock()
+        self.assertEqual(sorted(locked), ["alpha", "gamma"])
+        self.assertEqual(locked["alpha"]["pack"], "agent-skills")
+        self.assertEqual(locked["gamma"]["pack"], "agent-skills")
+
+    def test_pack_all_clash_fails_only_with_strict(self) -> None:
+        self.commit(
+            "addyosmani/agent-skills",
+            {"skills/alpha/SKILL.md": skill("alpha"), "skills/beta/SKILL.md": skill("beta")},
+        )
+        for name in ("alpha", "beta"):
+            folder = self.skills / name
+            folder.mkdir(parents=True)
+            (folder / "SKILL.md").write_text(f"MINE {name}\n", encoding="utf-8")
+        before = self.snapshot(self.skills)
+
+        self.run_cli(*self.install_args("agent-skills"))
+        self.assertEqual(self.snapshot(self.skills), before)
+        self.assertEqual(self.lock(), {})
+
+        output = self.run_cli(*self.install_args("agent-skills", strict=True), code=1)
+        self.assertIn("failed: agent-skills", output)
+        self.assertEqual(self.snapshot(self.skills), before)
+        self.assertEqual(self.lock(), {})
+
+    def test_reinstall_replaces_a_locked_skill(self) -> None:
+        self.commit(
+            "vercel-labs/skills",
+            {
+                "skills/find-skills/SKILL.md": skill("find-skills", "First.\n"),
+                "skills/find-skills/old.md": "Old.\n",
+            },
+        )
+        self.run_cli(*self.install_args("find-skills", strict=True))
+        self.assertIn("find-skills", self.lock())
+        self.assertTrue((self.skills / "find-skills/old.md").is_file())
+        self.commit(
+            "vercel-labs/skills",
+            {
+                "skills/find-skills/SKILL.md": skill("find-skills", "Second.\n"),
+                "skills/find-skills/old.md": None,
+                "skills/find-skills/new.md": "New.\n",
+            },
+        )
+        self.run_cli(*self.install_args("find-skills", strict=True))
+        self.assertIn("Second.", (self.skills / "find-skills/SKILL.md").read_text())
+        self.assertFalse((self.skills / "find-skills/old.md").exists())
+        self.assertEqual((self.skills / "find-skills/new.md").read_text(), "New.\n")
+
+    def test_interrupted_second_entry_keeps_first_entry_owned(self) -> None:
+        self.commit(
+            "vercel-labs/skills", {"skills/find-skills/SKILL.md": skill("find-skills")}
+        )
+        self.commit(
+            "addyosmani/agent-skills", {"skills/alpha/SKILL.md": skill("alpha")}
+        )
+        real_git = shutil.which("git")
+        self.assertIsNotNone(real_git)
+        fakebin = self.root / "fakebin"
+        fakebin.mkdir()
+        marker = self.root / "second-clone.started"
+        fake = fakebin / "git"
+        fake.write_text(
+            "#!/bin/sh\n"
+            'case "$*" in *addyosmani/agent-skills*) '
+            f"touch {str(marker)!r}; exec sleep 20;; esac\n"
+            f"exec {real_git!r} \"$@\"\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        env = dict(self.env)
+        env["PATH"] = f"{fakebin}{os.pathsep}{self.env['PATH']}"
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                str(SCRIPT),
+                *self.install_args("find-skills,agent-skills", strict=True),
+            ],
+            env=env, cwd=self.root, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            start_new_session=True,
+        )  # fmt: skip
+        wait_for_marker(self, marker, proc)
+        stop_process(self, proc, signal.SIGINT)
+
+        locked = self.lock()
+        self.assertIn("find-skills", locked)
+        self.assertTrue((self.skills / "find-skills/SKILL.md").is_file())
+
+        self.run_cli(*self.install_args("find-skills,agent-skills", strict=True))
+        locked = self.lock()
+        self.assertEqual(sorted(locked), ["alpha", "find-skills"])
+        self.assertTrue((self.skills / "find-skills/SKILL.md").is_file())
+        self.assertTrue((self.skills / "alpha/SKILL.md").is_file())
+
+    def test_symlink_destination_is_always_protected(self) -> None:
+        self.commit(
+            "vercel-labs/skills", {"skills/find-skills/SKILL.md": skill("find-skills")}
+        )
+        target = self.root / "my-skill"
+        target.mkdir()
+        (target / "SKILL.md").write_text("MINE\n", encoding="utf-8")
+        before = self.snapshot(target)
+        self.skills.mkdir(parents=True, exist_ok=True)
+        link = self.skills / "find-skills"
+        link.symlink_to(target)
+        # Even a lock record does not allow replacing a symlink.
+        self.lock_path.write_text(
+            json.dumps({"skills": {"find-skills": {"id": "find-skills", "pack": "find-skills"}}}),
+            encoding="utf-8",
+        )
+
+        output = self.run_cli(*self.install_args("find-skills", strict=True), code=1)
+        self.assertIn("find-skills", output)
+        self.assertIn("symlink", output)
+        self.assertIn("not overwritten", output)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(link.resolve(), target)
+        self.assertEqual(self.snapshot(target), before)
+
+    def test_modern_web_cli_protects_user_folder(self) -> None:
+        folder = self.skills / "modern-web-guidance"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("MINE\n", encoding="utf-8")
+        before = self.snapshot(folder)
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1]);"
+            "import install_deps, install_skills;"
+            "install_deps.ensure_node = lambda *a, **k: (_ for _ in ()).throw("
+            "AssertionError('npx should not run'));"
+            "sys.argv = ['install_skills.py', 'install', '--ids', 'modern-web',"
+            " '--strict', '--dest', sys.argv[2], '--lock', sys.argv[3]];"
+            "raise SystemExit(install_skills.main())"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(SCRIPT.parent), str(self.skills), str(self.lock_path)],
+            env=self.env, cwd=self.root, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, output)
+        self.assertIn("modern-web-guidance", output)
+        self.assertIn("was not created by open-coDEV: not overwritten", output)
+        self.assertIn("failed: modern-web", output)
+        self.assertEqual(self.snapshot(folder), before)
+        self.assertNotIn("modern-web-guidance", self.lock())
+
+    def test_malformed_lock_entry_does_not_unprotect_user_folder(self) -> None:
+        self.commit(
+            "vercel-labs/skills", {"skills/find-skills/SKILL.md": skill("find-skills")}
+        )
+        folder = self.skills / "find-skills"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("MINE\n", encoding="utf-8")
+        before = self.snapshot(folder)
+        self.lock_path.write_text(
+            json.dumps({"skills": {"find-skills": "not-a-dict"}}), encoding="utf-8"
+        )
+
+        output = self.run_cli(*self.install_args("find-skills", strict=True), code=1)
+        self.assertIn("not overwritten", output)
+        self.assertEqual(self.snapshot(folder), before)
+
+    def test_remove_after_symlink_skip_keeps_link_and_target(self) -> None:
+        target = self.root / "my-skill"
+        target.mkdir()
+        (target / "SKILL.md").write_text("MINE\n", encoding="utf-8")
+        before = self.snapshot(target)
+        self.skills.mkdir(parents=True, exist_ok=True)
+        link = self.skills / "find-skills"
+        link.symlink_to(target)
+        self.lock_path.write_text(
+            json.dumps({"skills": {"find-skills": {"id": "find-skills", "pack": "find-skills"}}}),
+            encoding="utf-8",
+        )
+
+        self.run_cli(
+            "remove", "--ids", "find-skills",
+            "--dest", str(self.skills), "--lock", str(self.lock_path),
+        )  # fmt: skip
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(link.resolve(), target)
+        self.assertEqual(self.snapshot(target), before)
+        self.assertNotIn("find-skills", self.lock())
+
+    def test_modern_web_cli_reinstalls_locked_skill(self) -> None:
+        folder = self.skills / "modern-web-guidance"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("OLD\n", encoding="utf-8")
+        self.lock_path.write_text(
+            json.dumps(
+                {
+                    "skills": {
+                        "modern-web-guidance": {
+                            "id": "modern-web-guidance",
+                            "pack": "modern-web",
+                            "kind": "cli",
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        code = "\n".join(
+            [
+                "import os, subprocess, sys",
+                f"sys.path.insert(0, {str(SCRIPT.parent)!r})",
+                "import install_deps, install_skills",
+                "install_deps.ensure_node = lambda *a, **k: '/bin/true'",
+                "real = install_skills.subprocess.run",
+                "def fake(cmd, **kw):",
+                "    if cmd and str(cmd[0]) == '/bin/true':",
+                "        home = kw.get('env', {}).get('HOME', '')",
+                "        src = os.path.join(home, '.agents', 'skills', 'modern-web-guidance')",
+                "        os.makedirs(src, exist_ok=True)",
+                "        with open(os.path.join(src, 'SKILL.md'), 'w', encoding='utf-8') as h:",
+                "            h.write('---\\nname: modern-web-guidance\\n---\\nNew\\n')",
+                "        return subprocess.CompletedProcess(cmd, 0, '', '')",
+                "    return real(cmd, **kw)",
+                "install_skills.subprocess.run = fake",
+                ("sys.argv = ['install_skills.py', 'install', '--ids', 'modern-web',"
+                " '--strict', '--dest', "
+                f"{str(self.skills)!r}, '--lock', {str(self.lock_path)!r}]"),
+                "raise SystemExit(install_skills.main())",
+            ]
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            env=self.env, cwd=self.root, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("New", (folder / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn("modern-web-guidance", self.lock())
+
+
 class SearchSkillsReinstallTest(unittest.TestCase):
     """search-skills pack install, MinerU token preservation and removal."""
 
@@ -636,6 +1034,202 @@ class SearchSkillsReinstallTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(dest / ".env"))
         self.assertFalse(os.path.lexists(dest / ".env.bak.1"))
         self.assertEqual(outside.read_text(encoding="utf-8"), "LEAK=1\n")
+
+    def test_install_into_env_only_folder_keeps_env(self) -> None:
+        self.save_mineru_token("FAKE")
+        dest = self.skills / "mineru-extract"
+        backup = dest / ".env.bak.1700000000"
+        backup.write_text("MINERU_TOKEN=OLD\n", encoding="utf-8")
+        backup.chmod(0o600)
+        self.install_pack()
+        self.assertTrue((dest / "SKILL.md").is_file())
+        self.assertIn("MINERU_TOKEN=FAKE", (dest / ".env").read_text(encoding="utf-8"))
+        self.assertEqual(backup.read_text(encoding="utf-8"), "MINERU_TOKEN=OLD\n")
+        self.assertTrue(self.mineru_status()["mineru"])
+        self.assertEqual(sorted(self.lock()), ["content-extract", "mineru-extract", "search-layer"])
+
+    def test_mineru_folder_with_user_files_is_protected(self) -> None:
+        dest = self.skills / "mineru-extract"
+        dest.mkdir(parents=True)
+        (dest / ".env").write_text("MINERU_TOKEN=MINE\n", encoding="utf-8")
+        (dest / "notes.md").write_text("notes\n", encoding="utf-8")
+        self.install_pack()
+        self.assertEqual((dest / ".env").read_text(encoding="utf-8"), "MINERU_TOKEN=MINE\n")
+        self.assertEqual((dest / "notes.md").read_text(encoding="utf-8"), "notes\n")
+        self.assertFalse((dest / "SKILL.md").exists())
+        self.assertTrue((self.skills / "search-layer/SKILL.md").is_file())
+        self.assertTrue((self.skills / "content-extract/SKILL.md").is_file())
+        self.assertEqual(sorted(self.lock()), ["content-extract", "search-layer"])
+
+    def test_mineru_folder_with_env_symlink_is_protected(self) -> None:
+        outside = self.root / "outside.env"
+        outside.write_text("LEAK=1\n", encoding="utf-8")
+        dest = self.skills / "mineru-extract"
+        dest.mkdir(parents=True)
+        (dest / ".env").symlink_to(outside)
+        self.install_pack()
+        self.assertTrue((dest / ".env").is_symlink())
+        self.assertEqual(outside.read_text(encoding="utf-8"), "LEAK=1\n")
+        self.assertFalse((dest / "SKILL.md").exists())
+        self.assertNotIn("mineru-extract", self.lock())
+
+    def fail_python_venv(self) -> None:
+        stub = (
+            self.home
+            / ".local"
+            / "share"
+            / "open-codev"
+            / "search-skills-venv"
+            / "bin"
+            / "python"
+        )
+        if stub.exists():
+            stub.unlink()
+        self._path = self.env["PATH"]
+        fake = self.root / "fakebin"
+        fake.mkdir(exist_ok=True)
+        uv = fake / "uv"
+        uv.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        uv.chmod(0o755)
+        self.env["PATH"] = f"{fake}{os.pathsep}{self.env['PATH']}"
+
+    def restore_python_venv(self) -> None:
+        self.env["PATH"] = self._path
+        stub = (
+            self.home
+            / ".local"
+            / "share"
+            / "open-codev"
+            / "search-skills-venv"
+            / "bin"
+            / "python"
+        )
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        stub.chmod(0o755)
+
+    def lock(self) -> dict:
+        path = self.config / "skills.lock.json"
+        return json.loads(path.read_text())["skills"] if path.exists() else {}
+
+    def test_failed_install_keeps_env_only_stub(self) -> None:
+        self.save_mineru_token("TOPSECRET")
+        dest = self.skills / "mineru-extract"
+        env_path = dest / ".env"
+        content = env_path.read_text(encoding="utf-8")
+        self.assertEqual(env_path.stat().st_mode & 0o777, 0o600)
+        self.fail_python_venv()
+        output = self.run_cli(*self.install_args(), code=1)
+        self.assertIn("failed: search-skills", output)
+        self.assertNotIn("+ mineru-extract", output)
+        self.assertTrue(env_path.is_file())
+        self.assertEqual(env_path.read_text(encoding="utf-8"), content)
+        self.assertEqual(env_path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(sorted(os.listdir(dest)), [".env"])
+        self.assertFalse((self.skills / "search-layer").exists())
+        self.assertEqual(self.lock(), {})
+        self.restore_python_venv()
+        self.install_pack()
+        self.assertTrue((dest / "SKILL.md").is_file())
+        self.assertEqual(env_path.read_text(encoding="utf-8"), content)
+        self.assertEqual(env_path.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(self.mineru_status()["mineru"])
+
+    def interrupt_during_venv(self, signum: int) -> None:
+        self.fail_python_venv()
+        marker = self.root / "uv.started"
+        uv = self.root / "fakebin" / "uv"
+        uv.write_text(
+            f"#!/bin/sh\ntouch {str(marker)!r}\nexec sleep 20\n", encoding="utf-8"
+        )
+        uv.chmod(0o755)
+        proc = subprocess.Popen(
+            [sys.executable, str(SCRIPT), *self.install_args()],
+            env=self.env, cwd=self.root, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            start_new_session=True,
+        )  # fmt: skip
+        wait_for_marker(self, marker, proc)
+        stop_process(self, proc, signum, group=signum == signal.SIGTERM)
+
+    def test_sigterm_during_venv_keeps_owned_leftovers_for_retry(self) -> None:
+        self.interrupt_during_venv(signal.SIGTERM)
+        names = ["search-layer", "content-extract", "mineru-extract"]
+        locked = self.lock()
+        self.assertEqual(sorted(locked), sorted(names))
+        for name in names:
+            self.assertIsInstance(locked[name], dict)
+            self.assertEqual(locked[name]["pack"], "search-skills")
+            self.assertTrue((self.skills / name / "SKILL.md").is_file(), name)
+        self.restore_python_venv()
+        self.install_pack()
+        self.assertEqual(sorted(self.lock()), sorted(names))
+        for name in names:
+            self.assertTrue((self.skills / name / "SKILL.md").is_file(), name)
+
+    def test_sigint_during_venv_rolls_back_and_retry_installs(self) -> None:
+        self.interrupt_during_venv(signal.SIGINT)
+        names = ["search-layer", "content-extract", "mineru-extract"]
+        for name in names:
+            self.assertFalse((self.skills / name).exists(), name)
+        self.assertEqual(self.lock(), {})
+        self.restore_python_venv()
+        self.install_pack()
+        self.assertEqual(sorted(self.lock()), sorted(names))
+        for name in names:
+            self.assertTrue((self.skills / name / "SKILL.md").is_file(), name)
+
+    def test_failed_pack_rolls_back_and_retry_installs(self) -> None:
+        self.fail_python_venv()
+        output = self.run_cli(*self.install_args(), code=1)
+        self.assertIn("failed: search-skills", output)
+        names = ["search-layer", "content-extract", "mineru-extract"]
+        for name in names:
+            self.assertFalse((self.skills / name).exists(), name)
+        self.assertEqual(self.lock(), {})
+        self.restore_python_venv()
+        self.install_pack()
+        for name in names:
+            self.assertTrue((self.skills / name / "SKILL.md").is_file(), name)
+        self.assertEqual(sorted(self.lock()), sorted(names))
+
+    def test_failed_reinstall_restores_previous_owned_folders(self) -> None:
+        self.install_pack()
+        marker = self.skills / "search-layer" / "marker.txt"
+        marker.write_text("keep\n", encoding="utf-8")
+        old_skill = (self.skills / "search-layer/SKILL.md").read_text(encoding="utf-8")
+        old_lock = self.lock()
+        self.commit({"search-layer/SKILL.md": skill("search-layer", "Changed.\n")})
+        self.fail_python_venv()
+        output = self.run_cli(*self.install_args(), code=1)
+        self.assertIn("failed: search-skills", output)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "keep\n")
+        self.assertEqual((self.skills / "search-layer/SKILL.md").read_text(encoding="utf-8"), old_skill)
+        self.assertEqual(self.lock(), old_lock)
+        self.restore_python_venv()
+        self.install_pack()
+        self.assertFalse(marker.exists())
+        self.assertIn("Changed.", (self.skills / "search-layer/SKILL.md").read_text(encoding="utf-8"))
+
+    def test_failed_pack_leaves_clashing_user_folder_untouched(self) -> None:
+        dest = self.skills / "mineru-extract"
+        dest.mkdir(parents=True)
+        (dest / ".env").write_text("MINERU_TOKEN=MINE\n", encoding="utf-8")
+        (dest / "notes.md").write_text("notes\n", encoding="utf-8")
+        self.fail_python_venv()
+        output = self.run_cli(*self.install_args(), code=1)
+        self.assertIn("failed: search-skills", output)
+        self.assertEqual((dest / ".env").read_text(encoding="utf-8"), "MINERU_TOKEN=MINE\n")
+        self.assertEqual((dest / "notes.md").read_text(encoding="utf-8"), "notes\n")
+        self.assertFalse((dest / "SKILL.md").exists())
+        self.assertFalse((self.skills / "search-layer").exists())
+        self.assertFalse((self.skills / "content-extract").exists())
+        self.assertEqual(self.lock(), {})
+        self.restore_python_venv()
+        self.install_pack()
+        self.assertEqual((dest / "notes.md").read_text(encoding="utf-8"), "notes\n")
+        self.assertTrue((self.skills / "search-layer/SKILL.md").is_file())
+        self.assertEqual(sorted(self.lock()), ["content-extract", "search-layer"])
 
     def test_remove_deletes_skill_folder_with_env(self) -> None:
         self.install_pack()

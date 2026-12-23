@@ -13,6 +13,7 @@ Security rules:
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime as dt
 import os
 import re
@@ -68,6 +69,18 @@ def run(cmd: list[str], cwd: str | None = None) -> subprocess.CompletedProcess:
     )
 
 
+def persist_lock(lock_path: str | None, lock: dict | None) -> None:
+    if lock_path and isinstance(lock, dict):
+        write_json(lock_path, lock, indent=2)
+
+
+def restore_lock(lock: dict | None, snapshot: dict | None, lock_path: str | None) -> None:
+    if isinstance(lock, dict) and isinstance(snapshot, dict):
+        lock.clear()
+        lock.update(snapshot)
+        persist_lock(lock_path, lock)
+
+
 def clone_skill_source(entry: dict, dest: str) -> str:
     url = f"https://github.com/{entry['repo']}.git"
     extra_paths = entry.get("extra_paths") or []
@@ -117,7 +130,12 @@ def skill_directories(entry: dict, source: str) -> list[tuple[str, str]]:
     return []
 
 
-def copy_skill(source: str, dest: str, allow_scripts: bool = False) -> int:
+def copy_skill(
+    source: str,
+    dest: str,
+    allow_scripts: bool = False,
+    before_commit=None,
+) -> int:
     skip_dirs = SKIP_DIRS - ({"scripts"} if allow_scripts else set())
     staging = f"{dest}.tmp.{os.getpid()}"
     shutil.rmtree(staging, ignore_errors=True)
@@ -158,9 +176,11 @@ def copy_skill(source: str, dest: str, allow_scripts: bool = False) -> int:
                 if os.path.islink(src) or not os.path.isfile(src):
                     continue
                 shutil.copy2(src, os.path.join(staging, name))
+        if before_commit is not None:
+            before_commit(copied)
         shutil.rmtree(dest, ignore_errors=True)
         os.replace(staging, dest)
-    except Exception:
+    except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
     return copied
@@ -433,7 +453,53 @@ def remove_plugin(
     return actions
 
 
-def install_cli(entry: dict, dest_root: str, dry_run: bool, audit: bool) -> list[dict]:
+def owned_by_lock(lock: dict | None, name: str) -> bool:
+    if not isinstance(lock, dict):
+        return False
+    skills = lock.get("skills")
+    return isinstance(skills, dict) and isinstance(skills.get(name), dict)
+
+
+def search_env_stub(path: str) -> bool:
+    """The folder search_skills_setup.py writes before the skill is installed."""
+    if os.path.islink(path) or not os.path.isdir(path):
+        return False
+    try:
+        entries = os.listdir(path)
+    except OSError:
+        return False
+    if not entries:
+        return False
+    for name in entries:
+        if name != ".env" and not name.startswith(".env.bak."):
+            return False
+        full = os.path.join(path, name)
+        if os.path.islink(full) or not os.path.isfile(full):
+            return False
+    return True
+
+
+def catalog_protection(name: str, dest: str, lock: dict | None) -> str | None:
+    """Return a warning when a catalog install must leave dest untouched."""
+    if os.path.islink(dest):
+        return f"{name}: {dest} is a symlink: not overwritten"
+    if not os.path.lexists(dest):
+        return None
+    if owned_by_lock(lock, name):
+        return None
+    if search_env_stub(dest):
+        return None
+    return f"{name}: {dest} exists and was not created by open-coDEV: not overwritten"
+
+
+def install_cli(
+    entry: dict,
+    dest_root: str,
+    dry_run: bool,
+    audit: bool,
+    lock: dict | None = None,
+    lock_path: str | None = None,
+) -> list[dict]:
     spec = entry.get("cli")
     if not isinstance(spec, dict):
         raise TypeError("cli entry has no cli metadata")
@@ -444,6 +510,11 @@ def install_cli(entry: dict, dest_root: str, dry_run: bool, audit: bool) -> list
         raise RuntimeError("cli entry is incomplete")
     if skill_name in skill_import.user_entries():
         raise RuntimeError(f"{skill_name} is an imported skill: not overwritten")
+    dest = os.path.join(dest_root, skill_name)
+    problem = catalog_protection(skill_name, dest, lock)
+    if problem:
+        print(f"    ! {problem}", file=sys.stderr)
+        return []
     if dry_run:
         print(f"    ~ {entry['id']} <- npx -y {package} {' '.join(args)}")
         return []
@@ -486,23 +557,33 @@ def install_cli(entry: dict, dest_root: str, dry_run: bool, audit: bool) -> list
         source = os.path.join(temp_home, ".agents", "skills", skill_name)
         if not os.path.isdir(source):
             raise RuntimeError(f"CLI did not create {source}")
-        dest = os.path.join(dest_root, skill_name)
-        count = copy_skill(source, dest)
+        record = {
+            "id": skill_name,
+            "pack": entry["id"],
+            "repo": entry["repo"],
+            "commit": entry.get("commit", ""),
+            "path": os.path.relpath(source, temp_home),
+            "license": entry.get("license", "UNKNOWN"),
+            "files": 0,
+            "kind": "cli",
+        }
+
+        def commit_record(copied: int) -> None:
+            record["files"] = copied
+            if isinstance(lock, dict):
+                lock.setdefault("skills", {})[skill_name] = record
+                persist_lock(lock_path, lock)
+
+        lock_before = copy.deepcopy(lock) if isinstance(lock, dict) else None
+        try:
+            count = copy_skill(source, dest, before_commit=commit_record)
+        except BaseException:
+            restore_lock(lock, lock_before, lock_path)
+            raise
         if audit:
             audit_skill(dest, skill_name)
         print(f"    + {skill_name} ({count} files, cli)")
-        return [
-            {
-                "id": skill_name,
-                "pack": entry["id"],
-                "repo": entry["repo"],
-                "commit": entry.get("commit", ""),
-                "path": os.path.relpath(source, temp_home),
-                "license": entry.get("license", "UNKNOWN"),
-                "files": count,
-                "kind": "cli",
-            }
-        ]
+        return [record]
 
 
 def python_env_dir(entry: dict) -> str:
@@ -602,14 +683,19 @@ def install(
     config_path: str | None = None,
     agents_root: str | None = None,
     lock: dict | None = None,
+    lock_path: str | None = None,
 ) -> list[dict]:
     if entry.get("imported"):
         if dry_run:
             print(f"    ~ {entry['id']} <- {entry['repo']}:{entry['path']} (imported)")
             return []
-        return [skill_import.install_pinned(entry, dest_root, lock or {})]
+        record = skill_import.install_pinned(entry, dest_root, lock or {})
+        if isinstance(lock, dict):
+            lock.setdefault("skills", {})[entry["id"]] = record
+            persist_lock(lock_path, lock)
+        return [record]
     if entry.get("kind") == "cli":
-        return install_cli(entry, dest_root, dry_run, audit)
+        return install_cli(entry, dest_root, dry_run, audit, lock, lock_path)
     if dry_run:
         print(f"    ~ {entry['id']} <- {entry['repo']}:{entry.get('path','')}")
         if isinstance(entry.get("plugin"), dict):
@@ -618,6 +704,7 @@ def install(
             ensure_python_venv(entry, dry_run=True)
         return []
     temp = tempfile.mkdtemp(prefix="open-codev-skills-")
+    rollback_root = None
     try:
         source = temp
         commit = clone_skill_source(entry, source)
@@ -632,46 +719,105 @@ def install(
         if not skills:
             raise RuntimeError("nothing to install")
         installed = []
-        for name, path in skills:
-            dest = os.path.join(dest_root, name)
-            count = copy_skill(path, dest, allow_scripts=bool(entry.get("allow_scripts")))
-            if entry.get("autoinvoke") is False:
-                disable_autoinvoke(dest)
-            if audit:
-                audit_skill(dest, name)
-            print(f"    + {name} ({count} files, {commit[:8]})")
-            installed.append(
-                {
+        rollback: list[tuple[str, str, str | None]] = []
+        messages: list[str] = []
+        lock_before = copy.deepcopy(lock) if isinstance(lock, dict) else None
+        try:
+            for name, path in skills:
+                dest = os.path.join(dest_root, name)
+                problem = catalog_protection(name, dest, lock)
+                if problem:
+                    print(f"    ! {problem}", file=sys.stderr)
+                    continue
+                backup = None
+                if os.path.isdir(dest) and not os.path.islink(dest):
+                    if rollback_root is None:
+                        rollback_root = tempfile.mkdtemp(prefix="open-codev-rollback-")
+                    backup = os.path.join(rollback_root, name)
+                    shutil.copytree(dest, backup, symlinks=True)
+                record = {
                     "id": name,
                     "pack": entry["id"],
                     "repo": entry["repo"],
                     "commit": commit,
                     "path": os.path.relpath(path, source),
                     "license": entry.get("license", "UNKNOWN"),
-                    "files": count,
+                    "files": 0,
                 }
+
+                def commit_record(copied: int, record=record, name=name) -> None:
+                    record["files"] = copied
+                    if isinstance(lock, dict):
+                        lock.setdefault("skills", {})[name] = record
+                        persist_lock(lock_path, lock)
+
+                try:
+                    count = copy_skill(
+                        path,
+                        dest,
+                        allow_scripts=bool(entry.get("allow_scripts")),
+                        before_commit=commit_record,
+                    )
+                    if entry.get("autoinvoke") is False:
+                        disable_autoinvoke(dest)
+                    if audit:
+                        audit_skill(dest, name)
+                except BaseException:
+                    if backup is not None:
+                        if os.path.isdir(dest) and not os.path.islink(dest):
+                            shutil.rmtree(dest, ignore_errors=True)
+                        elif os.path.lexists(dest):
+                            os.remove(dest)
+                        shutil.move(backup, dest)
+                    elif os.path.isdir(dest) and not os.path.islink(dest):
+                        shutil.rmtree(dest, ignore_errors=True)
+                    raise
+                rollback.append((name, dest, backup))
+                messages.append(f"    + {name} ({count} files, {commit[:8]})")
+                installed.append(record)
+            if not installed:
+                return []
+            if entry.get("python_deps"):
+                python = ensure_python_venv(entry)
+                postprocess_python_pack(entry, dest_root, installed, python)
+                messages.append(f"    + python venv: {python_env_dir(entry)}")
+            previous_record = None
+            if lock is not None:
+                plugins = lock.get("plugins")
+                if isinstance(plugins, dict):
+                    previous_record = plugins.get(entry["id"])
+            record = install_plugin(
+                entry,
+                source,
+                config_path or DEFAULT_CONFIG,
+                agents_root or DEFAULT_AGENTS,
+                previous_record=previous_record,
             )
-        if entry.get("python_deps"):
-            python = ensure_python_venv(entry)
-            postprocess_python_pack(entry, dest_root, installed, python)
-            print(f"    + python venv: {python_env_dir(entry)}")
-        previous_record = None
-        if lock is not None:
-            plugins = lock.get("plugins")
-            if isinstance(plugins, dict):
-                previous_record = plugins.get(entry["id"])
-        record = install_plugin(
-            entry,
-            source,
-            config_path or DEFAULT_CONFIG,
-            agents_root or DEFAULT_AGENTS,
-            previous_record=previous_record,
-        )
-        if record is not None and lock is not None:
-            lock.setdefault("plugins", {})[entry["id"]] = record
-            print(f"    + plugin {entry['id']}: {len(record['agents'])} agent(s) -> {record['agents_dir']}")
-        return installed
+            if record is not None and lock is not None:
+                lock.setdefault("plugins", {})[entry["id"]] = record
+                persist_lock(lock_path, lock)
+                messages.append(
+                    f"    + plugin {entry['id']}: {len(record['agents'])} agent(s) -> {record['agents_dir']}"
+                )
+            for line in messages:
+                print(line)
+            return installed
+        except BaseException:
+            for name, dest, backup in reversed(rollback):
+                if os.path.isdir(dest) and not os.path.islink(dest):
+                    shutil.rmtree(dest, ignore_errors=True)
+                elif os.path.lexists(dest):
+                    os.remove(dest)
+                if backup is not None and os.path.exists(backup):
+                    shutil.move(backup, dest)
+                    print(f"    - {name}: rolled back, previous folder restored", file=sys.stderr)
+                else:
+                    print(f"    - {name}: rolled back, removed", file=sys.stderr)
+            restore_lock(lock, lock_before, lock_path)
+            raise
     finally:
+        if rollback_root is not None:
+            shutil.rmtree(rollback_root, ignore_errors=True)
         shutil.rmtree(temp, ignore_errors=True)
 
 
@@ -900,15 +1046,18 @@ def main() -> int:
                 args.config,
                 args.agents,
                 lock,
+                args.lock,
             )
             for item in installed:
                 lock["skills"][item["id"]] = item
+            if not args.dry_run and not installed:
+                failed.append(skill_id)
         except Exception as error:  # noqa: BLE001 - one skill must not stop the others
             failed.append(skill_id)
             print(f"    ! {skill_id}: {error}", file=sys.stderr)
 
     if not args.dry_run:
-        write_json(args.lock, lock, indent=2)
+        persist_lock(args.lock, lock)
         print(f"    lock: {args.lock} ({len(lock['skills'])} skills)")
 
     if failed:
