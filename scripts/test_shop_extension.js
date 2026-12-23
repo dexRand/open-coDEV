@@ -24,6 +24,10 @@ fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
 fs.writeFileSync(
   path.join(home, ".local", "bin", "opencode"),
   `#!/bin/sh
+if [ "$1" = "models" ]; then
+  [ -f '${home}/models-list' ] && exec cat '${home}/models-list'
+  exit 0
+fi
 [ "$1 $2" = "mcp list" ] || exit 0
 [ -f '${home}/mcp-list' ] && exec cat '${home}/mcp-list'
 echo x >> '${counter}'
@@ -281,6 +285,71 @@ async function testMcpImport() {
   Object.assign(ui, { input: undefined, pick: () => undefined, answer: () => undefined, dialogs: [] });
 }
 
+async function testMechanusModels() {
+  const configFile = path.join(home, ".config", "opencode", "opencode.jsonc");
+  const modelsFile = path.join(home, "models-list");
+  const writeConfig = (values) => {
+    const agents = {};
+    for (const [name, model] of Object.entries(values)) agents[name] = { model };
+    fs.writeFileSync(configFile, JSON.stringify({ agents }, null, 2));
+  };
+  const readModels = () => {
+    const parsed = JSON.parse(fs.readFileSync(configFile, "utf8"));
+    return Object.fromEntries(
+      Object.entries(parsed.agents).map(([name, agent]) => [name, agent.model])
+    );
+  };
+  const defaults = {
+    "MONOLITH-00": "deepseek/deepseek-flash#high",
+    "ASU-001": "deepseek/deepseek-flash",
+    ARBITER: "deepseek/deepseek-flash#low",
+    RECON: "deepseek/deepseek-flash",
+  };
+  writeConfig(defaults);
+  fs.writeFileSync(modelsFile, "anthropic/a\ndeepseek/deepseek-flash\n");
+  provider.post = () => {};
+  const offered = [];
+  ui.pick = (items) => {
+    offered.push(items.map(({ label, description }) => ({ label, description })));
+    return items[0];
+  };
+  await provider.setupMechanusModels("mechanus");
+  assert.deepStrictEqual(
+    offered.map((items) => items.map((item) => item.label)),
+    [
+      ["deepseek/deepseek-flash#high", "anthropic/a", "deepseek/deepseek-flash"],
+      ["deepseek/deepseek-flash", "anthropic/a"],
+      ["deepseek/deepseek-flash#low", "anthropic/a", "deepseek/deepseek-flash"],
+      ["deepseek/deepseek-flash", "anthropic/a"],
+    ],
+    "current with suffix is first, plain models still offered"
+  );
+  for (const [index, base] of [[0, 2], [2, 2]]) {
+    assert.match(offered[index][0].description, /\bcurrent\b/, "suffixed current marked");
+    assert.ok(!/\bcurrent\b/.test(offered[index][base].description), "plain base not current");
+  }
+  assert.match(offered[1][0].description, /\bcurrent\b/, "plain current marked");
+  assert.ok(!/\bcurrent\b/.test(offered[1][1].description));
+  assert.deepStrictEqual(readModels(), defaults, "accepting first item keeps all values");
+
+  // A current value whose base is not listed is not offered.
+  writeConfig({ ...defaults, "MONOLITH-00": "anthropic/not-listed#high" });
+  offered.length = 0;
+  ui.pick = (items) => {
+    offered.push(items);
+    return undefined;
+  };
+  await provider.setupMechanusModels("mechanus");
+  assert.deepStrictEqual(
+    offered[0].map((item) => item.label),
+    ["anthropic/a", "deepseek/deepseek-flash"]
+  );
+  assert.ok(offered[0].every((item) => !/\bcurrent\b/.test(item.description)));
+  assert.strictEqual(readModels()["MONOLITH-00"], "anthropic/not-listed#high");
+  fs.rmSync(modelsFile);
+  ui.pick = () => undefined;
+}
+
 async function testImports() {
   // Checked by main() already, and slow: every refresh would run them again.
   provider.languageStatus = async (item) => item;
@@ -464,6 +533,7 @@ async function main() {
   delete vscode.env.remoteName;
 
   await testMcpImport();
+  await testMechanusModels();
   await testImports();
 
   console.log("    shop extension cards OK");

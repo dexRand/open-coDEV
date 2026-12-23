@@ -58,6 +58,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Shop: Repair on the Browser MCP no longer switches it back to Chromium.
 - `modern-web` and the MCPs that need Node failed to install where `libatomic` is
   missing (Ubuntu on WSL): the installer now falls back to the previous Node LTS.
+- Shop: **Setup models** offers the current model first, with its effort suffix
+  (`#high`, `#low`), so confirming no longer drops it.
 
 ## [0.4.0] - 2026-12-22
 
