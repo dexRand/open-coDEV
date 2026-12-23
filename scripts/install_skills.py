@@ -150,6 +150,14 @@ def copy_skill(source: str, dest: str, allow_scripts: bool = False) -> int:
                 copied += 1
         if not os.path.isfile(os.path.join(staging, "SKILL.md")):
             raise RuntimeError("missing SKILL.md")
+        if os.path.isdir(dest) and not os.path.islink(dest):
+            for name in sorted(os.listdir(dest)):
+                if name != ".env" and not name.startswith(".env.bak."):
+                    continue
+                src = os.path.join(dest, name)
+                if os.path.islink(src) or not os.path.isfile(src):
+                    continue
+                shutil.copy2(src, os.path.join(staging, name))
         shutil.rmtree(dest, ignore_errors=True)
         os.replace(staging, dest)
     except Exception:
