@@ -6,6 +6,7 @@
  */
 
 const assert = require("assert");
+const { spawnSync } = require("child_process");
 const fs = require("fs");
 const http = require("http");
 const Module = require("module");
@@ -455,6 +456,21 @@ async function main() {
   assert.strictEqual(emptyContentTool.ok, false);
   assert.strictEqual(emptyContentTool.text, "File not found: empty.txt");
 
+  // Tool failure: non-empty content text wins over the error message.
+  posted.length = 0;
+  provider.onEvent({
+    type: "session.tool.failed",
+    data: {
+      sessionID: "ses_test",
+      id: "tool_content",
+      content: [{ type: "text", text: "real output" }],
+      error: { type: "tool.execution", message: "ignored error" },
+    },
+  });
+  const contentTool = posted.find((item) => item.type === "toolEnd");
+  assert.strictEqual(contentTool.ok, false);
+  assert.strictEqual(contentTool.text, "real output");
+
   // Tool failure: error object without a message never prints [object Object].
   posted.length = 0;
   provider.onEvent({
@@ -574,6 +590,164 @@ async function main() {
   inboxRows = [];
   posted.length = 0;
   provider.sessionID = inboxSessionID;
+
+  // 6g. secrets.env written by scripts/secrets.py survives loadSecrets()
+  //     unchanged, and hand-written single/double/unquoted forms follow bash.
+  const secretsHome = path.join(tmp, "secrets-home");
+  const secretsFile = path.join(secretsHome, ".config", "opencode", "secrets.env");
+  fs.mkdirSync(secretsHome, { recursive: true });
+  const previousHome = process.env.HOME;
+  const previousEnvFile = settings["server.envFile"];
+  process.env.HOME = secretsHome;
+  try {
+    const setSecret = (name, value) => {
+      const result = spawnSync(
+        "python3",
+        [path.join(root, "scripts/secrets.py"), "set", name, "--stdin"],
+        {
+          env: { ...process.env, HOME: secretsHome },
+          input: value,
+          encoding: "utf8",
+        }
+      );
+      assert.strictEqual(result.status, 0, `secrets.py set ${name}: ${result.stderr}`);
+    };
+    const saved = {
+      DEMO_DOLLAR: "pa$$w0rd$abc",
+      DEMO_QUOTE: "it's",
+      DEMO_DQUOTE: 'say "hi"',
+      DEMO_SPACES: "two  spaces",
+      DEMO_TILDE: "~literal/path",
+      DEMO_BACKSLASH: "back\\slash",
+    };
+    for (const [name, value] of Object.entries(saved)) setSecret(name, value);
+    settings["server.envFile"] = secretsFile;
+    const roundTripped = extension.loadSecrets();
+    for (const [name, value] of Object.entries(saved)) {
+      assert.strictEqual(roundTripped[name], value, `${name} round trips unchanged`);
+    }
+
+    // The saved values also reach the fake server.command unchanged.
+    const envDump = path.join(tmp, "fake-server-env.json");
+    const fakeServe = path.join(tmp, "fake-server.js");
+    const dumpFields = Object.keys(saved)
+      .map((name) => `${JSON.stringify(name)}: process.env[${JSON.stringify(name)}]`)
+      .join(", ");
+    fs.writeFileSync(
+      fakeServe,
+      `#!${process.execPath}
+const fs = require("fs");
+const http = require("http");
+fs.writeFileSync(${JSON.stringify(envDump)}, JSON.stringify({
+  ${dumpFields},
+  OPENCODE_SERVER_PASSWORD: process.env.OPENCODE_SERVER_PASSWORD,
+}));
+const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ version: "2.5.1" }));
+});
+server.listen(port, "127.0.0.1");
+`,
+      { mode: 0o755 }
+    );
+    const savedSettings = {
+      url: settings["server.url"],
+      command: settings["server.command"],
+      autoStart: settings["server.autoStart"],
+      envFile: settings["server.envFile"],
+    };
+    const previousServerUrl = provider.server.url;
+    const previousServerVersion = provider.server.version;
+    const previousServerPassword = provider.server.password;
+    const previousGeneration = provider.server.generation;
+    settings["server.url"] = "";
+    settings["server.command"] = fakeServe;
+    settings["server.autoStart"] = true;
+    settings["server.envFile"] = secretsFile;
+    provider.server.url = "";
+    try {
+      await provider.server.ensure();
+      const dump = JSON.parse(fs.readFileSync(envDump, "utf8"));
+      for (const [name, value] of Object.entries(saved)) {
+        assert.strictEqual(dump[name], value, `${name} reaches server.command env`);
+      }
+      assert.ok(dump.OPENCODE_SERVER_PASSWORD, "server password still generated");
+    } finally {
+      const proc = provider.server.proc;
+      const exited = proc
+        ? new Promise((resolve) => proc.once("exit", resolve))
+        : Promise.resolve();
+      provider.server.stop();
+      await exited;
+      settings["server.url"] = savedSettings.url;
+      settings["server.command"] = savedSettings.command;
+      if (savedSettings.autoStart === undefined) delete settings["server.autoStart"];
+      else settings["server.autoStart"] = savedSettings.autoStart;
+      settings["server.envFile"] = savedSettings.envFile;
+      provider.server.url = previousServerUrl;
+      provider.server.version = previousServerVersion;
+      provider.server.password = previousServerPassword;
+      provider.server.generation = previousGeneration;
+    }
+
+    fs.writeFileSync(
+      secretsFile,
+      [
+        "TEST_SINGLE_HOME='$HOME'",
+        "TEST_SINGLE_TILDE='~/x'",
+        "TEST_SINGLE_DOLLAR='$UNDEFINED_VAR_37'",
+        "TEST_SINGLE_APOS='it'\"'\"'s'",
+        "TEST_UNQUOTED_HOME=$HOME/x",
+        "TEST_UNQUOTED_BRACED=${HOME}/x",
+        "TEST_DQUOTED_HOME=\"$HOME/x\"",
+        "TEST_UNQUOTED_TILDE=~/x",
+        "TEST_TILDE_NOT_LEADING=a~/x",
+        "TEST_TILDE_NOT_LEADING_SLASH=a/~/x",
+        "TEST_TILDE_USER=~root/x",
+        "TEST_ESCAPE_SPACE=a\\ b",
+        "TEST_ESCAPE_DOLLAR=\\$HOME",
+        "TEST_ESCAPE_TILDE=\\~/x",
+        "TEST_DQUOTED_TILDE=\"~/x\"",
+        "TEST_TILDE_ALONE=~",
+        "TEST_UNDEFINED=$UNDEFINED_VAR_37",
+        "TEST_UNDEFINED_BRACED=${UNDEFINED_VAR_37}",
+        "TEST_NO_EXEC=$(printf bad)`printf bad`",
+        "TEST_DQUOTE_ESCAPES=\"a\\\"b\\\\c\\$HOME\"",
+        "TEST_DQUOTE_BACKTICK=\"\\`notrun\\`\"",
+        "TEST_ADJACENT='a'\"b\"'c'",
+        "",
+      ].join("\n")
+    );
+    const parsed = extension.loadSecrets();
+    assert.strictEqual(parsed.TEST_SINGLE_HOME, "$HOME");
+    assert.strictEqual(parsed.TEST_SINGLE_TILDE, "~/x");
+    assert.strictEqual(parsed.TEST_SINGLE_DOLLAR, "$UNDEFINED_VAR_37");
+    assert.strictEqual(parsed.TEST_SINGLE_APOS, "it's");
+    assert.strictEqual(parsed.TEST_UNQUOTED_HOME, secretsHome + "/x");
+    assert.strictEqual(parsed.TEST_UNQUOTED_BRACED, secretsHome + "/x");
+    assert.strictEqual(parsed.TEST_DQUOTED_HOME, secretsHome + "/x");
+    assert.strictEqual(parsed.TEST_UNQUOTED_TILDE, secretsHome + "/x");
+    assert.strictEqual(parsed.TEST_TILDE_NOT_LEADING, "a~/x");
+    assert.strictEqual(parsed.TEST_TILDE_NOT_LEADING_SLASH, "a/~/x");
+    assert.strictEqual(parsed.TEST_TILDE_USER, "~root/x");
+    assert.strictEqual(parsed.TEST_ESCAPE_SPACE, "a b");
+    assert.strictEqual(parsed.TEST_ESCAPE_DOLLAR, "$HOME");
+    assert.strictEqual(parsed.TEST_ESCAPE_TILDE, "~/x");
+    assert.strictEqual(parsed.TEST_DQUOTED_TILDE, "~/x");
+    assert.strictEqual(parsed.TEST_TILDE_ALONE, secretsHome);
+    assert.strictEqual(parsed.TEST_UNDEFINED, "");
+    assert.strictEqual(parsed.TEST_UNDEFINED_BRACED, "");
+    assert.strictEqual(parsed.TEST_NO_EXEC, "$(printf bad)`printf bad`");
+    assert.strictEqual(parsed.TEST_DQUOTE_ESCAPES, 'a"b\\c$HOME');
+    assert.strictEqual(parsed.TEST_DQUOTE_BACKTICK, "`notrun`");
+    assert.strictEqual(parsed.TEST_ADJACENT, "abc");
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    if (previousEnvFile === undefined) delete settings["server.envFile"];
+    else settings["server.envFile"] = previousEnvFile;
+  }
 
   // 7. Srv off offers to stop the background service too.
   let offered = [];
