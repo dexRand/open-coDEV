@@ -64,6 +64,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   clear text in `mcp.user.json` and `opencode.jsonc`.
 - `ocmcp restart <server>` restarts only the named servers and leaves the others connected.
   An unknown name stops it before anything is disconnected.
+- `install.sh` saves your own snippets as `.bak.<timestamp>` before installing those of a
+  language pack.
 
 ## [0.4.0] - 2026-12-22
 

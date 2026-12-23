@@ -1763,6 +1763,158 @@ HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" >/dev/null
 [[ -f "$UPD/work/newfile.txt" ]]
 grep -q -- '--skip-skills --non-interactive' "$UPD/work/install-ran.txt"
 
+echo "==> snippet backup"
+SNIP_HOME="$TMP_HOME/snippet-backup"
+SNIP_BIN="$TMP_HOME/snippet-bin"
+SNIP_DIR="$SNIP_HOME/.config/Code - OSS/User/snippets"
+SNIP_PACK="languages/python/snippets/python.json"
+mkdir -p "$SNIP_DIR" "$SNIP_BIN"
+printf '#!/bin/sh\nexit 0\n' > "$SNIP_BIN/code-oss"
+chmod +x "$SNIP_BIN/code-oss"
+printf '{"mine":{"prefix":"mine","body":["x"]}}\n' > "$SNIP_HOME/original.json"
+cp "$SNIP_HOME/original.json" "$SNIP_DIR/python.json"
+snip_same() {
+  if ! python3 - "$1" "$2" <<'PY'
+import sys
+
+try:
+    with open(sys.argv[1], "rb") as first, open(sys.argv[2], "rb") as second:
+        same = first.read() == second.read()
+except OSError:
+    same = False
+raise SystemExit(0 if same else 1)
+PY
+  then
+    echo "    snippet content mismatch: $1 != $2"
+    exit 1
+  fi
+}
+snip_install() {
+  local snip_home="$1"
+  shift
+  PATH="$SNIP_BIN:$PATH" HOME="$snip_home" env -u WSL_DISTRO_NAME \
+    OPEN_CODEV_WSL=0 OPEN_CODEV_SKIP_OPENCODE_CHECK=1 EDITOR_CLI=code-oss \
+    ./install.sh --only-lang "${SNIP_LANGS:-python}" --skip-extensions --skip-skills --shell bash \
+    --non-interactive --no-deps "$@"
+}
+snip_install "$SNIP_HOME" >/dev/null
+shopt -s nullglob
+snip_backups=("$SNIP_DIR"/python.json.bak.*)
+shopt -u nullglob
+if (( ${#snip_backups[@]} != 1 )); then
+  echo "    expected one snippet backup, found ${#snip_backups[@]}"
+  exit 1
+fi
+snip_same "$SNIP_HOME/original.json" "${snip_backups[0]}"
+snip_same "$SNIP_PACK" "$SNIP_DIR/python.json"
+snip_install "$SNIP_HOME" >"$TMP_HOME/snippet-second.log"
+shopt -s nullglob
+snip_backups=("$SNIP_DIR"/python.json.bak.*)
+shopt -u nullglob
+if (( ${#snip_backups[@]} != 1 )); then
+  echo "    second install created another snippet backup"
+  exit 1
+fi
+grep -q "already up to date: $SNIP_DIR/python.json" "$TMP_HOME/snippet-second.log"
+SNIP_DRY_HOME="$TMP_HOME/snippet-dry"
+mkdir -p "$SNIP_DRY_HOME"
+snip_install "$SNIP_DRY_HOME" --dry-run >/dev/null
+if [[ -e "$SNIP_DRY_HOME/.config/Code - OSS/User/snippets" ]]; then
+  echo "    snippet dry-run wrote files"
+  exit 1
+fi
+snip_install "$SNIP_DRY_HOME" >/dev/null
+snip_same "$SNIP_PACK" "$SNIP_DRY_HOME/.config/Code - OSS/User/snippets/python.json"
+shopt -s nullglob
+snip_backups=("$SNIP_DRY_HOME/.config/Code - OSS/User/snippets/python.json.bak."*)
+shopt -u nullglob
+if (( ${#snip_backups[@]} != 0 )); then
+  echo "    installing a missing snippet created a backup"
+  exit 1
+fi
+SNIP_DRY_DIFF="$TMP_HOME/snippet-dry-diff"
+mkdir -p "$SNIP_DRY_DIFF/.config/Code - OSS/User/snippets"
+cp "$SNIP_HOME/original.json" "$SNIP_DRY_DIFF/.config/Code - OSS/User/snippets/python.json"
+snip_install "$SNIP_DRY_DIFF" --dry-run >/dev/null
+snip_same "$SNIP_HOME/original.json" "$SNIP_DRY_DIFF/.config/Code - OSS/User/snippets/python.json"
+shopt -s nullglob
+snip_backups=("$SNIP_DRY_DIFF/.config/Code - OSS/User/snippets/python.json.bak."*)
+shopt -u nullglob
+if (( ${#snip_backups[@]} != 0 )); then
+  echo "    snippet dry-run created a backup"
+  exit 1
+fi
+SNIP_TWO_HOME="$TMP_HOME/snippet-two"
+mkdir -p "$SNIP_TWO_HOME/.config/Code - OSS/User/snippets"
+cp "$SNIP_HOME/original.json" "$SNIP_TWO_HOME/.config/Code - OSS/User/snippets/python.json"
+cp "$SNIP_HOME/original.json" "$SNIP_TWO_HOME/.config/Code - OSS/User/snippets/c.json"
+SNIP_LANGS="python,c" snip_install "$SNIP_TWO_HOME" >/dev/null
+shopt -s nullglob
+python_backups=("$SNIP_TWO_HOME/.config/Code - OSS/User/snippets/python.json.bak."*)
+c_backups=("$SNIP_TWO_HOME/.config/Code - OSS/User/snippets/c.json.bak."*)
+shopt -u nullglob
+if (( ${#python_backups[@]} != 1 || ${#c_backups[@]} != 1 )); then
+  echo "    expected one backup per selected language"
+  exit 1
+fi
+snip_same "$SNIP_HOME/original.json" "${python_backups[0]}"
+snip_same "$SNIP_HOME/original.json" "${c_backups[0]}"
+snip_same languages/c/snippets/c.json "$SNIP_TWO_HOME/.config/Code - OSS/User/snippets/c.json"
+SNIP_NOCMP_BIN="$TMP_HOME/snippet-nocmp-bin"
+SNIP_NOCMP_HOME="$TMP_HOME/snippet-nocmp"
+mkdir -p "$SNIP_NOCMP_BIN" "$SNIP_NOCMP_HOME/.config/Code - OSS/User/snippets"
+cp "$SNIP_BIN/code-oss" "$SNIP_NOCMP_BIN/code-oss"
+IFS=: read -ra snip_path_dirs <<< "$PATH"
+for snip_dir in "${snip_path_dirs[@]}"; do
+  # Windows folders on the WSL PATH hold thousands of files and are not needed.
+  [[ -d "$snip_dir" && "$snip_dir" != /mnt/* ]] || continue
+  for entry in "$snip_dir"/*; do
+    [[ -e "$entry" ]] || continue
+    snip_name="${entry##*/}"
+    case "$snip_name" in
+      cmp|diff|code-oss) continue ;;
+    esac
+    [[ -e "$SNIP_NOCMP_BIN/$snip_name" ]] || ln -s "$entry" "$SNIP_NOCMP_BIN/$snip_name"
+  done
+done
+if env PATH="$SNIP_NOCMP_BIN" sh -c 'command -v cmp' >/dev/null 2>&1; then
+  echo "    filtered PATH still finds cmp"
+  exit 1
+fi
+cp "$SNIP_HOME/original.json" "$SNIP_NOCMP_HOME/.config/Code - OSS/User/snippets/python.json"
+PATH="$SNIP_NOCMP_BIN" HOME="$SNIP_NOCMP_HOME" env -u WSL_DISTRO_NAME \
+  OPEN_CODEV_WSL=0 OPEN_CODEV_SKIP_OPENCODE_CHECK=1 EDITOR_CLI=code-oss \
+  ./install.sh --only-lang python --skip-extensions --skip-skills --shell bash \
+  --non-interactive --no-deps >"$TMP_HOME/snippet-nocmp-first.log" 2>&1
+if grep -q "command not found" "$TMP_HOME/snippet-nocmp-first.log"; then
+  echo "    snippet install needs a command missing from the minimal PATH"
+  exit 1
+fi
+shopt -s nullglob
+snip_backups=("$SNIP_NOCMP_HOME/.config/Code - OSS/User/snippets/python.json.bak."*)
+shopt -u nullglob
+if (( ${#snip_backups[@]} != 1 )); then
+  echo "    no-cmp run expected one snippet backup, found ${#snip_backups[@]}"
+  exit 1
+fi
+snip_same "$SNIP_HOME/original.json" "${snip_backups[0]}"
+snip_same "$SNIP_PACK" "$SNIP_NOCMP_HOME/.config/Code - OSS/User/snippets/python.json"
+PATH="$SNIP_NOCMP_BIN" HOME="$SNIP_NOCMP_HOME" env -u WSL_DISTRO_NAME \
+  OPEN_CODEV_WSL=0 OPEN_CODEV_SKIP_OPENCODE_CHECK=1 EDITOR_CLI=code-oss \
+  ./install.sh --only-lang python --skip-extensions --skip-skills --shell bash \
+  --non-interactive --no-deps >"$TMP_HOME/snippet-nocmp-second.log" 2>&1
+grep -q "already up to date: $SNIP_NOCMP_HOME/.config/Code - OSS/User/snippets/python.json" \
+  "$TMP_HOME/snippet-nocmp-second.log"
+shopt -s nullglob
+snip_backups=("$SNIP_NOCMP_HOME/.config/Code - OSS/User/snippets/python.json.bak."*)
+shopt -u nullglob
+if (( ${#snip_backups[@]} != 1 )); then
+  echo "    no-cmp second install created another snippet backup"
+  exit 1
+fi
+snip_same "$SNIP_HOME/original.json" "${snip_backups[0]}"
+snip_same "$SNIP_PACK" "$SNIP_NOCMP_HOME/.config/Code - OSS/User/snippets/python.json"
+
 echo "==> dry-run in a temporary HOME"
 HOME="$TMP_HOME" ./install.sh --dry-run --skip-extensions --skip-skills --skip-shell >/dev/null
 HOME="$TMP_HOME" ./install.sh --only-lang python --dry-run --skip-extensions --skip-skills --skip-shell >/dev/null
