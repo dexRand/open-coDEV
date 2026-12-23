@@ -62,6 +62,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`#high`, `#low`), so confirming no longer drops it.
 - A credential filled in for an imported MCP server is stored as a secret instead of in
   clear text in `mcp.user.json` and `opencode.jsonc`.
+- `ocmcp restart <server>` restarts only the named servers and leaves the others connected.
+  An unknown name stops it before anything is disconnected.
 
 ## [0.4.0] - 2026-12-22
 

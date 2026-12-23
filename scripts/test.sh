@@ -238,6 +238,127 @@ assert mcp(sys.argv[2]) == ("info", "no servers configured"), mcp(sys.argv[2])
 print("    MCP status on a cold service OK")
 PY
 
+echo "==> mcp toggle restart"
+MCP_RESTART="$TMP_HOME/mcp-restart"
+mkdir -p "$MCP_RESTART/bin" "$MCP_RESTART/home"
+cat > "$MCP_RESTART/bin/opencode" <<'SH'
+#!/bin/sh
+set -eu
+exec python3 - "$FAKE_MCP_STATE" "$FAKE_MCP_CALLS" "${FAKE_MCP_FAIL:-}" "$@" <<'PY'
+import json
+import sys
+
+state_path, calls_path, fail, *args = sys.argv[1:]
+with open(state_path, encoding="utf-8") as handle:
+    states = json.load(handle)
+if args[:3] == ["api", "GET", "/api/mcp"]:
+    rows = [{"name": name, "status": {"status": status}} for name, status in states.items()]
+    print(json.dumps({"data": rows}))
+    raise SystemExit(0)
+if len(args) == 3 and args[0] == "api" and args[1] == "POST":
+    parts = args[2].split("/")
+    action, name = parts[-1], parts[-2]
+    if action not in ("connect", "disconnect") or name not in states:
+        raise SystemExit(2)
+    if fail == f"{action} {name}":
+        raise SystemExit(1)
+    with open(calls_path, "a", encoding="utf-8") as handle:
+        handle.write(f"{action} {name}\n")
+    states[name] = "connected" if action == "connect" else "disabled"
+    with open(state_path, "w", encoding="utf-8") as handle:
+        json.dump(states, handle)
+    raise SystemExit(0)
+print("2.5.1")
+PY
+SH
+chmod +x "$MCP_RESTART/bin/opencode"
+RESTART_STATE="$MCP_RESTART/state.json"
+RESTART_CALLS="$MCP_RESTART/calls"
+mcp_toggle() {
+  PATH="$MCP_RESTART/bin:$PATH" HOME="$MCP_RESTART/home" \
+    FAKE_MCP_STATE="$RESTART_STATE" FAKE_MCP_CALLS="$RESTART_CALLS" \
+    bash scripts/mcp-toggle.sh "$@"
+}
+mcp_setup() {
+  printf '%s\n' "$1" > "$RESTART_STATE"
+  : > "$RESTART_CALLS"
+}
+mcp_expect() {
+  python3 - "$RESTART_STATE" "$RESTART_CALLS" "$1" "$2" <<'PY'
+import json
+import sys
+
+state_path, calls_path, want_calls, want_state = sys.argv[1:]
+calls = [line.split() for line in open(calls_path, encoding="utf-8") if line.strip()]
+assert calls == json.loads(want_calls), calls
+state = json.load(open(state_path, encoding="utf-8"))
+assert state == json.loads(want_state), state
+PY
+}
+mcp_setup '{"github": "connected", "context7": "connected", "browser": "connected"}'
+mcp_toggle restart github >/dev/null
+mcp_expect \
+  '[["disconnect", "github"], ["connect", "github"]]' \
+  '{"github": "connected", "context7": "connected", "browser": "connected"}'
+mcp_setup '{"github": "connected", "context7": "connected", "browser": "connected"}'
+if mcp_toggle restart githb >"$MCP_RESTART/out" 2>"$MCP_RESTART/err"; then
+  echo "    expected restart with an unknown MCP to fail"
+  exit 1
+fi
+grep -qx 'warning: unknown MCP: githb' "$MCP_RESTART/err"
+mcp_expect \
+  '[]' \
+  '{"github": "connected", "context7": "connected", "browser": "connected"}'
+mcp_setup '{"github": "connected", "context7": "disabled", "browser": "connected"}'
+mcp_toggle restart context7 >/dev/null
+mcp_expect \
+  '[["connect", "context7"]]' \
+  '{"github": "connected", "context7": "connected", "browser": "connected"}'
+mcp_setup '{"github": "connected", "context7": "connected", "browser": "disabled"}'
+mcp_toggle restart >/dev/null
+mcp_expect \
+  '[["disconnect", "github"], ["disconnect", "context7"], ["connect", "github"], ["connect", "context7"], ["connect", "browser"]]' \
+  '{"github": "connected", "context7": "connected", "browser": "connected"}'
+mcp_setup '{"github": "connected", "context7": "connected", "browser": "connected"}'
+if mcp_toggle restart github nope >"$MCP_RESTART/out" 2>"$MCP_RESTART/err"; then
+  echo "    expected restart with a mixed unknown MCP to fail"
+  exit 1
+fi
+grep -qx 'warning: unknown MCP: nope' "$MCP_RESTART/err"
+mcp_expect \
+  '[]' \
+  '{"github": "connected", "context7": "connected", "browser": "connected"}'
+mcp_setup '{"github": "connected", "context7": "connected", "browser": "connected"}'
+mcp_toggle restart github github >/dev/null
+mcp_expect \
+  '[["disconnect", "github"], ["connect", "github"]]' \
+  '{"github": "connected", "context7": "connected", "browser": "connected"}'
+mcp_setup '{"github": "connected", "context7": "connected", "browser": "connected"}'
+if FAKE_MCP_FAIL='disconnect github' mcp_toggle restart github >/dev/null 2>"$MCP_RESTART/err"; then
+  echo "    expected restart to fail when disconnect fails"
+  exit 1
+fi
+mcp_expect \
+  '[]' \
+  '{"github": "connected", "context7": "connected", "browser": "connected"}'
+mcp_setup '{"github": "connected", "context7": "connected", "browser": "connected"}'
+if FAKE_MCP_FAIL='connect github' mcp_toggle restart github >/dev/null 2>"$MCP_RESTART/err"; then
+  echo "    expected restart to fail when connect fails"
+  exit 1
+fi
+mcp_expect \
+  '[["disconnect", "github"]]' \
+  '{"github": "disabled", "context7": "connected", "browser": "connected"}'
+mcp_setup '{"github": "connected", "context7": "disabled", "browser": "connected"}'
+if FAKE_MCP_FAIL='connect context7' mcp_toggle restart context7 >/dev/null 2>"$MCP_RESTART/err"; then
+  echo "    expected restart to fail when connecting a disabled server fails"
+  exit 1
+fi
+mcp_expect \
+  '[]' \
+  '{"github": "connected", "context7": "disabled", "browser": "connected"}'
+echo "    restart calls and states OK"
+
 echo "==> mcp smoke"
 SMOKE_HOME="$TMP_HOME/smoke"
 mkdir -p "$SMOKE_HOME"
