@@ -282,6 +282,210 @@ class McpImportTest(unittest.TestCase):
             with self.subTest(key=key, value=value):
                 self.tool("config", "acme", "--set", key, "--value", value, code=2)
 
+    def test_configure_promotes_credential(self) -> None:
+        out = self.home / "out.json"
+        tool = self.bin / "pg-tool"
+        tool.write_text(
+            f"#!{sys.executable}\nimport json, os, sys\n"
+            f"json.dump([sys.argv[1:], dict(os.environ)], open({str(out)!r}, 'w'))\n"
+        )
+        tool.chmod(0o755)
+        self.add(
+            {
+                "mcpServers": {
+                    "pg": {
+                        "command": "pg-tool",
+                        "args": [],
+                        "env": {
+                            "POSTGRES_URL": "<connection string>",
+                            "MODE": "<mode>",
+                        },
+                    },
+                    "web": {
+                        "url": "https://a.example.com",
+                        "headers": {"X-Client": "<token>"},
+                    },
+                    "web2": {
+                        "url": "https://b.example.com",
+                        "headers": {"Authorization": "Bearer initialtoken"},
+                    },
+                }
+            }
+        )
+        entry = self.entries()["pg"]
+        self.assertEqual(entry["environment"]["POSTGRES_URL"], {"value": ""})
+        self.assertEqual(entry["environment"]["MODE"], {"value": ""})
+        self.assertIn("setting:POSTGRES_URL", entry["requires"])
+
+        credential = "postgresql://app:S3cretPw@db.local/app"
+        output = self.tool("config", "pg", "--set", "env:POSTGRES_URL", "--value", credential)
+        self.assertNotIn(credential, output.stdout + output.stderr)
+        self.tool("config", "pg", "--set", "env:MODE", "--value", "fast")
+
+        entry = self.entries()["pg"]
+        self.assertEqual(
+            entry["environment"]["POSTGRES_URL"], {"secret": "MCP_PG__POSTGRES_URL"}
+        )
+        self.assertEqual(entry["environment"]["MODE"], {"value": "fast"})
+        self.assertIn("secret:MCP_PG__POSTGRES_URL", entry["requires"])
+        self.assertNotIn("setting:POSTGRES_URL", entry["requires"])
+        self.assertEqual(entry["secrets"], ["MCP_PG__POSTGRES_URL"])
+        catalog = (self.config / "mcp.user.json").read_text()
+        self.assertNotIn(credential, catalog)
+        secrets = (self.config / "secrets.env").read_text()
+        self.assertIn(credential, secrets)
+        self.assertEqual((self.config / "secrets.env").stat().st_mode & 0o777, 0o600)
+
+        # A plain header with an auth scheme: the token is secret, the prefix kept.
+        header_token = "hdr-SECRET-abc123"
+        output = self.tool(
+            "config", "web", "--set", "header:X-Client", "--value", f"Bearer {header_token}"
+        )
+        self.assertNotIn(header_token, output.stdout + output.stderr)
+        web_entry = self.entries()["web"]
+        self.assertEqual(
+            web_entry["headers"]["X-Client"],
+            {"secret": "MCP_WEB__X_CLIENT", "prefix": "Bearer "},
+        )
+        self.assertNotIn(header_token, (self.config / "mcp.user.json").read_text())
+        secrets = (self.config / "secrets.env").read_text()
+        self.assertIn(header_token, secrets)
+        self.assertNotIn(f"Bearer {header_token}", secrets)
+
+        # An already-secret variable keeps its secret name and prefix.
+        before = self.entries()["web2"]["headers"]["Authorization"]
+        self.assertEqual(
+            before, {"secret": "MCP_WEB2__AUTHORIZATION", "prefix": "Bearer "}
+        )
+        rotated = "rotated-T0ken-abc"
+        self.tool(
+            "config", "web2", "--set", "header:Authorization", "--value", f"Bearer {rotated}"
+        )
+        after = self.entries()["web2"]["headers"]["Authorization"]
+        self.assertEqual(after, before)
+        secrets = (self.config / "secrets.env").read_text()
+        self.assertIn(rotated, secrets)
+        self.assertNotIn(f"Bearer {rotated}", secrets)
+        self.assertNotIn("initialtoken", secrets)
+
+        self.install("--with-mcp", "pg,web")
+        server = self.server("pg")
+        self.assertNotIn("disabled", server)
+        self.assertIn("POSTGRES_URL=MCP_PG__POSTGRES_URL", server["command"])
+        self.assertEqual(server["environment"], {"MODE": "fast"})
+        self.assertEqual(
+            self.server("web")["headers"],
+            {"X-Client": "Bearer {env:MCP_WEB__X_CLIENT}"},
+        )
+        opencode = (self.config / "opencode.jsonc").read_text()
+        for secret in (credential, header_token):
+            self.assertNotIn(secret, opencode)
+        for args in (("config", "pg"), ("config", "pg", "--json"), ("config", "web", "--json")):
+            output = self.tool(*args)
+            self.assertNotIn(credential, output.stdout + output.stderr)
+            self.assertNotIn(header_token, output.stdout + output.stderr)
+        fields = {
+            item["key"]: item
+            for item in json.loads(self.tool("config", "pg", "--json").stdout)
+        }
+        self.assertTrue(fields["env:POSTGRES_URL"]["secret"])
+        self.assertTrue(fields["env:POSTGRES_URL"]["set"])
+        self.assertNotIn("value", fields["env:POSTGRES_URL"])
+        self.assertEqual(fields["env:MODE"]["value"], "fast")
+        plain_output = self.tool("config", "pg").stdout
+        self.assertIn("fast", plain_output)
+
+        # run.sh hands the secret to the server, from secrets.env only.
+        proc = subprocess.run(
+            server["command"],
+            env={**self.env, **server["environment"]},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        _, seen = json.loads(out.read_text())
+        self.assertEqual((seen["POSTGRES_URL"], seen["MODE"]), (credential, "fast"))
+        self.assertNotIn("MCP_PG__POSTGRES_URL", seen)
+
+        # forget removes the promoted secret from secrets.env.
+        self.assertIn("is enabled", self.tool("forget", "pg", code=2).stderr)
+        self.install("--without-mcp", "pg")
+        self.tool("forget", "pg")
+        self.assertNotIn("pg", self.entries())
+        secrets = (self.config / "secrets.env").read_text()
+        self.assertNotIn("MCP_PG__POSTGRES_URL", secrets)
+        self.assertNotIn(credential, secrets)
+
+    def test_configure_handles_placeholder_like_values(self) -> None:
+        self.add(
+            {
+                "mcpServers": {
+                    "svc": {
+                        "command": "sh",
+                        "args": ["-c", "true"],
+                        "env": {"HOST": "<host>", "DSN": "<connection string>"},
+                    },
+                    "hook": {
+                        "url": "https://a.example.com",
+                        "headers": {"X-Client": "<token>", "Authorization": "<token>"},
+                    },
+                }
+            }
+        )
+        self.assertEqual(self.entries()["svc"]["environment"]["HOST"], {"value": ""})
+
+        # An ordinary user value matching PLACEHOLDER_RE stays plain and literal.
+        self.tool("config", "svc", "--set", "env:HOST", "--value", "my-mode")
+        self.assertEqual(
+            self.entries()["svc"]["environment"]["HOST"], {"value": "my-mode"}
+        )
+        fields = {
+            item["key"]: item
+            for item in json.loads(self.tool("config", "svc", "--json").stdout)
+        }
+        self.assertEqual(fields["env:HOST"]["value"], "my-mode")
+        self.assertIn("my-mode", self.tool("config", "svc").stdout)
+
+        # A credential containing "my"/"example" is stored whole, not dropped.
+        credential = "postgresql://app:myPass@db.example.com/app"
+        self.tool("config", "svc", "--set", "env:DSN", "--value", credential)
+        self.assertEqual(
+            self.entries()["svc"]["environment"]["DSN"], {"secret": "MCP_SVC__DSN"}
+        )
+        self.assertIn(credential, (self.config / "secrets.env").read_text())
+        self.assertNotIn(credential, (self.config / "mcp.user.json").read_text())
+        fields = {
+            item["key"]: item
+            for item in json.loads(self.tool("config", "svc", "--json").stdout)
+        }
+        self.assertTrue(fields["env:DSN"]["secret"])
+        self.assertTrue(fields["env:DSN"]["set"])
+
+        # A plain header with a token-like value is promoted, with no prefix.
+        gh_token = "ghp_abcdefghijklmnop"
+        self.tool("config", "hook", "--set", "header:X-Client", "--value", gh_token)
+        self.assertEqual(
+            self.entries()["hook"]["headers"]["X-Client"],
+            {"secret": "MCP_HOOK__X_CLIENT"},
+        )
+        self.assertIn(gh_token, (self.config / "secrets.env").read_text())
+        self.assertNotIn(gh_token, (self.config / "mcp.user.json").read_text())
+
+        # A header with an auth scheme keeps the prefix, even if the token
+        # matches PLACEHOLDER_RE.
+        token = "mysecret123"
+        self.tool(
+            "config", "hook", "--set", "header:Authorization", "--value", f"Bearer {token}"
+        )
+        self.assertEqual(
+            self.entries()["hook"]["headers"]["Authorization"],
+            {"secret": "MCP_HOOK__AUTHORIZATION", "prefix": "Bearer "},
+        )
+        secrets = (self.config / "secrets.env").read_text()
+        self.assertIn(token, secrets)
+        self.assertNotIn(f"Bearer {token}", secrets)
+
     def test_life_cycle(self) -> None:
         source = {"mcpServers": {"web": {"url": "https://a.example.com", "headers": {"X-Key": "abc1"}}}}
         self.add(source)

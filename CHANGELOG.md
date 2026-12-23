@@ -60,6 +60,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   missing (Ubuntu on WSL): the installer now falls back to the previous Node LTS.
 - Shop: **Setup models** offers the current model first, with its effort suffix
   (`#high`, `#low`), so confirming no longer drops it.
+- A credential filled in for an imported MCP server is stored as a secret instead of in
+  clear text in `mcp.user.json` and `opencode.jsonc`.
 
 ## [0.4.0] - 2026-12-22
 
