@@ -73,6 +73,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Kubernetes MCP is enabled when `KUBECONFIG` in `secrets.env` uses `$HOME`, `~`, or a
   list of files.
 - `ocupdate --non-interactive` keeps the saved install flags.
+- `ocsmoke` sends the real key for `{env:NAME}` settings, such as the Context7 one, and
+  hides secrets in its error messages.
 
 ## [0.4.0] - 2026-12-22
 
