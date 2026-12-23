@@ -425,5 +425,225 @@ class ImportTest(unittest.TestCase):
         self.run_cli("list")
 
 
+class SearchSkillsReinstallTest(unittest.TestCase):
+    """search-skills pack install, MinerU token preservation and removal."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory(prefix="oc-search-skills-test-")
+        self.addCleanup(temp.cleanup)
+        self.root = pathlib.Path(temp.name).resolve()
+        self.home = self.root / "home"
+        self.config = self.home / ".config" / "opencode"
+        self.config.mkdir(parents=True)
+        self.skills = self.config / "skills"
+        self.remote = self.root / "github" / "blessonism" / "search-skills.git"
+        (self.home / ".gitconfig").write_text(
+            f'[url "file://{self.root}/github/"]\n\tinsteadOf = https://github.com/\n'
+            "[user]\n\tname = Test\n\temail = test@example.com\n"
+            "[init]\n\tdefaultBranch = main\n",
+            encoding="utf-8",
+        )
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(HOME=str(self.home), PYTHONDONTWRITEBYTECODE="1")
+        stub = (
+            self.home
+            / ".local"
+            / "share"
+            / "open-codev"
+            / "search-skills-venv"
+            / "bin"
+            / "python"
+        )
+        stub.parent.mkdir(parents=True)
+        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        stub.chmod(0o755)
+        self.commit(
+            {
+                "search-layer/SKILL.md": skill("search-layer"),
+                "search-layer/ref.md": "Search ref.\n",
+                "content-extract/SKILL.md": skill("content-extract"),
+                "content-extract/ref.md": "Content ref.\n",
+                "mineru-extract/SKILL.md": skill("mineru-extract"),
+                "mineru-extract/ref.md": "Mineru ref.\n",
+            }
+        )
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(self.remote), *args],
+            env=self.env, check=True, capture_output=True, text=True,
+        ).stdout.strip()  # fmt: skip
+
+    def commit(self, files: dict[str, str | None]) -> str:
+        if not self.remote.exists():
+            self.remote.mkdir(parents=True)
+            self.git("init", "-q")
+        for rel, text in files.items():
+            path = self.remote / rel
+            if text is None:
+                path.unlink()
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "change")
+        return self.git("rev-parse", "HEAD")
+
+    def run_cli(self, *args: str, code: int = 0) -> str:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            env=self.env, cwd=self.root, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, code, output)
+        self.assertNotIn("Traceback", output)
+        return output if code else result.stdout
+
+    def install_args(self) -> list[str]:
+        return [
+            "install", "--ids", "search-skills", "--strict",
+            "--dest", str(self.skills), "--lock", str(self.config / "skills.lock.json"),
+        ]  # fmt: skip
+
+    def remove_args(self) -> list[str]:
+        return [
+            "remove", "--ids", "search-skills",
+            "--dest", str(self.skills), "--lock", str(self.config / "skills.lock.json"),
+        ]  # fmt: skip
+
+    def install_pack(self) -> str:
+        return self.run_cli(*self.install_args())
+
+    def save_mineru_token(self, token: str = "FAKE") -> None:
+        setup = SCRIPT.parent / "search_skills_setup.py"
+        result = subprocess.run(
+            [sys.executable, str(setup)],
+            env=self.env, cwd=self.root, input=json.dumps({"mineru": token}),
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def mineru_status(self) -> dict:
+        setup = SCRIPT.parent / "search_skills_setup.py"
+        result = subprocess.run(
+            [sys.executable, str(setup), "--status", "--json"],
+            env=self.env, cwd=self.root, capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def test_reinstall_keeps_mineru_env_and_backups(self) -> None:
+        self.install_pack()
+        self.save_mineru_token()
+        env_path = self.skills / "mineru-extract" / ".env"
+        backup = self.skills / "mineru-extract" / ".env.bak.1700000000"
+        backup.write_text("MINERU_TOKEN=OLD\n", encoding="utf-8")
+        backup.chmod(0o600)
+        self.assertIn("MINERU_TOKEN=FAKE", env_path.read_text(encoding="utf-8"))
+        self.assertEqual(env_path.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(self.mineru_status()["mineru"])
+        # A backup made by the real setup command survives too.
+        self.save_mineru_token("NEW")
+        real_backups = [
+            path
+            for path in (self.skills / "mineru-extract").glob(".env.bak.*")
+            if path != backup
+        ]
+        self.assertTrue(real_backups)
+        env_content = env_path.read_text(encoding="utf-8")
+        real_backup_text = real_backups[0].read_text(encoding="utf-8")
+
+        self.install_pack()
+
+        self.assertEqual(env_path.read_text(encoding="utf-8"), env_content)
+        self.assertEqual(env_path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(backup.read_text(encoding="utf-8"), "MINERU_TOKEN=OLD\n")
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(real_backups[0].read_text(encoding="utf-8"), real_backup_text)
+        self.assertEqual(real_backups[0].stat().st_mode & 0o777, 0o600)
+        self.assertTrue(self.mineru_status()["mineru"])
+
+    def test_reinstall_removes_files_deleted_upstream(self) -> None:
+        self.install_pack()
+        self.commit(
+            {
+                "mineru-extract/ref.md": None,
+                "mineru-extract/new.md": "New.\n",
+                "search-layer/ref.md": "Search ref v2.\n",
+            }
+        )
+        self.install_pack()
+        self.assertFalse((self.skills / "mineru-extract/ref.md").exists())
+        self.assertEqual(
+            (self.skills / "mineru-extract/new.md").read_text(encoding="utf-8"), "New.\n"
+        )
+        self.assertEqual(
+            (self.skills / "search-layer/ref.md").read_text(encoding="utf-8"),
+            "Search ref v2.\n",
+        )
+        self.assertIn(
+            "Body.", (self.skills / "mineru-extract/SKILL.md").read_text(encoding="utf-8")
+        )
+
+    def test_reinstall_keeps_user_env_over_upstream_env(self) -> None:
+        self.install_pack()
+        self.save_mineru_token()
+        env_path = self.skills / "mineru-extract" / ".env"
+        content = env_path.read_text(encoding="utf-8")
+        self.commit({"mineru-extract/.env": "MINERU_TOKEN=UPSTREAM\n"})
+        self.install_pack()
+        self.assertEqual(env_path.read_text(encoding="utf-8"), content)
+        self.assertEqual(env_path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("UPSTREAM", env_path.read_text(encoding="utf-8"))
+        # With no user .env, the upstream one is copied.
+        env_path.unlink()
+        self.install_pack()
+        self.assertEqual(env_path.read_text(encoding="utf-8"), "MINERU_TOKEN=UPSTREAM\n")
+
+    def test_failed_copy_keeps_existing_folder_and_env(self) -> None:
+        self.install_pack()
+        self.save_mineru_token()
+        dest = self.skills / "mineru-extract"
+        skill_before = (dest / "SKILL.md").read_text(encoding="utf-8")
+        env_before = (dest / ".env").read_text(encoding="utf-8")
+        source = self.root / "broken-source"
+        source.mkdir()
+        (source / "OTHER.md").write_text("other\n", encoding="utf-8")
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1]); import install_skills as i;"
+            "i.copy_skill(sys.argv[2], sys.argv[3])"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(SCRIPT.parent), str(source), str(dest)],
+            env=self.env, capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing SKILL.md", result.stderr)
+        self.assertEqual((dest / "SKILL.md").read_text(encoding="utf-8"), skill_before)
+        self.assertEqual((dest / ".env").read_text(encoding="utf-8"), env_before)
+        self.assertEqual((dest / ".env").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(list(self.skills.glob("mineru-extract.tmp.*")), [])
+
+    def test_reinstall_does_not_preserve_symlinks(self) -> None:
+        self.install_pack()
+        dest = self.skills / "mineru-extract"
+        outside = self.root / "outside.env"
+        outside.write_text("LEAK=1\n", encoding="utf-8")
+        (dest / ".env").symlink_to(outside)
+        (dest / ".env.bak.1").symlink_to(outside)
+        self.install_pack()
+        self.assertFalse(os.path.lexists(dest / ".env"))
+        self.assertFalse(os.path.lexists(dest / ".env.bak.1"))
+        self.assertEqual(outside.read_text(encoding="utf-8"), "LEAK=1\n")
+
+    def test_remove_deletes_skill_folder_with_env(self) -> None:
+        self.install_pack()
+        self.save_mineru_token()
+        self.assertTrue((self.skills / "mineru-extract/.env").exists())
+        self.run_cli(*self.remove_args())
+        self.assertFalse((self.skills / "mineru-extract").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
