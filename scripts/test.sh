@@ -1410,6 +1410,333 @@ merged = json.load(open(config, encoding="utf-8"))
 assert "AG1" not in merged["agents"]
 assert "default_agent" not in merged
 assert not os.path.exists(os.path.join(agents, "demo"))
+
+# double install on an empty config leaves nothing behind
+cfg2 = os.path.join(root, "double-empty.jsonc")
+open(cfg2, "w", encoding="utf-8").write("{}\n")
+agents2 = os.path.join(root, "agents-empty")
+first = install_skills.install_plugin(entry, os.path.join(root, "src"), cfg2, agents2)
+second = install_skills.install_plugin(
+    entry, os.path.join(root, "src"), cfg2, agents2, previous_record=first
+)
+install_skills.remove_plugin(entry, second, cfg2, agents2)
+merged = json.load(open(cfg2, encoding="utf-8"))
+assert merged == {}, merged
+assert not os.path.exists(os.path.join(agents2, "demo"))
+
+# pre-existing user agent with the same name and user default_agent survive
+cfg3 = os.path.join(root, "double-user.jsonc")
+user_config = {"default_agent": "build", "agents": {"AG1": {"model": "mine/asu"}}}
+json.dump(user_config, open(cfg3, "w", encoding="utf-8"))
+agents3 = os.path.join(root, "agents-user")
+first = install_skills.install_plugin(entry, os.path.join(root, "src"), cfg3, agents3)
+second = install_skills.install_plugin(
+    entry, os.path.join(root, "src"), cfg3, agents3, previous_record=first
+)
+assert json.load(open(cfg3, encoding="utf-8"))["default_agent"] == "build"
+install_skills.remove_plugin(entry, second, cfg3, agents3)
+assert json.load(open(cfg3, encoding="utf-8")) == user_config
+
+# pre-existing user default_agent alone is unchanged after two installs + remove
+cfg4 = os.path.join(root, "double-default.jsonc")
+user_default = {"default_agent": "build", "agents": {"auto": {"description": "auto"}}}
+json.dump(user_default, open(cfg4, "w", encoding="utf-8"))
+agents4 = os.path.join(root, "agents-default")
+first = install_skills.install_plugin(entry, os.path.join(root, "src"), cfg4, agents4)
+second = install_skills.install_plugin(
+    entry, os.path.join(root, "src"), cfg4, agents4, previous_record=first
+)
+install_skills.remove_plugin(entry, second, cfg4, agents4)
+assert json.load(open(cfg4, encoding="utf-8")) == user_default
+
+# newer plugin version adds AG2: record/restore the user's value or absence
+src2 = os.path.join(root, "src2")
+os.makedirs(os.path.join(src2, "agents"), exist_ok=True)
+open(os.path.join(src2, "agents", "AG1.md"), "w", encoding="utf-8").write("# agent\n")
+open(os.path.join(src2, "agents", "AG2.md"), "w", encoding="utf-8").write("# agent 2\n")
+v2_config = json.load(open(os.path.join(root, "src", "opencode.json"), encoding="utf-8"))
+v2_config["agents"]["AG2"] = {
+    "description": "new",
+    "mode": "primary",
+    "model": "deepseek/deepseek-flash",
+    "system": "{file:/workspace/demo/agents/AG2.md}",
+}
+json.dump(v2_config, open(os.path.join(src2, "opencode.json"), "w", encoding="utf-8"))
+for keep_user_ag2 in (True, False):
+    cfg5 = os.path.join(root, f"upgrade-{keep_user_ag2}.jsonc")
+    if keep_user_ag2:
+        initial5 = {"agents": {"AG2": {"model": "mine/ag2"}}}
+    else:
+        initial5 = {}
+    json.dump(initial5, open(cfg5, "w", encoding="utf-8"))
+    agents5 = os.path.join(root, f"agents-upgrade-{keep_user_ag2}")
+    first = install_skills.install_plugin(entry, os.path.join(root, "src"), cfg5, agents5)
+    second = install_skills.install_plugin(
+        entry, src2, cfg5, agents5, previous_record=first
+    )
+    install_skills.remove_plugin(entry, second, cfg5, agents5)
+    assert json.load(open(cfg5, encoding="utf-8")) == initial5
+
+# install() persists the plugin record in the lock and passes it on reinstall
+import shutil
+
+skill_src = os.path.join(root, "src", "skill-lock")
+os.makedirs(skill_src, exist_ok=True)
+open(os.path.join(skill_src, "SKILL.md"), "w", encoding="utf-8").write("# demo\n")
+install_skills.skill_import.USER_CATALOG = os.path.join(root, "skills.user.json")
+
+
+def fake_clone(entry, dest):
+    for item in ("agents", "opencode.json", "skill-lock"):
+        src = os.path.join(root, "src", item)
+        dst = os.path.join(dest, item)
+        if os.path.isdir(src):
+            shutil.copytree(src, dst)
+        else:
+            shutil.copy2(src, dst)
+    return "a" * 40
+
+
+install_skills.clone_skill_source = fake_clone
+lock_entry = {
+    "id": "demo-lock",
+    "kind": "skill",
+    "repo": "local/demo",
+    "path": "skill-lock",
+    "plugin": entry["plugin"],
+}
+cfg6 = os.path.join(root, "lock.jsonc")
+open(cfg6, "w", encoding="utf-8").write("{}\n")
+agents6 = os.path.join(root, "agents-lock")
+lock6 = {"skills": {}, "plugins": {}}
+dest6 = os.path.join(root, "skills-lock")
+for _ in range(2):
+    install_skills.install(
+        lock_entry, dest6, False, False, config_path=cfg6, agents_root=agents6, lock=lock6
+    )
+assert json.load(open(cfg6, encoding="utf-8"))["default_agent"] == "AG1"
+install_skills.remove_plugin(lock_entry, lock6["plugins"]["demo-lock"], cfg6, agents6)
+assert json.load(open(cfg6, encoding="utf-8")) == {}
+
+# reinstall drops AG2: settle it once, restore user value or drop it
+for keep_user_ag2 in (True, False):
+    cfg7 = os.path.join(root, f"drop-{keep_user_ag2}.jsonc")
+    if keep_user_ag2:
+        initial7 = {"agents": {"AG2": {"model": "mine/ag2"}}}
+    else:
+        initial7 = {}
+    json.dump(initial7, open(cfg7, "w", encoding="utf-8"))
+    agents7 = os.path.join(root, f"agents-drop-{keep_user_ag2}")
+    first = install_skills.install_plugin(entry, src2, cfg7, agents7)
+    second = install_skills.install_plugin(
+        entry, os.path.join(root, "src"), cfg7, agents7, previous_record=first
+    )
+    assert second["agents"] == ["AG1"], second
+    assert "AG2" not in second["previous_agents"], second
+    install_skills.remove_plugin(entry, second, cfg7, agents7)
+    assert json.load(open(cfg7, encoding="utf-8")) == initial7
+
+# changed plugin default_agent is still owned and removed cleanly
+entry_ag2 = {"id": "demo", "plugin": {**entry["plugin"], "default_agent": "AG2"}}
+cfg8 = os.path.join(root, "default-change.jsonc")
+open(cfg8, "w", encoding="utf-8").write("{}\n")
+agents8 = os.path.join(root, "agents-default-change")
+first = install_skills.install_plugin(entry, src2, cfg8, agents8)
+second = install_skills.install_plugin(
+    entry_ag2, src2, cfg8, agents8, previous_record=first
+)
+assert json.load(open(cfg8, encoding="utf-8"))["default_agent"] == "AG2"
+install_skills.remove_plugin(entry, second, cfg8, agents8)
+assert json.load(open(cfg8, encoding="utf-8")) == {}
+
+# user-changed default_agent after first install is preserved on reinstall and remove
+cfg9 = os.path.join(root, "user-changed-default.jsonc")
+open(cfg9, "w", encoding="utf-8").write("{}\n")
+agents9 = os.path.join(root, "agents-user-changed-default")
+first = install_skills.install_plugin(entry, os.path.join(root, "src"), cfg9, agents9)
+changed = json.load(open(cfg9, encoding="utf-8"))
+changed["default_agent"] = "mine"
+json.dump(changed, open(cfg9, "w", encoding="utf-8"))
+second = install_skills.install_plugin(
+    entry, os.path.join(root, "src"), cfg9, agents9, previous_record=first
+)
+assert json.load(open(cfg9, encoding="utf-8"))["default_agent"] == "mine"
+install_skills.remove_plugin(entry, second, cfg9, agents9)
+assert json.load(open(cfg9, encoding="utf-8")) == {"default_agent": "mine"}
+
+# heal a lock damaged by the old code (plugin values saved as previous state)
+cfg10 = os.path.join(root, "heal-lock.jsonc")
+agents_root10 = os.path.join(root, "agents-heal")
+agent_dir10 = os.path.join(agents_root10, "demo")
+os.makedirs(agent_dir10, exist_ok=True)
+agent_file10 = os.path.join(agent_dir10, "AG1.md")
+open(agent_file10, "w", encoding="utf-8").write("# agent\n")
+plugin_merged = dict(
+    json.load(open(os.path.join(root, "src", "opencode.json"), encoding="utf-8"))["agents"][
+        "AG1"
+    ]
+)
+plugin_merged["system"] = f"{{file:{agent_file10}}}"
+json.dump(
+    {"agents": {"AG1": plugin_merged}, "default_agent": "AG1"},
+    open(cfg10, "w", encoding="utf-8"),
+)
+damaged = {
+    "agents": ["AG1"],
+    "installed_agents": {"AG1": plugin_merged},
+    "previous_agents": {"AG1": plugin_merged},
+    "default_agent": "AG1",
+    "previous_default_agent": "AG1",
+    "agents_dir": agent_dir10,
+}
+healed = install_skills.install_plugin(
+    entry, os.path.join(root, "src"), cfg10, agents_root10, previous_record=damaged
+)
+assert healed["previous_agents"]["AG1"] is None, healed
+assert healed["previous_default_agent"] is None, healed
+install_skills.remove_plugin(entry, healed, cfg10, agents_root10)
+assert json.load(open(cfg10, encoding="utf-8")) == {}
+
+# remove_plugin heals a damaged old-style record directly, without a reinstall
+cfg11 = os.path.join(root, "heal-remove.jsonc")
+agents_root11 = os.path.join(root, "agents-heal-remove")
+agent_dir11 = os.path.join(agents_root11, "demo")
+os.makedirs(agent_dir11, exist_ok=True)
+agent_file11 = os.path.join(agent_dir11, "AG1.md")
+open(agent_file11, "w", encoding="utf-8").write("# agent\n")
+plugin_merged11 = dict(
+    json.load(open(os.path.join(root, "src", "opencode.json"), encoding="utf-8"))["agents"][
+        "AG1"
+    ]
+)
+plugin_merged11["system"] = f"{{file:{agent_file11}}}"
+json.dump(
+    {"agents": {"AG1": plugin_merged11}, "default_agent": "AG1"},
+    open(cfg11, "w", encoding="utf-8"),
+)
+damaged11 = {
+    "agents": ["AG1"],
+    "installed_agents": {"AG1": plugin_merged11},
+    "previous_agents": {"AG1": plugin_merged11},
+    "default_agent": "AG1",
+    "previous_default_agent": "AG1",
+    "agents_dir": agent_dir11,
+}
+install_skills.remove_plugin(entry, damaged11, cfg11, agents_root11)
+assert json.load(open(cfg11, encoding="utf-8")) == {}
+assert not os.path.exists(agent_dir11)
+
+# direct remove still restores a genuine user agent and default
+cfg12 = os.path.join(root, "heal-remove-user.jsonc")
+agents_root12 = os.path.join(root, "agents-heal-remove-user")
+agent_dir12 = os.path.join(agents_root12, "demo")
+plugin_merged12 = dict(plugin_merged11)
+plugin_merged12["system"] = f"{{file:{os.path.join(agent_dir12, 'AG1.md')}}}"
+json.dump(
+    {"agents": {"AG1": plugin_merged12}, "default_agent": "AG1"},
+    open(cfg12, "w", encoding="utf-8"),
+)
+user_remove_record = {
+    "agents": ["AG1"],
+    "previous_agents": {"AG1": {"model": "mine/asu"}},
+    "default_agent": "AG1",
+    "previous_default_agent": "build",
+    "agents_dir": agent_dir12,
+}
+install_skills.remove_plugin(entry, user_remove_record, cfg12, agents_root12)
+assert json.load(open(cfg12, encoding="utf-8")) == {
+    "agents": {"AG1": {"model": "mine/asu"}},
+    "default_agent": "build",
+}
+
+# newer plugin drops default_agent entirely: original config restored on remove
+entry_no_default = {"id": "demo", "plugin": {"agents": "agents", "config": "opencode.json"}}
+for user_changed_default in (False, True):
+    cfg13 = os.path.join(root, f"drop-default-{user_changed_default}.jsonc")
+    open(cfg13, "w", encoding="utf-8").write("{}\n")
+    agents13 = os.path.join(root, f"agents-drop-default-{user_changed_default}")
+    first = install_skills.install_plugin(entry, os.path.join(root, "src"), cfg13, agents13)
+    assert json.load(open(cfg13, encoding="utf-8"))["default_agent"] == "AG1"
+    if user_changed_default:
+        data13 = json.load(open(cfg13, encoding="utf-8"))
+        data13["default_agent"] = "mine"
+        json.dump(data13, open(cfg13, "w", encoding="utf-8"))
+    second = install_skills.install_plugin(
+        entry_no_default,
+        os.path.join(root, "src"),
+        cfg13,
+        agents13,
+        previous_record=first,
+    )
+    assert second["default_agent"] is None, second
+    install_skills.remove_plugin(entry_no_default, second, cfg13, agents13)
+    expected13 = {"default_agent": "mine"} if user_changed_default else {}
+    assert json.load(open(cfg13, encoding="utf-8")) == expected13
+
+# healthy old-code lock: user default equals plugin default, user agent file outside
+user_healthy_agent = {
+    "description": "user",
+    "mode": "primary",
+    "model": "mine/ag1",
+    "system": "{file:/workspace/user/agents/AG1.md}",
+}
+base_plugin_agent = json.load(
+    open(os.path.join(root, "src", "opencode.json"), encoding="utf-8")
+)["agents"]["AG1"]
+cfg14 = os.path.join(root, "healthy-remove.jsonc")
+agents_root14 = os.path.join(root, "agents-healthy-remove")
+agent_dir14 = os.path.join(agents_root14, "demo")
+os.makedirs(agent_dir14, exist_ok=True)
+agent_file14 = os.path.join(agent_dir14, "AG1.md")
+open(agent_file14, "w", encoding="utf-8").write("# agent\n")
+installed_agent14 = dict(base_plugin_agent)
+installed_agent14["system"] = f"{{file:{agent_file14}}}"
+json.dump(
+    {"agents": {"AG1": installed_agent14}, "default_agent": "AG1"},
+    open(cfg14, "w", encoding="utf-8"),
+)
+healthy_record14 = {
+    "agents": ["AG1"],
+    "installed_agents": {"AG1": installed_agent14},
+    "previous_agents": {"AG1": user_healthy_agent},
+    "default_agent": "AG1",
+    "previous_default_agent": "AG1",
+    "agents_dir": agent_dir14,
+}
+install_skills.remove_plugin(entry, healthy_record14, cfg14, agents_root14)
+assert json.load(open(cfg14, encoding="utf-8")) == {
+    "agents": {"AG1": user_healthy_agent},
+    "default_agent": "AG1",
+}
+
+# healthy old-code lock reinstalled with fixed code keeps the user default and agent
+cfg15 = os.path.join(root, "healthy-reinstall.jsonc")
+agents_root15 = os.path.join(root, "agents-healthy-reinstall")
+agent_dir15 = os.path.join(agents_root15, "demo")
+installed_agent15 = dict(base_plugin_agent)
+installed_agent15["system"] = f"{{file:{os.path.join(agent_dir15, 'AG1.md')}}}"
+json.dump(
+    {"agents": {"AG1": installed_agent15}, "default_agent": "AG1"},
+    open(cfg15, "w", encoding="utf-8"),
+)
+healthy_record15 = {
+    "agents": ["AG1"],
+    "installed_agents": {"AG1": installed_agent15},
+    "previous_agents": {"AG1": user_healthy_agent},
+    "default_agent": "AG1",
+    "previous_default_agent": "AG1",
+    "agents_dir": agent_dir15,
+}
+reinstalled = install_skills.install_plugin(
+    entry, os.path.join(root, "src"), cfg15, agents_root15, previous_record=healthy_record15
+)
+assert reinstalled["previous_agents"]["AG1"] == user_healthy_agent, reinstalled
+assert reinstalled["previous_default_agent"] == "AG1", reinstalled
+install_skills.remove_plugin(entry, reinstalled, cfg15, agents_root15)
+assert json.load(open(cfg15, encoding="utf-8")) == {
+    "agents": {"AG1": user_healthy_agent},
+    "default_agent": "AG1",
+}
 PY
 
 echo "==> skill import"

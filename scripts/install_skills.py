@@ -221,12 +221,42 @@ def rewrite_system(value, agent_dir: str):
     return value
 
 
+def is_plugin_file_reference(value, agents_dir: str) -> bool:
+    if not isinstance(value, dict):
+        return False
+    system = value.get("system")
+    if not (isinstance(system, str) and system.startswith("{file:") and system.endswith("}")):
+        return False
+    target = os.path.normpath(os.path.abspath(system[6:-1]))
+    root_dir = os.path.normpath(os.path.abspath(agents_dir))
+    try:
+        return os.path.commonpath([target, root_dir]) == root_dir
+    except ValueError:
+        return False
+
+
+def is_plugin_owned_default(value, *defaults) -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    return any(isinstance(item, str) and value == item for item in defaults)
+
+
+def record_is_damaged(recorded_previous_agents, agents_dir: str) -> bool:
+    if not isinstance(recorded_previous_agents, dict):
+        return False
+    return any(
+        is_plugin_file_reference(value, agents_dir)
+        for value in recorded_previous_agents.values()
+    )
+
+
 def install_plugin(
     entry: dict,
     source: str,
     config_path: str,
     agents_root: str,
     dry_run: bool = False,
+    previous_record: dict | None = None,
 ) -> dict | None:
     plugin = entry.get("plugin")
     if not isinstance(plugin, dict):
@@ -258,29 +288,85 @@ def install_plugin(
     if not isinstance(config, dict):
         config = {}
     current_agents = config.get("agents") if isinstance(config.get("agents"), dict) else {}
+    requested_default = plugin.get("default_agent")
     previous_agents = {}
     installed_agents = {}
+    tracked = set()
+    previous_record_agents = {}
+    previous_record_default = None
+    previous_agents_dir = agent_dest
+    if isinstance(previous_record, dict):
+        if isinstance(previous_record.get("agents"), list):
+            tracked = set(previous_record["agents"])
+        if isinstance(previous_record.get("previous_agents"), dict):
+            previous_record_agents = previous_record["previous_agents"]
+        previous_record_default = previous_record.get("default_agent")
+        if previous_record.get("agents_dir"):
+            previous_agents_dir = str(previous_record["agents_dir"])
+
+    damaged = record_is_damaged(previous_record_agents, previous_agents_dir)
+    healed_previous_agents = {
+        name: None
+        if is_plugin_file_reference(value, previous_agents_dir)
+        else value
+        for name, value in previous_record_agents.items()
+    }
+    previous_record_previous_default = (
+        previous_record.get("previous_default_agent")
+        if isinstance(previous_record, dict)
+        else None
+    )
+    if damaged and is_plugin_owned_default(
+        previous_record_previous_default, previous_record_default, requested_default
+    ):
+        previous_record_previous_default = None
+
+    shipped = {name for name, value in repo_agents.items() if isinstance(value, dict)}
+    for name in tracked - shipped:
+        current_agents.pop(name, None)
+        restored = healed_previous_agents.get(name)
+        if restored is not None:
+            current_agents[name] = restored
+
     for name, value in repo_agents.items():
         if not isinstance(value, dict):
             continue
-        previous_agents[name] = current_agents.get(name)
+        if name in tracked:
+            previous_agents[name] = healed_previous_agents.get(name)
+        else:
+            previous_agents[name] = current_agents.get(name)
         merged = dict(value)
         if "system" in merged:
             merged["system"] = rewrite_system(merged["system"], agent_dest)
         current_agents[name] = merged
         installed_agents[name] = merged
     config["agents"] = current_agents
-    previous_default = config.get("default_agent")
-    requested_default = plugin.get("default_agent")
-    if requested_default and not previous_default:
-        config["default_agent"] = requested_default
+    current_default = config.get("default_agent")
+    if previous_record_default and current_default == previous_record_default:
+        if requested_default:
+            config["default_agent"] = requested_default
+            record_default = requested_default
+        else:
+            if previous_record_previous_default is not None:
+                config["default_agent"] = previous_record_previous_default
+            else:
+                config.pop("default_agent", None)
+            record_default = None
+        previous_default = previous_record_previous_default
+    else:
+        if requested_default and not current_default:
+            config["default_agent"] = requested_default
+            record_default = requested_default
+        else:
+            record_default = None
+        previous_default = current_default
     backup_file(config_path)
     write_json(config_path, config, indent=2)
     return {
         "agents": sorted(installed_agents),
         "installed_agents": installed_agents,
         "previous_agents": previous_agents,
-        "default_agent": requested_default if config.get("default_agent") == requested_default else None,
+        "default_agent": record_default,
         "previous_default_agent": previous_default,
         "agents_dir": agent_dest,
     }
@@ -309,11 +395,16 @@ def remove_plugin(
         return actions
     changed = False
     agents = config.get("agents") if isinstance(config.get("agents"), dict) else {}
+    recorded_previous_agents = record.get("previous_agents")
+    if not isinstance(recorded_previous_agents, dict):
+        recorded_previous_agents = {}
     for name in record.get("agents") or []:
         if name in agents:
             agents.pop(name, None)
             changed = True
-        previous = (record.get("previous_agents") or {}).get(name)
+        previous = recorded_previous_agents.get(name)
+        if previous is not None and is_plugin_file_reference(previous, agent_dir):
+            previous = None
         if previous is not None:
             agents[name] = previous
             changed = True
@@ -324,6 +415,12 @@ def remove_plugin(
     installed_default = record.get("default_agent")
     if installed_default and config.get("default_agent") == installed_default:
         previous_default = record.get("previous_default_agent")
+        plugin = entry.get("plugin") if isinstance(entry, dict) else None
+        requested_default = plugin.get("default_agent") if isinstance(plugin, dict) else None
+        if record_is_damaged(recorded_previous_agents, agent_dir) and is_plugin_owned_default(
+            previous_default, installed_default, requested_default
+        ):
+            previous_default = None
         if previous_default is not None:
             config["default_agent"] = previous_default
         else:
@@ -558,11 +655,17 @@ def install(
             python = ensure_python_venv(entry)
             postprocess_python_pack(entry, dest_root, installed, python)
             print(f"    + python venv: {python_env_dir(entry)}")
+        previous_record = None
+        if lock is not None:
+            plugins = lock.get("plugins")
+            if isinstance(plugins, dict):
+                previous_record = plugins.get(entry["id"])
         record = install_plugin(
             entry,
             source,
             config_path or DEFAULT_CONFIG,
             agents_root or DEFAULT_AGENTS,
+            previous_record=previous_record,
         )
         if record is not None and lock is not None:
             lock.setdefault("plugins", {})[entry["id"]] = record

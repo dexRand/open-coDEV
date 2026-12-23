@@ -76,6 +76,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `ocsmoke` sends the real key for `{env:NAME}` settings, such as the Context7 one, and
   hides secrets in its error messages.
 - Reinstalling `search-skills` keeps the saved MinerU token.
+- Removing `mechanus` after more than one install takes its agents and default agent out of
+  the config and restores yours.
 
 ## [0.4.0] - 2026-12-22
 
