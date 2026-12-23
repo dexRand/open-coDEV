@@ -1842,11 +1842,44 @@ if HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --check >/dev/n
   exit 1
 fi
 [[ ! -e "$UPD/work/newfile.txt" ]]
-HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --dry-run >/dev/null
+dry="$(HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --dry-run | tail -n 1)"
+[[ "$dry" == "would run: bash install.sh --skip-skills --non-interactive" ]]
 [[ ! -e "$UPD/work/newfile.txt" ]]
 HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" >/dev/null
 [[ -f "$UPD/work/newfile.txt" ]]
 grep -q -- '--skip-skills --non-interactive' "$UPD/work/install-ran.txt"
+# --non-interactive keeps the saved flags instead of dropping them.
+printf '%s\n' '--skip-skills' > "$UPD/home/.config/opencode/install.args"
+rm -f "$UPD/work/install-ran.txt"
+dry="$(HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --dry-run | tail -n 1)"
+[[ "$dry" == "would run: bash install.sh --skip-skills" ]]
+dry="$(HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --non-interactive --dry-run | tail -n 1)"
+[[ "$dry" == "would run: bash install.sh --skip-skills --non-interactive" ]]
+HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --non-interactive >/dev/null
+[[ "$(cat "$UPD/work/install-ran.txt")" == "--skip-skills --non-interactive" ]]
+# A saved --non-interactive is not appended twice.
+printf '%s\n' '--skip-skills' '--non-interactive' > "$UPD/home/.config/opencode/install.args"
+rm -f "$UPD/work/install-ran.txt"
+dry="$(HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --non-interactive --dry-run | tail -n 1)"
+[[ "$dry" == "would run: bash install.sh --skip-skills --non-interactive" ]]
+HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --non-interactive >/dev/null
+[[ "$(cat "$UPD/work/install-ran.txt")" == "--skip-skills --non-interactive" ]]
+# Flags after -- replace the saved ones without --non-interactive.
+rm -f "$UPD/work/install-ran.txt"
+dry="$(HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" \
+  --dry-run -- --with-mcp context7 | tail -n 1)"
+[[ "$dry" == "would run: bash install.sh --with-mcp context7" ]]
+HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" \
+  -- --with-mcp context7 >/dev/null
+[[ "$(cat "$UPD/work/install-ran.txt")" == "--with-mcp context7" ]]
+# Flags after -- replace the saved ones; --non-interactive is appended.
+rm -f "$UPD/work/install-ran.txt"
+dry="$(HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" \
+  --non-interactive --dry-run -- --with-mcp context7 | tail -n 1)"
+[[ "$dry" == "would run: bash install.sh --with-mcp context7 --non-interactive" ]]
+HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" \
+  --non-interactive -- --with-mcp context7 >/dev/null
+[[ "$(cat "$UPD/work/install-ran.txt")" == "--with-mcp context7 --non-interactive" ]]
 
 echo "==> snippet backup"
 SNIP_HOME="$TMP_HOME/snippet-backup"

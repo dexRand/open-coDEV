@@ -74,9 +74,7 @@ def main() -> int:
         help="pass --non-interactive to install.sh",
     )
     args, extra = parser.parse_known_args()
-    install_args = [item for item in extra if item != "--"]
-    if args.non_interactive and "--non-interactive" not in install_args:
-        install_args.append("--non-interactive")
+    explicit = [item for item in extra if item != "--"]
 
     repo = find_repo(args.repo)
     branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD")
@@ -115,14 +113,20 @@ def main() -> int:
         print("error: working tree is dirty; commit/stash changes or use --force", file=sys.stderr)
         return 1
 
+    if explicit:
+        install_args = list(explicit)
+    else:
+        install_args = read_saved_args(os.path.expanduser("~/.config/opencode/install.args"))
+    if args.non_interactive and "--non-interactive" not in install_args:
+        install_args.append("--non-interactive")
+
     if args.dry_run:
         print(f"repo: {repo}")
         print(f"branch: {branch_name} -> {upstream_name}")
         if dirty:
             print("working tree: dirty (--force)")
         print(f"would run: git -C {repo} pull --ff-only")
-        saved = read_saved_args(os.path.expanduser("~/.config/opencode/install.args"))
-        command = ["bash", "install.sh", *(install_args or saved)]
+        command = ["bash", "install.sh", *install_args]
         print("would run: " + " ".join(command))
         return 0
 
@@ -136,8 +140,6 @@ def main() -> int:
         return 1
     print(pull.stdout.strip() or "already up to date")
 
-    if not install_args:
-        install_args = read_saved_args(os.path.expanduser("~/.config/opencode/install.args"))
     command = ["bash", os.path.join(repo, "install.sh"), *install_args]
     print("running: " + " ".join(command))
     result = subprocess.run(command, cwd=repo, check=False)
