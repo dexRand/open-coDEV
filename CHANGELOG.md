@@ -82,6 +82,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   an interrupted install can be repeated.
 - Chat: new sessions work again when `opencodeChat.model` is set.
 - Chat: **Stop** ends the running state, and failed runs and tools show their error.
+- Chat: queued messages show their text instead of `(message)`.
 
 ## [0.4.0] - 2026-12-22
 
