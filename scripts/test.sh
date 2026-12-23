@@ -983,19 +983,49 @@ assert config["auth"]["token_name"] == "rotated"
 assert config["auth"]["token_value"] == "px_secret_token"
 PY
 KUBE_TEST="$TMP_HOME/kube-test"
-mkdir -p "$KUBE_TEST"
-touch "$KUBE_TEST/config"
-printf 'KUBECONFIG=%s\n' "$KUBE_TEST/config" > "$KUBE_TEST/secrets.env"
-HOME="$KUBE_TEST" python3 scripts/install_mcp.py list --secrets "$KUBE_TEST/secrets.env" --json \
-  >"$KUBE_TEST/list.json"
-python3 - "$KUBE_TEST/list.json" <<'PY'
+mkdir -p "$KUBE_TEST/work" "${KUBE_TEST}work" "${KUBE_TEST}_DIR"
+touch "$KUBE_TEST/config" "$KUBE_TEST/work/a.yaml" "$KUBE_TEST/work/b.yaml" \
+  "${KUBE_TEST}work/a.yaml" "${KUBE_TEST}_DIR/a.yaml"
+KUBE_TILDE="~"
+check_kubeconfig() {
+  local value="$1" expected="$2"
+  printf 'KUBECONFIG=%s\n' "$value" > "$KUBE_TEST/secrets.env"
+  env -u KUBECONFIG HOME="$KUBE_TEST" python3 scripts/install_mcp.py list \
+    --secrets "$KUBE_TEST/secrets.env" --json > "$KUBE_TEST/list.json"
+  python3 - "$KUBE_TEST/list.json" "$expected" <<'PY'
 import json
 import sys
 
 rows = json.load(open(sys.argv[1], encoding="utf-8"))
 kube = next(item for item in rows if item["id"] == "kubernetes")
-assert "kubeconfig" not in kube["missing"], kube
+if sys.argv[2] == "missing":
+    assert "kubeconfig" in kube["missing"], kube
+else:
+    assert "kubeconfig" not in kube["missing"], kube
 PY
+}
+check_kubeconfig "$KUBE_TEST/config" present
+check_kubeconfig "\$HOME/work/a.yaml" present
+check_kubeconfig "\"\$HOME/work/a.yaml\"" present
+check_kubeconfig "\${HOME}/work/a.yaml" present
+check_kubeconfig "$KUBE_TILDE/work/a.yaml" present
+check_kubeconfig "$KUBE_TEST/work/missing.yaml:$KUBE_TEST/work/a.yaml" present
+check_kubeconfig "\$HOME/work/a.yaml:$KUBE_TEST/work/b.yaml" present
+check_kubeconfig "$KUBE_TEST/work/missing.yaml:$KUBE_TILDE/work/b.yaml" present
+check_kubeconfig "$KUBE_TEST/work/missing.yaml" missing
+check_kubeconfig "$KUBE_TEST/work/missing.yaml:$KUBE_TEST/work/other.yaml" missing
+check_kubeconfig "\${HOME}/work/missing.yaml" missing
+check_kubeconfig "\$HOMEwork/a.yaml" missing
+check_kubeconfig "\$HOME_DIR/a.yaml" missing
+export OTHER="$KUBE_TEST"
+check_kubeconfig "\$OTHER/work/a.yaml" missing
+unset OTHER
+KUBE_PWNED="$KUBE_TEST/should-not-exist"
+check_kubeconfig "\$(touch $KUBE_PWNED)" missing
+test ! -e "$KUBE_PWNED"
+KUBE_BACKTICK="$(printf '\140')"
+check_kubeconfig "${KUBE_BACKTICK}touch $KUBE_PWNED${KUBE_BACKTICK}" missing
+test ! -e "$KUBE_PWNED"
 
 echo "==> mechanus models"
 MECH_SETUP="$TMP_HOME/mechanus-setup"

@@ -209,9 +209,16 @@ def docker_ready() -> bool:
 
 
 def kubeconfig_ready(secrets: dict[str, str] | None = None) -> bool:
-    configured = []
+    configured: list[str] = []
     if secrets:
-        configured.append(secrets.get("KUBECONFIG", ""))
+        home = os.path.expanduser("~")
+        for entry in secrets.get("KUBECONFIG", "").split(os.pathsep):
+            entry = re.sub(
+                r"\$\{HOME\}|\$HOME(?![A-Za-z0-9_])",
+                lambda _: home,
+                entry,
+            )
+            configured.append(os.path.expanduser(entry))
     configured += os.environ.get("KUBECONFIG", "").split(os.pathsep)
     if any(path and os.path.exists(path) for path in configured):
         return True
