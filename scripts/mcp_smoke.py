@@ -8,6 +8,7 @@ import json
 import os
 import queue
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -58,6 +59,21 @@ def sanitize(value: object, limit: int = 220, redact: tuple[str, ...] = ()) -> s
     return text[:limit]
 
 
+def unquote_env(raw: str) -> str:
+    try:
+        words = shlex.split(raw)
+    except ValueError:
+        words = None
+    if words is not None:
+        if len(words) == 1:
+            return words[0]
+        if not words:
+            return ""
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+        return raw[1:-1]
+    return raw
+
+
 def read_env_file(path: str) -> dict[str, str]:
     values: dict[str, str] = {}
     if not os.path.exists(path):
@@ -68,10 +84,7 @@ def read_env_file(path: str) -> dict[str, str]:
             match = pattern.match(line.strip())
             if not match:
                 continue
-            value = match.group(2).strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
-            values[match.group(1)] = value
+            values[match.group(1)] = unquote_env(match.group(2).strip())
     return values
 
 

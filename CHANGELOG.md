@@ -96,6 +96,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Repairing or updating `mechanus` keeps the models chosen with **Setup models**.
 - Installing a language pack no longer replaces your own settings (default terminal, chat
   agent, theme, Code Runner).
+- Folders and kubeconfig paths with an apostrophe are read correctly.
 
 ## [0.4.0] - 2026-12-22
 

@@ -293,6 +293,33 @@ async function testMcpImport() {
   ui.pick = (items) => items.find((item) => item.label === drops[0] && drops.shift());
   await provider.configureMcp("filesystem");
   assert.strictEqual((await find("filesystem")).settings.folders, "");
+  // A folder with an apostrophe survives a second configure (issue #70).
+  const apostrophe = path.join(home, "Ann's docs");
+  const other = path.join(home, "b");
+  fs.mkdirSync(apostrophe);
+  fs.mkdirSync(other);
+  const addFolders = (list) => {
+    ui.folders = list.map((value) => ({ fsPath: value }));
+    const steps = [true, false];
+    ui.pick = (items) => (steps.shift() ? items.find((item) => item.add) : undefined);
+  };
+  addFolders([apostrophe]);
+  await provider.configureMcp("filesystem");
+  assert.strictEqual((await find("filesystem")).settings.folders, apostrophe);
+  addFolders([other]);
+  await provider.configureMcp("filesystem");
+  assert.strictEqual((await find("filesystem")).settings.folders, `${apostrophe}:${other}`);
+  const sourced = execFileSync(
+    "bash",
+    ["-c", '. "$HOME/.config/opencode/secrets.env"; printf "%s" "$OPENCODE_MCP_FS_DIRS"'],
+    { encoding: "utf8" }
+  );
+  assert.deepStrictEqual(sourced.split(":"), [apostrophe, other]);
+  const drop = [apostrophe, other];
+  ui.pick = (items) => items.find((item) => item.label === drop[0] && drop.shift());
+  await provider.configureMcp("filesystem");
+  await provider.configureMcp("filesystem");
+  assert.strictEqual((await find("filesystem")).settings.folders, "");
   assert.strictEqual((await find("browser")).settings.browser, "chromium");
   assert.ok((await labels("Browser")).includes("Configure"));
 
