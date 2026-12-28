@@ -59,10 +59,15 @@ The install copies:
 
 ### Remove
 
-Remove Mechanus **before** `./install.sh --uninstall`, which deletes the skill but
-leaves the agents and `default_agent` in the config.
+`./install.sh --uninstall` (and `--uninstall --purge`) also removes installed
+plugin bundles: it deletes the agent files, removes the bundle agents from
+`opencode.jsonc`, restores the previous agent entries and `default_agent`, and
+leaves your own files in `~/.config/opencode/agents` untouched. If a plugin
+cannot be removed, the uninstall prints a warning and keeps `skills.lock.json`
+so the previous agents are not lost. `--uninstall --dry-run` lists each plugin
+it would remove.
 
-Shop → Skills → mechanus → **Remove**, or:
+You can also remove Mechanus alone from Shop → Skills → mechanus → **Remove**, or:
 
 ```bash
 python3 scripts/install_skills.py remove --ids mechanus \

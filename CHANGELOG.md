@@ -103,6 +103,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `ocdoctor` checks the extensions in the right editor and does not require the Python
   debug one.
 - The installer no longer uses a system Node older than 22 for MCP servers and skills.
+- `install.sh --uninstall` also removes the `mechanus` agents and restores your default
+  agent.
 
 ## [0.4.0] - 2026-12-22
 

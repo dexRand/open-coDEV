@@ -363,6 +363,10 @@ Default removal:
 - the installed `local.opencode-*` and `local.open-codev-shop` extensions
 - MCP wrappers, `mcp-managed.json`, and the managed MCP entries in
   `opencode.jsonc`
+- installed plugin bundle agents and their entries and `default_agent` in
+  `opencode.jsonc` (previous values are restored, agent folders are removed,
+  and `~/.config/opencode/agents` is removed only when empty); `--dry-run` lists
+  each plugin it would remove
 - the `/permissions*` commands, installed skills, and the
   `ocmcp`/`ocdeps`/`ocsecrets`/`ocdoctor`/`ocsmoke`/`ocupdate`/`ocode` commands
 - default guardrails, only when they still match the shipped template
