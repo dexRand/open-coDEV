@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import sys
 
 
 def strip_jsonc(text: str) -> str:
@@ -97,22 +98,33 @@ def load_jsonc(path: str | None, default=None):
 
 
 def write_json(path: str, data, indent: int = 2) -> None:
-    parent = os.path.dirname(os.path.abspath(path))
-    os.makedirs(parent, exist_ok=True)
-    mode = None
-    if os.path.exists(path):
-        try:
-            mode = os.stat(path).st_mode & 0o777
-        except OSError:
-            pass
-    tmp = path + ".tmp"
+    target = os.path.realpath(path)
+    if os.path.islink(target):
+        print(
+            f"error: cannot write {target}: too many levels of symbolic links",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    parent = os.path.dirname(target)
+    tmp = target + ".tmp"
     try:
+        os.makedirs(parent, exist_ok=True)
+        mode = None
+        if os.path.exists(target):
+            try:
+                mode = os.stat(target).st_mode & 0o777
+            except OSError:
+                pass
         with open(tmp, "w", encoding="utf-8") as handle:
             json.dump(data, handle, indent=indent, ensure_ascii=False)
             handle.write("\n")
         if mode is not None:
             os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        os.replace(tmp, target)
+    except OSError as exc:
+        reason = exc.strerror or str(exc)
+        print(f"error: cannot write {target}: {reason}", file=sys.stderr)
+        raise SystemExit(1) from None
     finally:
         if os.path.exists(tmp):
             try:
