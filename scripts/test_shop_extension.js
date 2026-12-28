@@ -336,6 +336,129 @@ async function testMcpImport() {
   Object.assign(ui, { input: undefined, pick: () => undefined, answer: () => undefined, dialogs: [] });
 }
 
+async function testMcpRepairAfterSetToken() {
+  const config = path.join(home, ".config", "opencode");
+  const managedFile = path.join(config, "mcp-managed.json");
+  const secretsFile = path.join(config, "secrets.env");
+  const listFile = path.join(home, "mcp-list");
+  const keep = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined);
+  const restore = (file, text) => {
+    if (text === undefined) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, text);
+  };
+  const previous = [keep(managedFile), keep(secretsFile), keep(listFile)];
+  const applyMcp = provider.applyMcp;
+  const mcpStatus = provider.mcpStatus;
+  const applied = [];
+  try {
+    fs.writeFileSync(
+      managedFile,
+      JSON.stringify({
+        managed: {
+          github: {
+            disabled: true,
+            missing: ["GITHUB_PERSONAL_ACCESS_TOKEN (rejected)"],
+          },
+        },
+      })
+    );
+    fs.writeFileSync(listFile, "○ github  disabled\n");
+    fs.writeFileSync(secretsFile, "GITHUB_PERSONAL_ACCESS_TOKEN=old_rejected_token\n");
+    await provider.postData();
+    provider.applyMcp = async (item) => {
+      applied.push(item.id);
+    };
+    const prompts = () => ui.asked.map((item) => item.prompt);
+
+    // A rejected token with no Set token still prompts on Repair.
+    ui.input = undefined;
+    ui.asked = [];
+    await provider.enableMcp("github");
+    assert.deepStrictEqual(prompts(), ["Value for GITHUB_PERSONAL_ACCESS_TOKEN"]);
+    assert.deepStrictEqual(applied, []);
+
+    // Set token then Repair: the saved token is not asked again, and applies.
+    ui.input = "ghp_new_good_token_1";
+    ui.asked = [];
+    await provider.setSecret("github", "GITHUB_PERSONAL_ACCESS_TOKEN");
+    assert.deepStrictEqual(prompts(), ["Value for GITHUB_PERSONAL_ACCESS_TOKEN"]);
+    assert.ok(fs.readFileSync(secretsFile, "utf8").includes("ghp_new_good_token_1"));
+    ui.input = undefined;
+    ui.asked = [];
+    await provider.enableMcp("github");
+    assert.deepStrictEqual(ui.asked, [], "no second prompt after Set token");
+    assert.deepStrictEqual(applied, ["github"]);
+
+    // Rejected again: the next Repair asks for the token once more.
+    ui.asked = [];
+    await provider.enableMcp("github");
+    assert.deepStrictEqual(prompts(), ["Value for GITHUB_PERSONAL_ACCESS_TOKEN"]);
+    assert.deepStrictEqual(applied, ["github"]);
+
+    // A missing secret still prompts even if it was just saved.
+    ui.input = "ghp_new_good_token_1";
+    ui.asked = [];
+    await provider.setSecret("github", "GITHUB_PERSONAL_ACCESS_TOKEN");
+    fs.rmSync(secretsFile, { force: true });
+    ui.input = undefined;
+    ui.asked = [];
+    await provider.enableMcp("github");
+    assert.deepStrictEqual(prompts(), ["Value for GITHUB_PERSONAL_ACCESS_TOKEN"]);
+
+    // Two required secrets: canceling the second prompt keeps the saved one suppressed.
+    provider.mcpStatus = async () => [
+      {
+        id: "github",
+        requiredSecrets: ["GITHUB_PERSONAL_ACCESS_TOKEN", "SECOND_TOKEN"],
+        secretActions: [
+          { name: "GITHUB_PERSONAL_ACCESS_TOKEN" },
+          { name: "SECOND_TOKEN" },
+        ],
+        disabledReason: [
+          "GITHUB_PERSONAL_ACCESS_TOKEN (rejected)",
+          "SECOND_TOKEN (rejected)",
+        ],
+      },
+    ];
+    provider.savedSecrets.clear();
+    applied.length = 0;
+    ui.input = "ghp_saved_one";
+    await provider.setSecret("github", "GITHUB_PERSONAL_ACCESS_TOKEN");
+    ui.input = undefined;
+    ui.asked = [];
+    await provider.enableMcp("github");
+    assert.deepStrictEqual(prompts(), ["Value for SECOND_TOKEN"]);
+    assert.deepStrictEqual(applied, []);
+    ui.asked = [];
+    await provider.enableMcp("github");
+    assert.deepStrictEqual(
+      prompts(),
+      ["Value for SECOND_TOKEN"],
+      "saved secret stays suppressed while another prompt is cancelled"
+    );
+    ui.input = "second-token-value";
+    ui.asked = [];
+    await provider.enableMcp("github");
+    assert.deepStrictEqual(prompts(), ["Value for SECOND_TOKEN"]);
+    assert.deepStrictEqual(applied, ["github"]);
+    assert.strictEqual(provider.savedSecrets.size, 0, "saved secrets cleared before apply");
+  } finally {
+    provider.applyMcp = applyMcp;
+    provider.mcpStatus = mcpStatus;
+    provider.savedSecrets.clear();
+    restore(managedFile, previous[0]);
+    restore(secretsFile, previous[1]);
+    restore(listFile, previous[2]);
+    Object.assign(ui, {
+      input: undefined,
+      pick: () => undefined,
+      answer: () => undefined,
+      dialogs: [],
+      asked: [],
+    });
+  }
+}
+
 async function testMechanusModels() {
   const configFile = path.join(home, ".config", "opencode", "opencode.jsonc");
   const modelsFile = path.join(home, "models-list");
@@ -904,6 +1027,7 @@ async function main() {
   delete vscode.env.remoteName;
 
   await testMcpImport();
+  await testMcpRepairAfterSetToken();
   await testMechanusModels();
   await testImports();
   testShopPackage();
