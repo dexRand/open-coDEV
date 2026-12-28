@@ -44,9 +44,11 @@ Each language card shows one of:
 Actions:
 
 - **Install / Repair** — installs missing extensions through VS Code, then applies
-  the pack settings and snippets with `scripts/apply_lang.py`. System tools are
-  never installed: when `cargo`, `go`, `shfmt`... are missing, the card shows them
-  with the install command for your distro.
+  the pack settings and snippets with `scripts/apply_lang.py`. Settings outside the
+  pack that you already set (default terminal, chat agent, chat theme, Code Runner,
+  telemetry...) are left unchanged; the pack's own settings are restored on Repair.
+  System tools are never installed: when `cargo`, `go`, `shfmt`... are missing, the
+  card shows them with the install command for your distro.
   In a WSL window of VSCodium for Windows, settings and snippets go to the Windows
   profile (`%APPDATA%\VSCodium\User`); for packs installed from the Shop with
   v0.4.0, press **Repair**.
