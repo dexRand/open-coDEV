@@ -19,9 +19,12 @@ System packages (`gcc`, `clang`, `gdb`, `make`, `uv`, and the tools of the selec
 
 State is recorded in `~/.local/share/open-codev/deps.lock.json`.
 
-If Node or kubectl is already installed by the OS package manager, open-coDEV
-uses the system version and records `source: system`; it does not replace it.
-System packages must be updated with the OS package manager.
+If kubectl is already installed by the OS package manager, open-coDEV uses the
+system version and records `source: system`; it does not replace it. For Node it
+uses the system version only when it is 22 or newer: with an older system Node
+the installer downloads a user-space Node, falling back to the system one with a
+warning if that is not possible. System packages must be updated with the OS
+package manager.
 
 ## Install
 

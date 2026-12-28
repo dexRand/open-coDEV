@@ -102,6 +102,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Symlinked `settings.json` and `opencode.jsonc` stay symlinks: the linked file is updated.
 - `ocdoctor` checks the extensions in the right editor and does not require the Python
   debug one.
+- The installer no longer uses a system Node older than 22 for MCP servers and skills.
 
 ## [0.4.0] - 2026-12-22
 

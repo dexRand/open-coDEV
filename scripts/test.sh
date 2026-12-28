@@ -3402,6 +3402,7 @@ mkdir -p "$NODE_HOME"
 HOME="$NODE_HOME" python3 - <<'PY'
 import contextlib
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -3500,6 +3501,269 @@ fresh.fetch_text = lambda url: json.dumps(
     [{"version": v, "lts": lts, "files": [f"linux-{arch}"]} for v, lts in names]
 )
 assert fresh.node_lts_versions() == ["v26.2.0", "v24.9.0"]
+
+
+# System Node is accepted only when its major is NODE_MIN_MAJOR or newer.
+def clear_local() -> None:
+    shutil.rmtree(deps.ROOT, ignore_errors=True)
+
+
+def local_release_ok() -> None:
+    deps.node_lts_versions = lambda: [version]
+    deps.fetch_text = lambda url: f"{digest}  {top}.tar.xz\n"
+    deps.download = lambda url, dest: pathlib.Path(dest).write_bytes(archive)
+
+
+def set_system(node_version, npx=True, npx_ok=True):
+    bin_dir = deps.ROOT.parent / "system-bin"
+    shutil.rmtree(bin_dir, ignore_errors=True)
+    bin_dir.mkdir(parents=True)
+    mapping = {}
+    if node_version is not None:
+        node = bin_dir / "node"
+        body = f"echo '{node_version}'\n" if node_version else "exit 1\n"
+        node.write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
+        node.chmod(0o755)
+        mapping["node"] = str(node)
+    if npx:
+        npx_path = bin_dir / "npx"
+        npx_path.write_text(
+            "#!/bin/sh\n" + ("echo 10.0.0\n" if npx_ok else "exit 1\n"),
+            encoding="utf-8",
+        )
+        npx_path.chmod(0o755)
+        mapping["npx"] = str(npx_path)
+    deps.shutil.which = lambda name: mapping.get(name)
+    return mapping.get("npx", "")
+
+
+def run_ensure_node(*args, **kwargs):
+    out = io.StringIO()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        result = deps.ensure_node(*args, **kwargs)
+    return result, out.getvalue(), err.getvalue()
+
+
+def raising(error):
+    def fail():
+        raise error
+
+    return fail
+
+
+# Old system Node: an MCP needing Node installs the user-space LTS, replacing
+# any lock entry that still points at the system Node.
+for old_version in ("v12.22.9", "v20.1.0"):
+    clear_local()
+    local_release_ok()
+    old_npx = set_system(old_version)
+    deps.write_lock(
+        {"node": {"source": "system", "version": old_version, "path": old_npx}}
+    )
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        deps.ensure_for_ids(["filesystem"], "chromium")
+    installed = deps.local_npx()
+    assert installed and deps.npx_works(installed), installed
+    node_lock = deps.read_lock()["node"]
+    assert node_lock["source"] == "local" and node_lock["version"] == version, node_lock
+    assert (
+        f"system Node {old_version} is too old (22 or newer needed): "
+        "using a user-space Node"
+    ) in out.getvalue(), out.getvalue()
+
+# New enough system Node: system npx is used and nothing is downloaded.
+clear_local()
+system_npx = set_system("v22.0.0")
+deps.node_lts_versions = raising(AssertionError("Node download attempted"))
+result, out, err = run_ensure_node()
+assert result == system_npx, result
+assert deps.read_lock()["node"] == {
+    "source": "system",
+    "version": "v22.0.0",
+    "path": system_npx,
+}, deps.read_lock()["node"]
+assert "too old" not in out and err == "", (out, err)
+assert not deps.NODE_ROOT.exists(), "user-space Node created for system v22"
+
+# npx present but no working node: user-space Node is installed.
+for node_version in (None, ""):
+    clear_local()
+    local_release_ok()
+    system_npx = set_system(node_version)
+    result, out, err = run_ensure_node()
+    assert result == deps.local_npx() and result != system_npx, result
+    assert deps.npx_works(result)
+    assert deps.read_lock()["node"]["source"] == "local"
+    assert "system Node version not detected (22 or newer needed)" in out, out
+    assert err == "", err
+
+# Dry-run with an old system Node: reasons and would-download, writes nothing.
+clear_local()
+set_system("v12.22.9")
+result, out, err = run_ensure_node(dry_run=True)
+assert result == str(deps.local_node_bin() / "npx"), result
+assert "system Node v12.22.9 is too old (22 or newer needed)" in out, out
+assert "~ would download Node LTS (npm/npx)" in out, out
+assert err == "", err
+assert not deps.ROOT.exists(), "dry-run wrote files"
+
+# A broken download (wrong page, truncated answer) also falls back to the system Node.
+for error in (ValueError("not JSON"), http.client.IncompleteRead(b"")):
+    clear_local()
+    system_npx = set_system("v20.1.0")
+    deps.node_lts_versions = raising(error)
+    result, out, err = run_ensure_node()
+    assert result == system_npx, result
+    assert "using system Node v20.1.0" in err, err
+
+# Existing working user-space Node wins over an old system Node, no download.
+clear_local()
+local_release_ok()
+set_system(None)
+existing_local = deps.ensure_node()
+assert existing_local == deps.local_npx()
+set_system("v12.22.9")
+probes = []
+system_which = deps.shutil.which
+
+
+def tracked_which(name):
+    probes.append(name)
+    return system_which(name)
+
+
+deps.shutil.which = tracked_which
+deps.node_lts_versions = raising(AssertionError("Node download attempted"))
+result, out, err = run_ensure_node()
+assert result == existing_local, result
+assert probes == [], probes
+assert "too old" not in out and err == "", (out, err)
+assert deps.read_lock()["node"]["source"] == "local"
+
+# Old system Node and a failed user-space install: warn and fall back.
+import urllib.error  # noqa: E402
+
+for label, failure in (
+    ("network", raising(urllib.error.URLError("offline"))),
+    ("die", lambda: deps.die("no Node LTS release found for this architecture")),
+):
+    clear_local()
+    system_npx = set_system("v20.1.0")
+    deps.node_lts_versions = failure
+    result, out, err = run_ensure_node()
+    assert result == system_npx, (label, result)
+    assert deps.read_lock()["node"] == {
+        "source": "system",
+        "version": "v20.1.0",
+        "path": system_npx,
+    }, (label, deps.read_lock()["node"])
+    assert "system Node v20.1.0 is too old (22 or newer needed)" in out, (label, out)
+    assert "warning:" in err and "using system Node v20.1.0" in err, (label, err)
+    assert not deps.local_npx(), label
+
+
+def bad_archive(body: str):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:xz") as tar:
+        for name, script in (("node", body), ("npx", "echo 10.0.0")):
+            data = f"#!/bin/sh\n{script}\n".encode()
+            info = tarfile.TarInfo(f"{top}/bin/{name}")
+            info.size = len(data)
+            info.mode = 0o755
+            tar.addfile(info, io.BytesIO(data))
+    raw = buffer.getvalue()
+    return raw, hashlib.sha256(raw).hexdigest()
+
+
+# The archive downloads but the build does not run or fails verification.
+for label, mode in (("broken", "broken"), ("checksum", "checksum")):
+    clear_local()
+    system_npx = set_system("v20.1.0")
+    deps.node_lts_versions = lambda: [version]
+    if mode == "broken":
+        broken, broken_digest = bad_archive("echo boom >&2; exit 1")
+        deps.fetch_text = lambda url: f"{broken_digest}  {top}.tar.xz\n"
+        deps.download = lambda url, dest: pathlib.Path(dest).write_bytes(broken)
+    else:
+        deps.fetch_text = lambda url: f"{'0' * 64}  {top}.tar.xz\n"
+        deps.download = lambda url, dest: pathlib.Path(dest).write_bytes(archive)
+    result, out, err = run_ensure_node()
+    assert result == system_npx, (label, result)
+    assert deps.read_lock()["node"] == {
+        "source": "system",
+        "version": "v20.1.0",
+        "path": system_npx,
+    }, (label, deps.read_lock()["node"])
+    assert "warning:" in err and "using system Node v20.1.0" in err, (label, err)
+    assert "boom" in err if label == "broken" else "invalid Node checksum" in err, (
+        label,
+        err,
+    )
+    current = deps.NODE_ROOT / "current"
+    assert not current.exists() and not current.is_symlink(), label
+
+# Dry-run through an MCP entry point: old system Node, nothing written.
+clear_local()
+set_system("v12.22.9")
+deps.node_lts_versions = raising(AssertionError("Node download attempted"))
+out = io.StringIO()
+err = io.StringIO()
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    deps.ensure_for_ids(["browser"], "chromium", dry_run=True)
+assert "system Node v12.22.9 is too old (22 or newer needed)" in out.getvalue(), out
+assert "~ would download Node LTS (npm/npx)" in out.getvalue(), out.getvalue()
+assert "~ would install Playwright browser 'chromium'" in out.getvalue(), out.getvalue()
+assert err.getvalue() == "", err.getvalue()
+assert not deps.ROOT.exists(), "dry-run wrote files"
+
+# No fallback when node is missing/failing or npx is absent/failing.
+for index, (node_version, npx, npx_ok, label) in enumerate(
+    (
+        (None, True, True, "node missing"),
+        ("", True, True, "node fails"),
+        ("v20.1.0", True, False, "npx fails"),
+        ("v20.1.0", False, True, "npx missing"),
+    )
+):
+    clear_local()
+    set_system(node_version, npx=npx, npx_ok=npx_ok)
+    deps.node_lts_versions = (
+        raising(OSError("network down"))
+        if index % 2 == 0
+        else lambda: deps.die("no Node LTS release found for this architecture")
+    )
+    out = io.StringIO()
+    err = io.StringIO()
+    raised = False
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            deps.ensure_node()
+        except (SystemExit, OSError):
+            raised = True
+    assert raised, f"{label}: failure was swallowed"
+    assert "warning:" not in err.getvalue(), (label, err.getvalue())
+    assert not deps.LOCK.exists(), f"{label}: lock written on failed install"
+
+# A node that prints a version but exits non-zero does not count as running.
+clear_local()
+set_system("v20.1.0")
+node_stub = deps.ROOT.parent / "system-bin" / "node"
+node_stub.write_text("#!/bin/sh\necho v20.1.0\nexit 1\n", encoding="utf-8")
+node_stub.chmod(0o755)
+deps.node_lts_versions = raising(OSError("network down"))
+out = io.StringIO()
+err = io.StringIO()
+raised = False
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    try:
+        deps.ensure_node()
+    except OSError:
+        raised = True
+assert raised, "a node exiting non-zero was accepted"
+assert "warning:" not in err.getvalue(), err.getvalue()
+assert not deps.LOCK.exists(), "lock written on failed install"
 print("    user-space Node install OK")
 PY
 

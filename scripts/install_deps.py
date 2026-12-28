@@ -188,6 +188,8 @@ def system_node_version() -> str:
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
+    if result.returncode != 0:
+        return ""
     return result.stdout.strip()
 
 
@@ -281,17 +283,32 @@ def ensure_node(dry_run: bool = False, force: bool = False) -> str:
         return local
 
     system = shutil.which("npx")
-    if system and npx_works(system) and not force:
-        if not dry_run:
-            update_lock(
-                "node",
-                {
-                    "source": "system",
-                    "version": system_node_version(),
-                    "path": system,
-                },
+    system_works = bool(system) and npx_works(system) and not force
+    system_version = system_node_version() if system_works else ""
+    fallback = ""
+    if system_works:
+        if node_major(system_version) >= NODE_MIN_MAJOR:
+            if not dry_run:
+                update_lock(
+                    "node",
+                    {
+                        "source": "system",
+                        "version": system_version,
+                        "path": system,
+                    },
+                )
+            return system
+        if node_major(system_version):
+            info(
+                f"    system Node {system_version} is too old "
+                f"({NODE_MIN_MAJOR} or newer needed): using a user-space Node"
             )
-        return system
+            fallback = system or ""
+        else:
+            info(
+                f"    system Node version not detected "
+                f"({NODE_MIN_MAJOR} or newer needed): using a user-space Node"
+            )
 
     if dry_run:
         info(
@@ -300,44 +317,70 @@ def ensure_node(dry_run: bool = False, force: bool = False) -> str:
         )
         return str(local_node_bin() / "npx")
 
-    versions = node_lts_versions()
-    first_problem = ""
-    for version in versions:
-        target = NODE_ROOT / version
-        digest = ""
-        if not (target / "bin" / "node").is_file():
-            digest = download_node(version, target)
-        problem = node_problem(target / "bin")
-        npx = target / "bin" / "npx"
-        if not problem and npx_works(str(npx)):
-            break
-        first_problem = first_problem or problem
-        # An older LTS helps only when the system lacks a library the newest
-        # needs (Node 26 and libatomic): it would fail the same way otherwise.
-        library = missing_library(problem)
-        if not library or version == versions[-1]:
-            die_node_broken(versions[0], first_problem)
-        info(f"    Node {version} needs {library}, missing here: trying the previous LTS")
+    try:
+        versions = node_lts_versions()
+        first_problem = ""
+        for version in versions:
+            target = NODE_ROOT / version
+            digest = ""
+            if not (target / "bin" / "node").is_file():
+                digest = download_node(version, target)
+            problem = node_problem(target / "bin")
+            npx = target / "bin" / "npx"
+            if not problem and npx_works(str(npx)):
+                break
+            first_problem = first_problem or problem
+            # An older LTS helps only when the system lacks a library the newest
+            # needs (Node 26 and libatomic): it would fail the same way otherwise.
+            library = missing_library(problem)
+            if not library or version == versions[-1]:
+                die_node_broken(versions[0], first_problem)
+            info(
+                f"    Node {version} needs {library}, missing here: "
+                "trying the previous LTS"
+            )
 
-    if force and local_node_version() == version:
+        if force and local_node_version() == version:
+            return str(local_node_bin() / "npx")
+        current = NODE_ROOT / "current"
+        if current.is_symlink() or current.exists():
+            if current.is_dir() and not current.is_symlink():
+                shutil.rmtree(current)
+            else:
+                current.unlink()
+        os.symlink(version, current)
+        entry = {
+            "source": "local",
+            "version": version,
+            "path": str(local_node_bin().parent),
+        }
+        if digest:
+            entry["sha256"] = digest
+        update_lock("node", entry)
+        info(f"    Node installed: {target}")
         return str(local_node_bin() / "npx")
-    current = NODE_ROOT / "current"
-    if current.is_symlink() or current.exists():
-        if current.is_dir() and not current.is_symlink():
-            shutil.rmtree(current)
-        else:
-            current.unlink()
-    os.symlink(version, current)
-    entry = {
-        "source": "local",
-        "version": version,
-        "path": str(local_node_bin().parent),
-    }
-    if digest:
-        entry["sha256"] = digest
-    update_lock("node", entry)
-    info(f"    Node installed: {target}")
-    return str(local_node_bin() / "npx")
+    except (SystemExit, Exception) as error:  # die() raises SystemExit
+        if not fallback:
+            raise
+        detail = (
+            "installation failed"
+            if isinstance(error, SystemExit)
+            else str(error) or type(error).__name__
+        )
+        warn(
+            f"user-space Node installation failed ({detail}): "
+            f"using system Node {system_version} "
+            f"(MCP servers may need Node {NODE_MIN_MAJOR}+)"
+        )
+        update_lock(
+            "node",
+            {
+                "source": "system",
+                "version": system_version,
+                "path": fallback,
+            },
+        )
+        return fallback
 
 
 def download_node(version: str, target: Path) -> str:
