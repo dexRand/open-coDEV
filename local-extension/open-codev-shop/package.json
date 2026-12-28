@@ -12,7 +12,8 @@
   ],
   "activationEvents": [
     "onView:openCodev.shop",
-    "onCommand:openCodev.openShop"
+    "onCommand:openCodev.openShop",
+    "onCommand:openCodev.openPath"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -24,6 +25,11 @@
       {
         "command": "openCodev.refresh",
         "title": "open-coDEV: Refresh Shop"
+      },
+      {
+        "command": "openCodev.openPath",
+        "title": "Open Path (Windows or Linux)…",
+        "category": "open-coDEV"
       }
     ],
     "viewsContainers": {

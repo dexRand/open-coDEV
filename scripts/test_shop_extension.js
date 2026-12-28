@@ -51,10 +51,15 @@ const ui = {
   dialogs: [],
   asked: [],
   terminal: [],
+  errors: [],
+  opened: [],
+  textDocuments: [],
+  openError: undefined,
 };
 
 let provider;
 const installed = new Set();
+const commands = {};
 const vscode = {
   workspace: {
     getConfiguration: () => ({ get: () => undefined }),
@@ -79,13 +84,32 @@ const vscode = {
     showOpenDialog: async () => ui.folders,
     createTerminal: () => ({ show() {}, sendText: (text) => ui.terminal.push(text) }),
     showQuickPick: async (items) => ui.pick(items),
-    showErrorMessage: async () => undefined,
+    showErrorMessage: async (message) => {
+      ui.errors.push(String(message));
+      return undefined;
+    },
+    showTextDocument: async (uri) => {
+      ui.textDocuments.push({ type: "file", path: uri.fsPath });
+    },
     withProgress: async (_options, fn) => fn({ report() {} }),
   },
   ProgressLocation: { Notification: 15 },
-  commands: { registerCommand: () => ({ dispose() {} }), executeCommand: async (command, id) => {
-      if (command === "workbench.extensions.uninstallExtension") installed.delete(id);
-      if (command === "workbench.extensions.installExtension") installed.add(id);
+  commands: {
+    registerCommand: (name, handler) => {
+      commands[name] = handler;
+      return { dispose() {} };
+    },
+    executeCommand: async (command, ...args) => {
+      if (command === "workbench.extensions.uninstallExtension") installed.delete(args[0]);
+      if (command === "workbench.extensions.installExtension") installed.add(args[0]);
+      if (command === "vscode.open") {
+        if (ui.openError) throw new Error(ui.openError);
+        ui.opened.push({ type: "file", path: args[0].fsPath });
+      }
+      if (command === "vscode.openFolder") {
+        if (ui.openError) throw new Error(ui.openError);
+        ui.opened.push({ type: "folder", uri: args[0], force: args[1] });
+      }
     },
   },
   extensions: { getExtension: (id) => (installed.has(id) ? { id } : undefined), all: [] },
@@ -459,6 +483,326 @@ async function testImports() {
   assert.ok(data.skills.importError);
 }
 
+function testShopPackage() {
+  const packageFile = path.join(root, "local-extension/open-codev-shop/package.json");
+  const pkg = JSON.parse(fs.readFileSync(packageFile, "utf8"));
+  const contributed = pkg.contributes.commands.map((item) => item.command);
+  assert.ok(contributed.includes("openCodev.openPath"), "package contributes openCodev.openPath");
+  assert.ok(
+    (pkg.activationEvents || []).includes("onCommand:openCodev.openPath"),
+    "package activates on openCodev.openPath"
+  );
+}
+
+async function testOpenPath() {
+  const handler = commands["openCodev.openPath"];
+  assert.ok(handler, "openPath command registered");
+  const bin = path.join(home, ".local", "bin");
+  const wslpath = path.join(bin, "wslpath");
+  const callsFile = path.join(home, "wsl-calls");
+  const outFile = path.join(home, "wsl-out");
+  const failFile = path.join(home, "wsl-fail");
+  fs.mkdirSync(bin, { recursive: true });
+  const installWslpath = () =>
+    fs.writeFileSync(
+      wslpath,
+      `#!/bin/sh
+{
+  printf '%s\\n' "$#"
+  for arg in "$@"; do
+    printf '%s\\n' "$arg"
+  done
+} >> '${callsFile}'
+[ -f '${failFile}' ] && exit 1
+cat '${outFile}'
+`,
+      { mode: 0o755 }
+    );
+  installWslpath();
+
+  const readCalls = () => {
+    if (!fs.existsSync(callsFile)) return [];
+    const lines = fs.readFileSync(callsFile, "utf8").split("\n");
+    lines.pop();
+    const result = [];
+    while (lines.length) {
+      const count = Number(lines.shift());
+      result.push(lines.splice(0, count));
+    }
+    return result;
+  };
+  const openPath = async (value, openError) => {
+    ui.errors = [];
+    ui.opened = [];
+    ui.textDocuments = [];
+    ui.asked = [];
+    ui.openError = openError;
+    if (fs.existsSync(callsFile)) fs.rmSync(callsFile);
+    ui.input = value;
+    try {
+      await handler();
+    } finally {
+      ui.openError = undefined;
+    }
+  };
+  const expectFolder = (expected, input) => {
+    assert.strictEqual(ui.errors.length, 0, `no error for ${input}: ${ui.errors.join("; ")}`);
+    assert.strictEqual(ui.opened.length, 1, `one open for ${input}`);
+    assert.strictEqual(ui.opened[0].type, "folder", `folder for ${input}`);
+    assert.strictEqual(ui.opened[0].uri.fsPath, expected, `path for ${input}`);
+    assert.strictEqual(ui.opened[0].force, true, `force for ${input}`);
+  };
+  const expectWslCalls = (input) => {
+    assert.deepStrictEqual(
+      readCalls(),
+      [["-u", input]],
+      `wslpath receives -u and the unchanged path for ${input}`
+    );
+  };
+
+  const project = path.join(home, "project");
+  const linuxProject = path.join(home, "linux-project");
+  const tildeChild = path.join(home, "tilde-child");
+  const note = path.join(home, "note.txt");
+  fs.mkdirSync(project);
+  fs.mkdirSync(linuxProject);
+  fs.mkdirSync(tildeChild);
+  fs.writeFileSync(note, "hello\n");
+  fs.writeFileSync(outFile, project + "\n");
+
+  // Windows drive path: converted by wslpath and opened as a folder.
+  await openPath("C:\\Users\\me\\project");
+  expectWslCalls("C:\\Users\\me\\project");
+  expectFolder(project, "C:\\Users\\me\\project");
+
+  // Both drive slashes and both WSL share forms (including forward slashes).
+  const winForms = [
+    "C:/Users/me/project",
+    "\\\\wsl$\\Ubuntu\\home\\me\\project",
+    "\\\\wsl.localhost\\Ubuntu\\home\\me\\project",
+    "//wsl$/Ubuntu/home/me/project",
+    "//wsl.localhost/Ubuntu/home/me/project",
+  ];
+  for (const form of winForms) {
+    await openPath(form);
+    expectWslCalls(form);
+    expectFolder(project, form);
+  }
+
+  // One pair of double quotes is stripped before conversion; an apostrophe stays.
+  await openPath('"C:\\Users\\me\\project"');
+  expectWslCalls("C:\\Users\\me\\project");
+  expectFolder(project, "quoted Windows path");
+  const special = "C:\\Users\\me\\my $dir; it's here";
+  await openPath('"' + special + '"');
+  expectWslCalls(special);
+  expectFolder(project, special);
+
+  // Linux absolute and tilde paths open directly without wslpath.
+  await openPath(linuxProject);
+  assert.deepStrictEqual(readCalls(), [], "no wslpath for Linux path");
+  expectFolder(linuxProject, linuxProject);
+  await openPath('"' + linuxProject + '"');
+  assert.deepStrictEqual(readCalls(), [], "no wslpath for quoted Linux path");
+  expectFolder(linuxProject, "quoted Linux path");
+  await openPath("~");
+  assert.deepStrictEqual(readCalls(), [], "no wslpath for ~");
+  expectFolder(home, "~");
+  await openPath("~/tilde-child");
+  assert.deepStrictEqual(readCalls(), [], "no wslpath for ~/x");
+  expectFolder(tildeChild, "~/tilde-child");
+
+  // A binary file opens through vscode.open, not showTextDocument.
+  const png = path.join(home, "pixel.png");
+  fs.writeFileSync(png, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]));
+  await openPath(png);
+  assert.strictEqual(ui.errors.length, 0, "no error for binary file");
+  assert.deepStrictEqual(ui.opened, [{ type: "file", path: png }], "binary file opens");
+  assert.strictEqual(ui.textDocuments.length, 0, "binary file does not use showTextDocument");
+
+  // A file opens through vscode.open and leaves the workspace alone.
+  await openPath(note);
+  assert.strictEqual(ui.errors.length, 0, "no error for file");
+  assert.deepStrictEqual(ui.opened, [{ type: "file", path: note }], "file opens in a tab");
+  assert.strictEqual(ui.textDocuments.length, 0, "file does not use showTextDocument");
+  assert.deepStrictEqual(readCalls(), [], "no wslpath for Linux file");
+  fs.writeFileSync(outFile, note + "\n");
+  await openPath("C:\\Users\\me\\note.txt");
+  expectWslCalls("C:\\Users\\me\\note.txt");
+  assert.strictEqual(ui.errors.length, 0, "no error for Windows file");
+  assert.deepStrictEqual(
+    ui.opened,
+    [{ type: "file", path: note }],
+    "Windows file opens in a tab"
+  );
+  fs.writeFileSync(outFile, project + "\n");
+
+  // Errors while opening are reported and the command resolves normally.
+  await assert.doesNotReject(() => openPath(note, "no viewer for file"));
+  assert.strictEqual(ui.opened.length, 0, "nothing opens when vscode.open fails");
+  assert.strictEqual(ui.errors.length, 1, "open file error shown once");
+  assert.ok(
+    ui.errors[0].includes(`Could not open ${note}`) &&
+      ui.errors[0].includes("no viewer for file"),
+    `open file error includes path and reason: ${ui.errors[0]}`
+  );
+  await assert.doesNotReject(() => openPath(linuxProject, "no window for folder"));
+  assert.strictEqual(ui.opened.length, 0, "nothing opens when vscode.openFolder fails");
+  assert.strictEqual(ui.errors.length, 1, "open folder error shown once");
+  assert.ok(
+    ui.errors[0].includes(`Could not open ${linuxProject}`) &&
+      ui.errors[0].includes("no window for folder"),
+    `open folder error includes path and reason: ${ui.errors[0]}`
+  );
+
+  // Only the final newline of wslpath output is removed; spaces in the path stay.
+  const padded = path.join(home, " padded dir ");
+  fs.mkdirSync(padded);
+  fs.writeFileSync(outFile, padded + "\r\n");
+  await openPath("C:\\Users\\me\\padded");
+  expectWslCalls("C:\\Users\\me\\padded");
+  expectFolder(padded, "padded Windows path");
+  fs.writeFileSync(outFile, project + "\n");
+
+  // A missing path reports the final path and opens nothing.
+  const missing = path.join(home, "nope");
+  await openPath(missing);
+  assert.strictEqual(ui.opened.length, 0, "nothing opens for missing path");
+  assert.ok(
+    ui.errors[0].includes(`Path does not exist: ${missing}`),
+    `missing path error shows converted path: ${ui.errors[0]}`
+  );
+  fs.writeFileSync(outFile, missing + "\n");
+  await openPath("C:\\Users\\me\\nope");
+  expectWslCalls("C:\\Users\\me\\nope");
+  assert.strictEqual(ui.opened.length, 0, "nothing opens for missing Windows path");
+  assert.ok(
+    ui.errors[0].includes(`Path does not exist: ${missing}`),
+    `missing Windows path error shows converted path: ${ui.errors[0]}`
+  );
+  fs.writeFileSync(outFile, project + "\n");
+
+  // wslpath failures: outside WSL it says Windows paths work only inside WSL;
+  // inside WSL it says the Windows path could not be converted and shows it.
+  const savedPath = process.env.PATH;
+  const savedDistro = process.env.WSL_DISTRO_NAME;
+  const failInput = "C:\\Users\\me\\project";
+  try {
+    delete process.env.WSL_DISTRO_NAME;
+    fs.writeFileSync(failFile, "1");
+    await openPath(failInput);
+    assert.strictEqual(ui.opened.length, 0, "nothing opens when wslpath fails");
+    assert.match(ui.errors[0], /Windows paths work only inside WSL/);
+    fs.rmSync(failFile);
+    fs.writeFileSync(outFile, "");
+    await openPath(failInput);
+    assert.strictEqual(ui.opened.length, 0, "nothing opens on empty wslpath output");
+    assert.match(ui.errors[0], /Windows paths work only inside WSL/);
+    fs.writeFileSync(outFile, project + "\n");
+    fs.rmSync(wslpath);
+    process.env.PATH = path.join(home, "no-bin");
+    try {
+      await openPath(failInput);
+    } finally {
+      process.env.PATH = savedPath;
+      installWslpath();
+    }
+    assert.strictEqual(ui.opened.length, 0, "nothing opens when wslpath is missing");
+    assert.match(ui.errors[0], /Windows paths work only inside WSL/);
+
+    process.env.WSL_DISTRO_NAME = "Ubuntu";
+    fs.writeFileSync(failFile, "1");
+    await openPath(failInput);
+    assert.strictEqual(ui.opened.length, 0, "nothing opens when wslpath fails in WSL");
+    assert.ok(
+      ui.errors[0].includes(`Could not convert Windows path: ${failInput}`),
+      `inside WSL error shows the input path: ${ui.errors[0]}`
+    );
+    assert.ok(
+      !ui.errors[0].includes("only inside WSL"),
+      `inside WSL error does not say only inside WSL: ${ui.errors[0]}`
+    );
+    fs.rmSync(failFile);
+    fs.writeFileSync(outFile, "");
+    await openPath(failInput);
+    assert.strictEqual(ui.opened.length, 0, "nothing opens on empty wslpath output in WSL");
+    assert.ok(
+      ui.errors[0].includes(`Could not convert Windows path: ${failInput}`),
+      `inside WSL empty output shows the input path: ${ui.errors[0]}`
+    );
+    assert.ok(!ui.errors[0].includes("only inside WSL"));
+    fs.writeFileSync(outFile, project + "\n");
+    fs.rmSync(wslpath);
+    process.env.PATH = path.join(home, "no-bin");
+    try {
+      await openPath(failInput);
+    } finally {
+      process.env.PATH = savedPath;
+      installWslpath();
+    }
+    assert.strictEqual(ui.opened.length, 0, "nothing opens when wslpath is missing in WSL");
+    assert.ok(
+      ui.errors[0].includes(`Could not convert Windows path: ${failInput}`),
+      `inside WSL missing wslpath shows the input path: ${ui.errors[0]}`
+    );
+    assert.ok(!ui.errors[0].includes("only inside WSL"));
+  } finally {
+    process.env.PATH = savedPath;
+    if (savedDistro === undefined) delete process.env.WSL_DISTRO_NAME;
+    else process.env.WSL_DISTRO_NAME = savedDistro;
+    fs.rmSync(failFile, { force: true });
+    fs.writeFileSync(outFile, project + "\n");
+    installWslpath();
+  }
+
+  // ENOENT and ENOTDIR report a missing path; other stat errors show the reason.
+  const notDir = path.join(note, "child");
+  await openPath(notDir);
+  assert.strictEqual(ui.opened.length, 0, "nothing opens for ENOTDIR");
+  assert.ok(
+    ui.errors[0].includes(`Path does not exist: ${notDir}`),
+    `ENOTDIR reports missing path: ${ui.errors[0]}`
+  );
+  const blockedDir = path.join(home, "blocked");
+  const blockedChild = path.join(blockedDir, "inside");
+  fs.mkdirSync(blockedDir);
+  fs.writeFileSync(blockedChild, "x");
+  fs.chmodSync(blockedDir, 0o000);
+  try {
+    await openPath(blockedChild);
+  } finally {
+    fs.chmodSync(blockedDir, 0o755);
+  }
+  assert.strictEqual(ui.opened.length, 0, "nothing opens on EACCES");
+  assert.ok(
+    ui.errors[0].includes(`Could not access ${blockedChild}`) &&
+      /EACCES|permission denied/.test(ui.errors[0]),
+    `stat error shows the reason: ${ui.errors[0]}`
+  );
+
+  // A relative path asks for a full path.
+  await openPath("foo/bar");
+  assert.strictEqual(ui.opened.length, 0, "nothing opens for relative path");
+  assert.deepStrictEqual(readCalls(), [], "no wslpath for relative path");
+  assert.match(ui.errors[0], /full path/);
+
+  // Not full paths either: a drive without a slash and a ~user name.
+  for (const form of ["C:", "~user"]) {
+    await openPath(form);
+    assert.strictEqual(ui.opened.length, 0, `nothing opens for ${form}`);
+    assert.match(ui.errors[0], /full path/, `full path error for ${form}`);
+    assert.deepStrictEqual(readCalls(), [], `no wslpath for ${form}`);
+  }
+
+  // Esc, empty input, whitespace, and quotes only do nothing and show no error.
+  for (const value of [undefined, "", "   ", '""', '"   "']) {
+    await openPath(value);
+    assert.strictEqual(ui.errors.length, 0, `no error for ${JSON.stringify(value)}`);
+    assert.strictEqual(ui.opened.length, 0, `nothing opens for ${JSON.stringify(value)}`);
+    assert.deepStrictEqual(readCalls(), [], `no wslpath for ${JSON.stringify(value)}`);
+  }
+}
+
 async function main() {
   require(path.join(root, "local-extension/open-codev-shop/extension.js")).activate({
     subscriptions: [],
@@ -535,6 +879,8 @@ async function main() {
   await testMcpImport();
   await testMechanusModels();
   await testImports();
+  testShopPackage();
+  await testOpenPath();
 
   console.log("    shop extension cards OK");
 }
