@@ -112,6 +112,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   stops because of untracked files.
 - Chat: replies appear again after the server restarts or its address changes.
 - Chat: tool cards, token counts and errors stay after a new message, Stop, or a reload.
+- Chat: when the server cannot start, the reason appears at once instead of after 45 seconds.
 
 ## [0.4.0] - 2026-12-22
 

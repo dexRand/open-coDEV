@@ -7,11 +7,14 @@
 
 const assert = require("assert");
 const { spawnSync } = require("child_process");
+const { EventEmitter } = require("events");
 const fs = require("fs");
 const http = require("http");
 const Module = require("module");
+const net = require("net");
 const os = require("os");
 const path = require("path");
+const { PassThrough } = require("stream");
 
 const root = path.resolve(__dirname, "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oc-chat-test-"));
@@ -1700,6 +1703,21 @@ server.listen(port, "127.0.0.1");
   });
   const hangServer = path.join(tmp, "localserve-hang");
   fs.writeFileSync(hangServer, "#!/bin/sh\nsleep 30\n", { mode: 0o755 });
+  const localDelay = writeLocalServer("localserve-delay", { healthDelayMs: 600 });
+  const exitWithStderr = path.join(tmp, "exit-stderr");
+  fs.writeFileSync(
+    exitWithStderr,
+    "#!/bin/sh\nprintf 'ServeError:\\n' >&2\nexit 1\n",
+    { mode: 0o755 }
+  );
+  const slowExit = path.join(tmp, "slow-exit");
+  fs.writeFileSync(
+    slowExit,
+    `#!${process.execPath}\n` +
+      'process.on("SIGTERM", () => setTimeout(() => process.exit(0), 250));\n' +
+      "setInterval(() => {}, 1000);\n",
+    { mode: 0o755 }
+  );
   const stopCurrent = async () => {
     const proc = provider.server.proc;
     const exited = proc
@@ -2068,7 +2086,16 @@ server.listen(port, "127.0.0.1");
     settings["server.autoStart"] = true;
     const missingBefore = missingServer.starts().length;
     const missingStarted = Date.now();
-    await assert.rejects(() => provider.server.ensure(), /terminato|non risponde/);
+    await assert.rejects(
+      () => provider.server.ensure(),
+      (error) => {
+        assert.strictEqual(
+          error.message,
+          "The OpenCode server exited during start (code 1). Details in Output → OpenCode Chat."
+        );
+        return true;
+      }
+    );
     assert.ok(
       Date.now() - missingStarted < 3000,
       "a process exiting before healthy does not wait 45 s"
@@ -2626,6 +2653,659 @@ server.listen(port, "127.0.0.1");
       "prompt not accepted without a live stream"
     );
     fs.unlinkSync(localStopped.eventFailFile);
+
+    // 12g. Start failures and stops during start report promptly and leave
+    //      the server in a clean state.
+    const resetForLocalStart = () => {
+      provider.events?.stop();
+      provider.events = null;
+      if (provider.permissionTimer) {
+        clearInterval(provider.permissionTimer);
+        provider.permissionTimer = null;
+      }
+      delete settings["server.url"];
+      delete settings["server.password"];
+      delete settings["server.port"];
+      settings.ui = "native";
+      settings["server.autoStart"] = true;
+      provider.forcedNative = true;
+      provider.serverStopped = false;
+      provider.running = false;
+      provider.synced = null;
+      provider.ready = null;
+      provider.sessionID = "";
+      state["opencodeChat.sessionID"] = "";
+    };
+
+    // Missing command: exact prompt error naming the command, then ↻ recovers.
+    await stopCurrent();
+    resetForLocalStart();
+    const missingCommand = path.join(tmp, "opencode-does-not-exist");
+    settings["server.command"] = missingCommand;
+    posted.length = 0;
+    const missingCommandAt = Date.now();
+    await provider.onMessage({ type: "ready" });
+    assert.ok(
+      Date.now() - missingCommandAt < 2000,
+      "missing command error arrives within 2 s"
+    );
+    const missingStatuses = posted.filter(
+      (item) => item.type === "status" && item.state === "error"
+    );
+    assert.strictEqual(missingStatuses.length, 1, "missing command posts one status error");
+    assert.strictEqual(
+      missingStatuses[0].detail,
+      `Could not run "${missingCommand}": spawn ${missingCommand} ENOENT. Check opencodeChat.server.command.`
+    );
+    assert.ok(
+      !posted.some(
+        (item) =>
+          item.type === "status" &&
+          /Server OpenCode terminato/.test(item.detail || "")
+      ),
+      "missing command does not post a terminate status"
+    );
+    assert.strictEqual(provider.server.proc, null, "missing command clears proc");
+    assert.strictEqual(provider.server.url, "", "missing command clears url");
+    assert.strictEqual(provider.server.password, "", "missing command clears password");
+    settings["server.command"] = localA.scriptPath;
+    const localAStartsBeforeRetry = localA.starts().length;
+    posted.length = 0;
+    await provider.onMessage({ type: "retry" });
+    assert.ok(
+      localA.starts().length > localAStartsBeforeRetry,
+      "↻ after a missing command starts a new process"
+    );
+    assert.ok(provider.events && provider.events.running, "stream open after ↻");
+    assert.ok(
+      posted.some((item) => item.type === "status" && item.state === "connected"),
+      "connected after ↻ fixes the missing command"
+    );
+
+    // Fixed port already in use: the process exits with stderr and the error
+    // includes the port; one error, no URL parse noise, then ↻ recovers.
+    await stopCurrent();
+    resetForLocalStart();
+    settings["server.command"] = exitWithStderr;
+    const heldSockets = [];
+    const portHolder = net.createServer((socket) => {
+      heldSockets.push(socket);
+      socket.on("error", () => {});
+    });
+    await new Promise((resolve) => portHolder.listen(0, "127.0.0.1", resolve));
+    const occupiedPort = portHolder.address().port;
+    settings["server.port"] = occupiedPort;
+    try {
+      posted.length = 0;
+      const exitAt = Date.now();
+      await provider.onMessage({ type: "ready" });
+      assert.ok(Date.now() - exitAt < 2000, "early exit error arrives within 2 s");
+      const exitStatuses = posted.filter(
+        (item) => item.type === "status" && item.state === "error"
+      );
+      assert.strictEqual(exitStatuses.length, 1, "early exit posts one status error");
+      assert.strictEqual(
+        exitStatuses[0].detail,
+        `The OpenCode server exited during start (code 1): ServeError:. Details in Output → OpenCode Chat. Port ${occupiedPort} may already be in use (opencodeChat.server.port).`
+      );
+      assert.ok(
+        !posted.some((item) => JSON.stringify(item).includes("Failed to parse URL")),
+        "no Failed to parse URL message"
+      );
+      assert.ok(
+        !posted.some(
+          (item) =>
+            item.type === "status" &&
+            /Server OpenCode terminato/.test(item.detail || "")
+        ),
+        "early exit does not also post Server OpenCode terminato."
+      );
+      assert.strictEqual(provider.server.proc, null, "early exit clears proc");
+      assert.strictEqual(provider.server.url, "", "early exit clears url");
+      assert.strictEqual(provider.server.password, "", "early exit clears password");
+    } finally {
+      for (const socket of heldSockets) socket.destroy();
+      await new Promise((resolve) => portHolder.close(resolve));
+    }
+    delete settings["server.port"];
+    settings["server.command"] = localA.scriptPath;
+    const portRetryBefore = localA.starts().length;
+    posted.length = 0;
+    await provider.onMessage({ type: "retry" });
+    assert.ok(localA.starts().length > portRetryBefore, "↻ after port failure starts a process");
+    assert.ok(
+      posted.some((item) => item.type === "status" && item.state === "connected"),
+      "connected after ↻ fixes the port"
+    );
+
+    // Health fetch timeout and abort on a listener that accepts and stays silent.
+    {
+      await stopCurrent();
+      provider.events?.stop();
+      provider.events = null;
+      if (provider.permissionTimer) {
+        clearInterval(provider.permissionTimer);
+        provider.permissionTimer = null;
+      }
+      const silentSockets = [];
+      const silentServer = net.createServer((socket) => {
+        silentSockets.push(socket);
+        socket.on("error", () => {});
+      });
+      await new Promise((resolve) => silentServer.listen(0, "127.0.0.1", resolve));
+      const silentUrl = `http://127.0.0.1:${silentServer.address().port}`;
+      const savedHealthUrl = provider.server.url;
+      const savedSettingsUrl = settings["server.url"];
+      try {
+        provider.server.url = silentUrl;
+        const timeoutAt = Date.now();
+        await assert.rejects(
+          () => provider.server.waitForHealth(250),
+          (error) => {
+            assert.match(error.message, /^OpenCode non risponde \(.*\)\. Controlla il comando opencodeChat\.server\.command\.$/);
+            return true;
+          },
+          "silent listener hits the health timeout"
+        );
+        assert.ok(
+          Date.now() - timeoutAt < 2000,
+          "silent listener does not hang past the bounded timeout"
+        );
+        const abortController = new AbortController();
+        setTimeout(() => abortController.abort(new Error("stop during health")), 80);
+        const abortAt = Date.now();
+        await assert.rejects(
+          () => provider.server.waitForHealth(5000, { signal: abortController.signal }),
+          /stop during health/
+        );
+        assert.ok(
+          Date.now() - abortAt < 1000,
+          "in-flight health fetch aborts promptly on signal"
+        );
+
+        // The configured-url 8 s wait honours stop() while a fetch is pending.
+        settings["server.url"] = silentUrl;
+        delete settings["server.password"];
+        provider.server.stop();
+        const configuredAt = Date.now();
+        const configuredStart = provider.server.ensure();
+        setTimeout(() => provider.server.stop(), 80);
+        await assert.rejects(() => configuredStart, /annullato/);
+        assert.ok(
+          Date.now() - configuredAt < 1500,
+          "configured-url health wait aborts on stop"
+        );
+
+        // Stderr that arrives shortly after exit is waited for and included;
+        // an empty stderr is omitted from the message.
+        provider.server.url = silentUrl;
+        const lateProc = new EventEmitter();
+        lateProc.exitCode = null;
+        lateProc.signalCode = null;
+        lateProc.stderr = new PassThrough();
+        const stderrBox = { text: "" };
+        const latePromise = provider.server.waitForHealth(5000, {
+          proc: lateProc,
+          stderr: stderrBox,
+          command: "opencode",
+          port: 4802,
+        });
+        setTimeout(() => {
+          lateProc.emit("exit", 1, null);
+          setTimeout(() => {
+            stderrBox.text += "ServeError:\n";
+            lateProc.stderr.end();
+          }, 30);
+        }, 10);
+        await assert.rejects(latePromise, (error) => {
+          assert.strictEqual(
+            error.message,
+            "The OpenCode server exited during start (code 1): ServeError:. Details in Output → OpenCode Chat. Port 4802 may already be in use (opencodeChat.server.port)."
+          );
+          return true;
+        });
+
+        const emptyProc = new EventEmitter();
+        emptyProc.exitCode = null;
+        emptyProc.signalCode = null;
+        emptyProc.stderr = new PassThrough();
+        const emptyPromise = provider.server.waitForHealth(5000, {
+          proc: emptyProc,
+          stderr: { text: "" },
+          command: "opencode",
+          port: 0,
+        });
+        setTimeout(() => {
+          emptyProc.emit("exit", null, "SIGTERM");
+          emptyProc.stderr.end();
+        }, 10);
+        await assert.rejects(emptyPromise, (error) => {
+          assert.strictEqual(
+            error.message,
+            "The OpenCode server exited during start (signal SIGTERM). Details in Output → OpenCode Chat."
+          );
+          return true;
+        });
+      } finally {
+        provider.server.url = savedHealthUrl;
+        if (savedSettingsUrl === undefined) delete settings["server.url"];
+        else settings["server.url"] = savedSettingsUrl;
+        for (const socket of silentSockets) socket.destroy();
+        await new Promise((resolve) => silentServer.close(resolve));
+      }
+    }
+
+    // Stop during start before the spawn (while freePort is pending) never
+    // spawns a process.
+    await stopCurrent();
+    resetForLocalStart();
+    settings["server.command"] = localA.scriptPath;
+    provider.server.stop();
+    const freePortStartsBefore = localA.starts().length;
+    const pendingFreePortStart = provider.server.ensure();
+    provider.server.stop();
+    await assert.rejects(() => pendingFreePortStart, /annullato/);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.strictEqual(
+      localA.starts().length,
+      freePortStartsBefore,
+      "stop before freePort resolves prevents a spawn"
+    );
+    assert.strictEqual(provider.server.proc, null);
+
+    // Srv off during start abandons it silently; ↻ starts a fresh process.
+    await stopCurrent();
+    resetForLocalStart();
+    settings["server.command"] = localDelay.scriptPath;
+    posted.length = 0;
+    const doomedReady = provider.onMessage({ type: "ready" });
+    await waitFor(() => Boolean(provider.server.proc), 4000, "delayed process spawn");
+    const doomedProc = provider.server.proc;
+    const savedWarningStop = warningAnswer;
+    warningAnswer = (rest) =>
+      rest.includes("Stop chat server") ? "Stop chat server" : undefined;
+    await provider.stopServer();
+    warningAnswer = savedWarningStop;
+    await doomedReady;
+    await waitFor(
+      () => doomedProc.exitCode !== null || doomedProc.signalCode !== null,
+      4000,
+      "stopped process exits"
+    );
+    assert.ok(
+      !posted.some((item) => item.type === "status" && item.state === "error"),
+      "stop during start posts no error status"
+    );
+    const stoppedStatus = posted
+      .filter((item) => item.type === "status" && item.state === "stopped")
+      .pop();
+    assert.ok(stoppedStatus, "stop during start keeps stopped status");
+    assert.strictEqual(stoppedStatus.detail, "server stopped");
+    assert.strictEqual(provider.server.proc, null);
+    assert.strictEqual(provider.server.url, "");
+    const delayStartsBeforeRetry = localDelay.starts().length;
+    posted.length = 0;
+    await provider.onMessage({ type: "retry" });
+    assert.ok(
+      localDelay.starts().length > delayStartsBeforeRetry,
+      "↻ after stop during start spawns a new process immediately"
+    );
+    assert.ok(provider.events && provider.events.running, "stream open after ↻");
+    assert.ok(
+      posted.some((item) => item.type === "status" && item.state === "connected"),
+      "connected after ↻ following stop during start"
+    );
+    assert.ok(
+      !posted.some((item) => item.type === "status" && item.state === "error"),
+      "no error from the abandoned start after ↻"
+    );
+
+    // Restart during start terminates the first process and starts a second.
+    await stopCurrent();
+    resetForLocalStart();
+    settings["server.command"] = localDelay.scriptPath;
+    posted.length = 0;
+    const restartStartsBefore = localDelay.starts().length;
+    const firstReady = provider.ensureReady();
+    await waitFor(() => Boolean(provider.server.proc), 4000, "first process for restart");
+    await waitFor(
+      () => localDelay.starts().length > restartStartsBefore,
+      4000,
+      "first process for restart logs start"
+    );
+    const firstRestartProc = provider.server.proc;
+    await provider.restart();
+    await firstReady;
+    await waitFor(
+      () => firstRestartProc.exitCode !== null || firstRestartProc.signalCode !== null,
+      4000,
+      "first process terminated by restart during start"
+    );
+    assert.ok(
+      provider.server.proc && provider.server.proc !== firstRestartProc,
+      "restart during start runs a second process"
+    );
+    assert.ok(
+      localDelay.starts().length >= restartStartsBefore + 2,
+      "restart during start spawned both processes"
+    );
+    assert.ok(provider.events && provider.events.running, "stream open after restart");
+    assert.ok(
+      posted.some((item) => item.type === "status" && item.state === "connected"),
+      "connected after restart during start"
+    );
+    assert.ok(
+      !posted.some((item) => item.type === "status" && item.state === "error"),
+      "no error from the abandoned start on restart"
+    );
+
+    // A late exit from an abandoned attempt must not clear the new process.
+    await stopCurrent();
+    resetForLocalStart();
+    settings["server.command"] = slowExit;
+    provider.server.stop();
+    const slowStart = provider.server.ensure();
+    await waitFor(() => Boolean(provider.server.proc), 4000, "slow-exit process spawn");
+    const lateExitProc = provider.server.proc;
+    provider.server.stop();
+    await assert.rejects(() => slowStart, /annullato/);
+    settings["server.command"] = localA.scriptPath;
+    await provider.server.ensure();
+    const newProc = provider.server.proc;
+    const newUrl = provider.server.url;
+    const newPassword = provider.server.password;
+    await waitFor(
+      () => lateExitProc.exitCode !== null || lateExitProc.signalCode !== null,
+      4000,
+      "abandoned process late exit"
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.strictEqual(provider.server.proc, newProc, "late exit keeps new proc");
+    assert.strictEqual(provider.server.url, newUrl, "late exit keeps new url");
+    assert.strictEqual(provider.server.password, newPassword, "late exit keeps new password");
+
+    // An old ensureReady finally must not clear a newer ready promise.
+    await stopCurrent();
+    {
+      const originalEnsureReadyInternal = provider.ensureReadyInternal;
+      provider.ready = null;
+      provider.readyView = null;
+      try {
+        let resolveOldInternal = null;
+        let resolveNewInternal = null;
+        provider.ensureReadyInternal = () =>
+          new Promise((resolve) => {
+            resolveOldInternal = resolve;
+          });
+        const oldReady = provider.ensureReady();
+        assert.strictEqual(provider.ready, oldReady);
+        provider.ready = null;
+        provider.readyView = null;
+        provider.ensureReadyInternal = () =>
+          new Promise((resolve) => {
+            resolveNewInternal = resolve;
+          });
+        const newReady = provider.ensureReady();
+        assert.strictEqual(provider.ready, newReady);
+        resolveOldInternal(null);
+        await oldReady;
+        assert.strictEqual(
+          provider.ready,
+          newReady,
+          "old ensureReady finally does not clear the new promise"
+        );
+        await waitFor(() => Boolean(resolveNewInternal), 1000, "new ensureReady starts");
+        resolveNewInternal(null);
+        await newReady;
+        assert.strictEqual(provider.ready, null, "new promise clears itself");
+      } finally {
+        provider.ensureReadyInternal = originalEnsureReadyInternal;
+        provider.ready = null;
+        provider.readyView = null;
+      }
+    }
+
+    // A send waiting on an abandoned start gets sendFailed with no error line.
+    await stopCurrent();
+    resetForLocalStart();
+    settings["server.command"] = localDelay.scriptPath;
+    provider.sessionID = "ses_abandon";
+    state["opencodeChat.sessionID"] = "ses_abandon";
+    posted.length = 0;
+    promptBodies.length = 0;
+    const sendDuringStart = provider.onMessage({
+      type: "send",
+      text: "waiting on abandoned start",
+      delivery: "queue",
+    });
+    await waitFor(() => Boolean(provider.server.proc), 4000, "process for waiting send");
+    const sendProc = provider.server.proc;
+    const savedWarningSend = warningAnswer;
+    warningAnswer = (rest) =>
+      rest.includes("Stop chat server") ? "Stop chat server" : undefined;
+    await provider.stopServer();
+    warningAnswer = savedWarningSend;
+    await sendDuringStart;
+    await waitFor(
+      () => sendProc.exitCode !== null || sendProc.signalCode !== null,
+      4000,
+      "process of waiting send exits"
+    );
+    const abandonedSendFail = posted.find((item) => item.type === "sendFailed");
+    assert.ok(abandonedSendFail, "send waiting on abandoned start posts sendFailed");
+    assert.strictEqual(abandonedSendFail.text, "waiting on abandoned start");
+    assert.ok(
+      !posted.some((item) => item.type === "userMessage"),
+      "no user bubble for send waiting on abandoned start"
+    );
+    assert.ok(
+      !posted.some((item) => item.type === "error"),
+      "no error line for send waiting on abandoned start"
+    );
+    assert.ok(
+      !posted.some((item) => item.type === "status" && item.state === "error"),
+      "no error status for send waiting on abandoned start"
+    );
+
+    // The same with the start already in flight (chat just opened): after Srv
+    // off nothing starts a server again. Stop behaves like send.
+    for (const waiting of ["send", "stop"]) {
+      await stopCurrent();
+      resetForLocalStart();
+      settings["server.command"] = localDelay.scriptPath;
+      provider.sessionID = "ses_abandon";
+      state["opencodeChat.sessionID"] = "ses_abandon";
+      posted.length = 0;
+      const opening = provider.ensureReady().catch(() => {});
+      await waitFor(() => Boolean(provider.server.proc), 4000, `${waiting}: process of the start`);
+      const action = provider
+        .onMessage({ type: waiting, text: "typed while opening", delivery: "queue" })
+        .catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      warningAnswer = (rest) =>
+        rest.includes("Stop chat server") ? "Stop chat server" : undefined;
+      await provider.stopServer();
+      warningAnswer = savedWarningSend;
+      await Promise.all([opening, action]);
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      const states = posted.filter((item) => item.type === "status").map((item) => item.state);
+      assert.strictEqual(states.pop(), "stopped", `${waiting}: Srv off is not undone`);
+      assert.ok(!provider.server.proc, `${waiting}: no server is left running`);
+    }
+
+    // Stderr longer than 300 chars keeps only the last 300 in the message.
+    {
+      const longProc = new EventEmitter();
+      longProc.exitCode = null;
+      longProc.signalCode = null;
+      longProc.stderr = new PassThrough();
+      const longText = "x".repeat(400) + "TAIL-300";
+      const longPromise = provider.server.waitForHealth(5000, {
+        proc: longProc,
+        stderr: { text: longText },
+        command: "opencode",
+        port: 0,
+      });
+      setTimeout(() => {
+        longProc.emit("exit", 2, null);
+        longProc.stderr.end();
+      }, 10);
+      await assert.rejects(longPromise, (error) => {
+        assert.ok(error.message.includes(longText.slice(-300)), "keeps last 300 stderr chars");
+        assert.ok(!error.message.includes(longText.slice(-301)), "drops stderr before the last 300");
+        return true;
+      });
+    }
+
+    // Empty stderr with a fixed port still adds the port hint, no colon.
+    {
+      const emptyPortProc = new EventEmitter();
+      emptyPortProc.exitCode = null;
+      emptyPortProc.signalCode = null;
+      emptyPortProc.stderr = new PassThrough();
+      const emptyPortPromise = provider.server.waitForHealth(5000, {
+        proc: emptyPortProc,
+        stderr: { text: "   \n" },
+        command: "opencode",
+        port: 4802,
+      });
+      setTimeout(() => {
+        emptyPortProc.emit("exit", 1, null);
+        emptyPortProc.stderr.end();
+      }, 10);
+      await assert.rejects(emptyPortPromise, (error) => {
+        assert.strictEqual(
+          error.message,
+          "The OpenCode server exited during start (code 1). Details in Output → OpenCode Chat. Port 4802 may already be in use (opencodeChat.server.port)."
+        );
+        return true;
+      });
+    }
+
+    // A configured server.url left unanswered rejects at its 8 s deadline
+    // even without stop().
+    {
+      const deadlineSockets = [];
+      const deadlineServer = net.createServer((socket) => {
+        deadlineSockets.push(socket);
+        socket.on("error", () => {});
+      });
+      await new Promise((resolve) => deadlineServer.listen(0, "127.0.0.1", resolve));
+      const deadlineUrl = `http://127.0.0.1:${deadlineServer.address().port}`;
+      const savedDeadlineUrl = settings["server.url"];
+      try {
+        settings["server.url"] = deadlineUrl;
+        delete settings["server.password"];
+        provider.server.stop();
+        const deadlineAt = Date.now();
+        await assert.rejects(
+          () => provider.server.ensure(),
+          (error) => {
+            assert.match(
+              error.message,
+              /^OpenCode non risponde \(.*\)\. Controlla il comando opencodeChat\.server\.command\.$/
+            );
+            return true;
+          }
+        );
+        const waited = Date.now() - deadlineAt;
+        assert.ok(
+          waited >= 7500 && waited < 11000,
+          `configured-url wait rejects near the 8 s deadline (waited ${waited} ms)`
+        );
+      } finally {
+        provider.server.stop();
+        if (savedDeadlineUrl === undefined) delete settings["server.url"];
+        else settings["server.url"] = savedDeadlineUrl;
+        for (const socket of deadlineSockets) socket.destroy();
+        await new Promise((resolve) => deadlineServer.close(resolve));
+      }
+    }
+
+    // A light-path ensureReady server.ensure abandoned by Srv off posts no
+    // error status and still returns the send text via sendFailed.
+    await stopCurrent();
+    resetForLocalStart();
+    provider.serverStopped = false;
+    provider.sessionID = "ses_light_abandon";
+    state["opencodeChat.sessionID"] = "ses_light_abandon";
+    provider.synced = {
+      generation: provider.server.generation,
+      sessionID: provider.sessionID,
+      epoch: provider.lifecycleEpoch,
+      view: provider.viewEpoch,
+    };
+    provider.events = { open: true, stop() {} };
+    {
+      const originalLightEnsure = provider.server.ensure;
+      let rejectLightEnsure = null;
+      provider.server.ensure = () =>
+        new Promise((_, reject) => {
+          rejectLightEnsure = reject;
+        });
+      posted.length = 0;
+      promptBodies.length = 0;
+      const lightSend = provider.onMessage({
+        type: "send",
+        text: "light path abandoned",
+        delivery: "queue",
+      });
+      await waitFor(() => Boolean(rejectLightEnsure), 2000, "light path ensure pending");
+      const savedWarningLight = warningAnswer;
+      warningAnswer = (rest) =>
+        rest.includes("Stop chat server") ? "Stop chat server" : undefined;
+      await provider.stopServer();
+      warningAnswer = savedWarningLight;
+      provider.server.ensure = originalLightEnsure;
+      rejectLightEnsure(new Error("server stopped"));
+      await lightSend;
+      assert.ok(
+        !posted.some((item) => item.type === "status" && item.state === "error"),
+        "abandoned light path posts no error status"
+      );
+      const lightFailed = posted.find((item) => item.type === "sendFailed");
+      assert.ok(lightFailed, "abandoned light path send posts sendFailed");
+      assert.strictEqual(lightFailed.text, "light path abandoned");
+      assert.ok(
+        !posted.some((item) => item.type === "error"),
+        "abandoned light path posts no error line"
+      );
+    }
+
+    // A server that became ready and then exits keeps the terminate status.
+    await stopCurrent();
+    resetForLocalStart();
+    settings["server.command"] = localA.scriptPath;
+    posted.length = 0;
+    await provider.onMessage({ type: "ready" });
+    const readyExitProc = provider.server.proc;
+    assert.ok(readyExitProc, "ready process exists");
+    process.kill(-readyExitProc.pid, "SIGTERM");
+    await waitFor(
+      () => readyExitProc.exitCode !== null || readyExitProc.signalCode !== null,
+      4000,
+      "ready process exits"
+    );
+    await waitFor(
+      () =>
+        posted.some(
+          (item) =>
+            item.type === "status" &&
+            item.state === "error" &&
+            item.detail === "Server OpenCode terminato."
+        ),
+      2000,
+      "ready exit terminate status"
+    );
+    assert.ok(
+      posted.some(
+        (item) =>
+          item.type === "status" &&
+          item.state === "error" &&
+          item.detail === "Server OpenCode terminato."
+      ),
+      "ready server exiting later posts Server OpenCode terminato."
+    );
   } finally {
     if (recoverTimer) clearTimeout(recoverTimer);
     provider.post = savedState2.post;
@@ -2863,6 +3543,54 @@ server.listen(port, "127.0.0.1");
       "new server bound to the same fixed port"
     );
     assert.ok(provider.events && provider.events.running, "new command stream running");
+
+    // 13c-bis. Fixed port: stopping during the wait for the old slow-exiting
+    //          process never spawns for the abandoned start, and the next
+    //          start still waits for the old process before spawning.
+    await stopCurrent();
+    delete settings["server.url"];
+    delete settings["server.password"];
+    settings["server.port"] = fixedPort;
+    settings["server.command"] = localSlowExit.scriptPath;
+    settings["server.autoStart"] = true;
+    provider.server.stop();
+    await provider.server.ensure();
+    const slowAgainProc = provider.server.proc;
+    assert.ok(slowAgainProc, "slow server started on the fixed port");
+    provider.server.stop();
+    settings["server.command"] = localFixedNew.scriptPath;
+    const fixedStartsBefore = localFixedNew.starts().length;
+    const abandonedFixed = provider.server.ensure();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.strictEqual(
+      localFixedNew.starts().length,
+      fixedStartsBefore,
+      "fixed-port start waits while the old process is still exiting"
+    );
+    provider.server.stop();
+    await assert.rejects(() => abandonedFixed, /annullato/);
+    const retryFixed = provider.server.ensure();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.strictEqual(
+      localFixedNew.starts().length,
+      fixedStartsBefore,
+      "retry fixed-port start still waits for the old process"
+    );
+    await waitFor(
+      () => slowAgainProc.exitCode !== null || slowAgainProc.signalCode !== null,
+      4000,
+      "old fixed-port process exits"
+    );
+    await retryFixed;
+    assert.strictEqual(
+      localFixedNew.starts().length,
+      fixedStartsBefore + 1,
+      "next fixed-port start spawns once the old process exited"
+    );
+    assert.ok(
+      provider.server.url.endsWith(":" + fixedPort),
+      "retry fixed-port start binds the fixed port"
+    );
 
     // 13d. opencodeChat.ui switched to web while ensureReady is still waiting
     //      for a slow health check must abandon that start: no hidden stream
