@@ -29,6 +29,8 @@ let restoredOrdinal = 0;
 
 const nodes = new Map();
 const tools = new Map();
+const localLinks = new Map();
+let localBubbleSeq = 0;
 
 function nearBottom() {
   return messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 40;
@@ -44,6 +46,15 @@ function fmtNumber(value) {
   if (typeof value !== "number" || !Number.isFinite(value)) return "";
   if (value >= 1000) return (value / 1000).toFixed(1) + "k";
   return String(value);
+}
+
+function formatMeta(tokens, cost) {
+  const parts = [];
+  const info = tokens || {};
+  if (info.input != null) parts.push(fmtNumber(info.input) + " in");
+  if (info.output != null) parts.push(fmtNumber(info.output) + " out");
+  if (typeof cost === "number") parts.push("$" + cost.toFixed(6));
+  return parts.join(" · ");
 }
 
 function makeMessageNode(id, role) {
@@ -81,7 +92,22 @@ function removeMessage(id) {
     else if (node.root.parentNode) node.root.parentNode.removeChild(node.root);
   }
   nodes.delete(key);
+  localLinks.delete(key);
   messages = messages.filter((item) => item.id !== key);
+}
+
+function moveMessageToEnd(id) {
+  const key = String(id || "");
+  const index = messages.findIndex((item) => item.id === key);
+  if (index >= 0) {
+    const [entry] = messages.splice(index, 1);
+    messages.push(entry);
+  }
+  const node = nodes.get(key);
+  if (node && node.root) {
+    messagesEl.appendChild(node.root);
+    scroll();
+  }
 }
 
 function ensureMessage(id, role) {
@@ -187,6 +213,7 @@ function clearMessages() {
   messages = [];
   nodes.clear();
   tools.clear();
+  localLinks.clear();
   messagesEl.textContent = "";
 }
 
@@ -416,15 +443,104 @@ window.addEventListener("message", (event) => {
     case "history": {
       clearMessages();
       for (const msg of data.messages || []) {
+        if (msg.role === "system") {
+          addSystem(msg.text || "");
+          continue;
+        }
         ensureMessage(msg.id, msg.role);
         const entry = messages.find((item) => item.id === String(msg.id));
         if (entry) {
           entry.text = msg.text || "";
           entry.role = msg.role || "assistant";
           renderMessage(entry);
+          if (entry.role !== "user") {
+            for (const tool of msg.tools || []) {
+              const toolID = String(tool.id == null ? "" : tool.id);
+              ensureTool(msg.id, toolID, tool.name);
+              toolInput(msg.id, toolID, tool.input);
+              if (tool.ok === true || tool.ok === false) {
+                toolEnd(msg.id, toolID, tool.ok, tool.text);
+              }
+            }
+            const meta = formatMeta(msg.tokens, msg.cost);
+            if (meta) setMeta(msg.id, meta);
+          }
         }
       }
       scroll(true);
+      break;
+    }
+    case "userMessageLinked": {
+      const localID = String(data.id || "");
+      const inboxID = String(data.inboxID || "");
+      if (localID && inboxID) localLinks.set(localID, inboxID);
+      break;
+    }
+    case "queueDelivered": {
+      const inboxID = String(data.id || "");
+      const queued = queue.find((item) => item.id === inboxID);
+      const queueText = queued ? String(queued.text || "") : "";
+      const text = String(data.text || queueText || "");
+      queue = queue.filter((item) => item.id !== inboxID);
+      renderQueue();
+      let target = messages.find((item) => item.id === inboxID && item.role === "user");
+      if (!target) {
+        for (const [localID, linkedInbox] of localLinks) {
+          if (linkedInbox !== inboxID) continue;
+          target = messages.find((item) => item.id === localID && item.role === "user");
+          if (target) break;
+        }
+      }
+      if (!target && text) {
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          const item = messages[i];
+          if (
+            item.role === "user" &&
+            String(item.id).startsWith("local-") &&
+            !localLinks.has(item.id) &&
+            item.text === text
+          ) {
+            target = item;
+            break;
+          }
+        }
+      }
+      if (target) {
+        if (inboxID && String(target.id).startsWith("local-") && !localLinks.has(target.id)) {
+          localLinks.set(target.id, inboxID);
+        }
+        ensureMessage(target.id, "user");
+        moveMessageToEnd(target.id);
+      } else if (text) {
+        const newID = inboxID || `local-${Date.now()}-${++localBubbleSeq}`;
+        ensureMessage(newID, "user");
+        const entry = messages.find((item) => item.id === newID);
+        if (entry) {
+          entry.role = "user";
+          entry.text = text;
+          renderMessage(entry);
+        }
+        scroll(true);
+      }
+      break;
+    }
+    case "queueCancelled": {
+      const inboxID = String(data.id || "");
+      if (!inboxID) break;
+      if (!queue.some((item) => item.id === inboxID)) break;
+      queue = queue.filter((item) => item.id !== inboxID);
+      renderQueue();
+      const targets = new Set();
+      if (messages.some((item) => item.id === inboxID && item.role === "user")) {
+        targets.add(inboxID);
+      }
+      for (const [localID, linkedInbox] of localLinks) {
+        if (linkedInbox !== inboxID) continue;
+        if (messages.some((item) => item.id === localID && item.role === "user")) {
+          targets.add(localID);
+        }
+      }
+      for (const id of targets) removeMessage(id);
       break;
     }
     case "userMessage":
@@ -448,12 +564,8 @@ window.addEventListener("message", (event) => {
       setMessageText(data.id || "assistant", String(data.text || ""));
       break;
     case "stepInfo": {
-      const tokens = data.tokens || {};
-      const parts = [];
-      if (tokens.input != null) parts.push(fmtNumber(tokens.input) + " in");
-      if (tokens.output != null) parts.push(fmtNumber(tokens.output) + " out");
-      if (typeof data.cost === "number") parts.push("$" + data.cost.toFixed(6));
-      if (parts.length) setMeta(data.id || "assistant", parts.join(" · "));
+      const meta = formatMeta(data.tokens, data.cost);
+      if (meta) setMeta(data.id || "assistant", meta);
       break;
     }
     case "toolStart":

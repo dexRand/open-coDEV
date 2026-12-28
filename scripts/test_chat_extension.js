@@ -30,6 +30,9 @@ let mcpReads = 0;
 let infoVersion = "2.5.1";
 let inboxRows = [];
 let promptBodies = [];
+let promptResponseID = "";
+let interruptCalls = 0;
+let permissionReplies = [];
 let heldPrompts = [];
 let heldPromptResolvers = [];
 let eventResponses = [];
@@ -138,12 +141,37 @@ const server = http.createServer((req, res) => {
         return;
       }
       if (text.includes("HTTP_FAIL")) return send(500, { error: "prompt refused" });
+      return send(200, { data: promptResponseID ? { id: promptResponseID } : {} });
+    });
+    return;
+  }
+  if (/^\/api\/session\/[^/]+\/interrupt$/.test(url.pathname) && req.method === "POST") {
+    interruptCalls += 1;
+    return send(200, { data: {} });
+  }
+  if (
+    /^\/api\/session\/[^/]+\/permission\/[^/]+\/reply$/.test(url.pathname) &&
+    req.method === "POST"
+  ) {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+    });
+    req.on("end", () => {
+      let body = {};
+      try {
+        body = raw ? JSON.parse(raw) : {};
+      } catch {}
+      permissionReplies.push(body);
       return send(200, { data: {} });
     });
     return;
   }
   if (/^\/api\/session\/[^/]+\/inbox$/.test(url.pathname) && req.method === "GET") {
     return send(200, { data: inboxRows });
+  }
+  if (/^\/api\/session\/[^/]+\/inbox\/[^/]+$/.test(url.pathname) && req.method === "DELETE") {
+    return send(204);
   }
   if (url.pathname === "/api/mcp") {
     mcpReads += 1;
@@ -1199,6 +1227,7 @@ server.listen(port, "127.0.0.1");
     "POST /prompt failure keeps the error line"
   );
 
+  provider.synced = null;
   provider.ensureReady = async () => {
     throw new Error("OpenCode non risponde");
   };
@@ -1242,16 +1271,21 @@ server.listen(port, "127.0.0.1");
   assert.ok(!posted.some((item) => item.type === "sendFailed"));
   provider.ensureReady = sendOriginalEnsureReady;
 
+  await provider.ensureReady();
   let inboxCalls = 0;
   provider.refreshInbox = async () => {
     inboxCalls += 1;
-    if (inboxCalls > 1) throw new Error("inbox boom");
+    throw new Error("inbox boom");
   };
   posted.length = 0;
   promptBodies.length = 0;
   const outputBeforeInbox = outputLines.length;
   await provider.onMessage({ type: "send", text: "accepted prompt", delivery: "queue" });
-  assert.strictEqual(inboxCalls, 2, "ensureReady refreshed the inbox once, send refreshed it again");
+  assert.strictEqual(
+    inboxCalls,
+    1,
+    "connected send stays on the light path and refreshes the inbox only after the prompt"
+  );
   assert.ok(promptBodies.some((body) => body.text === "accepted prompt"));
   assert.ok(
     !posted.some((item) => item.type === "sendFailed"),
@@ -1295,6 +1329,7 @@ server.listen(port, "127.0.0.1");
 
   let rejectRestartReady = null;
   let restartReadyCalls = 0;
+  provider.synced = null;
   provider.ensureReady = () => {
     restartReadyCalls += 1;
     if (restartReadyCalls === 1) {
@@ -1329,6 +1364,7 @@ server.listen(port, "127.0.0.1");
   provider.ensureReady = sendOriginalEnsureReady;
 
   let rejectStopReady = null;
+  provider.synced = null;
   provider.ensureReady = () =>
     new Promise((_, reject) => {
       rejectStopReady = reject;
@@ -1514,6 +1550,7 @@ server.listen(port, "127.0.0.1");
   assert.strictEqual(successBubbles[0].children[1].textContent, "hello from the box");
   assert.ok(!systemLines(successChat).some((line) => line.startsWith("Error:")));
 
+  provider.synced = null;
   provider.ensureReady = async () => {
     throw new Error(
       "OpenCode non risponde (fetch failed). Controlla il comando opencodeChat.server.command."
@@ -2344,7 +2381,8 @@ server.listen(port, "127.0.0.1");
     );
     assert.ok(provider.events && provider.events.running);
     // A send after the retry opens must not hit the stale first-attempt error:
-    // it reloads the session and reports connected, not error.
+    // the session is already synced, so it uses the light path without
+    // reloading history and reports connected, not error.
     posted.length = 0;
     promptBodies.length = 0;
     historyEventConnects = [];
@@ -2354,7 +2392,11 @@ server.listen(port, "127.0.0.1");
       delivery: "queue",
     });
     assert.ok(promptBodies.some((body) => body.text === "after first fail"));
-    assert.ok(historyEventConnects.length > 0, "send after recovery reloads history");
+    assert.strictEqual(
+      historyEventConnects.length,
+      0,
+      "connected send after recovery does not reload history"
+    );
     assert.ok(
       posted.some((item) => item.type === "status" && item.state === "connected"),
       "send after recovery reports connected"
@@ -2980,6 +3022,1310 @@ server.listen(port, "127.0.0.1");
       if (!response.writableEnded) response.end();
     }
     eventResponses = [];
+  }
+
+
+  // 13. Native chat keeps tool cards, tokens and errors across send/stop/
+  //     permission replies, reloads them from history, and renders queued
+  //     deliveries exactly once.
+  const savedSettings3K = { ...settings };
+  const savedWarning3K = warningAnswer;
+  const savedState3K = {
+    view: provider.view,
+    post: provider.post,
+    ensureReady: provider.ensureReady,
+    sessionID: provider.sessionID,
+    running: provider.running,
+    serverStopped: provider.serverStopped,
+    forcedNative: provider.forcedNative,
+    lifecycleEpoch: provider.lifecycleEpoch,
+    webUrl: provider.webUrl,
+    webSentUrl: provider.webSentUrl,
+    serverUrl: provider.server.url,
+    serverPassword: provider.server.password,
+    serverVersion: provider.server.version,
+    serverGeneration: provider.server.generation,
+    mcpGeneration: provider.mcpGeneration,
+    reconcileText: provider.reconcileText,
+    synced: provider.synced,
+    viewEpoch: provider.viewEpoch,
+    queue: provider.queue,
+  };
+  try {
+    await stopCurrent();
+    eventResponses = [];
+    eventFailures = [];
+    eventConnects = 0;
+    sessionGetStatus = 200;
+    sessionLocation = null;
+    sessionTime = null;
+    infoDown = false;
+    onEventConnect = null;
+    historyDelayMs = 0;
+    historyEventConnects = [];
+    historyRows = [
+      { id: "u_keep", type: "user", text: "first question" },
+      {
+        id: "a_keep",
+        type: "assistant",
+        content: [
+          { type: "text", text: "let me look " },
+          {
+            type: "tool",
+            id: "call_keep",
+            name: "read",
+            state: {
+              status: "completed",
+              input: { path: "a.txt" },
+              content: [{ type: "text", text: "Read file a.txt" }],
+            },
+          },
+        ],
+        tokens: { input: 0, output: 0 },
+        cost: 0,
+      },
+    ];
+    promptResponseID = "";
+    interruptCalls = 0;
+    permissionReplies = [];
+    settings.ui = "native";
+    settings["server.url"] = url;
+    settings["server.command"] = fakeOpencode;
+    settings["server.autoStart"] = true;
+    delete settings["server.password"];
+    provider.forcedNative = true;
+    provider.serverStopped = false;
+    provider.sessionID = "ses_keep";
+    state["opencodeChat.sessionID"] = "ses_keep";
+    provider.running = false;
+    provider.reconcileText = null;
+    provider.ready = null;
+    provider.synced = null;
+
+    const baseEnsureReady = provider.ensureReady;
+    let ensureReadyCalls = 0;
+    provider.ensureReady = function (...args) {
+      ensureReadyCalls += 1;
+      return baseEnsureReady.apply(this, args);
+    };
+    const establish = async () => {
+      historyEventConnects = [];
+      provider.synced = null;
+      await provider.ensureReady();
+      assert.ok(provider.synced, "full load marks the session synced");
+      assert.ok(
+        provider.events && provider.events.running && provider.events.open,
+        "event stream is open after full load"
+      );
+      assert.ok(historyEventConnects.length > 0, "full load fetches history");
+    };
+
+    // 13a. Light path once connected: second send, stop, permission reply and
+    //      reveal do not reload history or call the full sequence.
+    await establish();
+    ensureReadyCalls = 0;
+    historyEventConnects = [];
+    posted.length = 0;
+    promptBodies.length = 0;
+    await provider.onMessage({ type: "send", text: "second message", delivery: "queue" });
+    assert.ok(promptBodies.some((body) => body.text === "second message"));
+    assert.strictEqual(ensureReadyCalls, 0, "connected send uses the light path");
+    assert.strictEqual(historyEventConnects.length, 0, "connected send does not reload history");
+    assert.ok(!posted.some((item) => item.type === "history"), "no history message on send");
+
+    ensureReadyCalls = 0;
+    historyEventConnects = [];
+    interruptCalls = 0;
+    posted.length = 0;
+    await provider.onMessage({ type: "stop" });
+    assert.strictEqual(interruptCalls, 1, "stop hits the interrupt endpoint");
+    assert.strictEqual(ensureReadyCalls, 0, "connected stop uses the light path");
+    assert.strictEqual(historyEventConnects.length, 0, "connected stop does not reload history");
+
+    ensureReadyCalls = 0;
+    historyEventConnects = [];
+    permissionReplies = [];
+    posted.length = 0;
+    await provider.onMessage({
+      type: "permissionReply",
+      id: "perm_light",
+      decision: "always",
+    });
+    assert.deepStrictEqual(permissionReplies, [{ decision: "always" }]);
+    assert.strictEqual(ensureReadyCalls, 0, "connected permission reply uses the light path");
+    assert.strictEqual(
+      historyEventConnects.length,
+      0,
+      "connected permission reply does not reload history"
+    );
+
+    ensureReadyCalls = 0;
+    historyEventConnects = [];
+    opened.length = 0;
+    await provider.reveal();
+    assert.ok(
+      opened.some((item) => String(item[0]).endsWith(".focus")),
+      "reveal focuses the chat view"
+    );
+    assert.strictEqual(ensureReadyCalls, 0, "reveal uses the light path when connected");
+    assert.strictEqual(historyEventConnects.length, 0, "reveal does not reload history");
+
+    // 13b. Two quick sends on the real connected path get distinct ids.
+    posted.length = 0;
+    promptBodies.length = 0;
+    historyEventConnects = [];
+    const quickA = provider.onMessage({ type: "send", text: "AA", delivery: "queue" });
+    const quickB = provider.onMessage({ type: "send", text: "BB", delivery: "queue" });
+    await Promise.all([quickA, quickB]);
+    const quickUsers = posted.filter((item) => item.type === "userMessage");
+    assert.strictEqual(quickUsers.length, 2, "two quick sends show two user bubbles");
+    assert.notStrictEqual(
+      quickUsers[0].message.id,
+      quickUsers[1].message.id,
+      "quick send local ids are distinct"
+    );
+    for (const item of quickUsers) {
+      assert.match(item.message.id, /^local-\d+-\d+$/);
+    }
+    assert.deepStrictEqual(
+      quickUsers.map((item) => item.message.text).sort(),
+      ["AA", "BB"]
+    );
+    assert.strictEqual(historyEventConnects.length, 0, "quick sends do not reload history");
+
+    // 13c. Inbox events keep queue text, remove the item on delivery and post
+    //      queueDelivered with the text read before removal; a successful
+    //      prompt with an inbox id links the local bubble to it.
+    promptResponseID = "inbox_link_1";
+    posted.length = 0;
+    promptBodies.length = 0;
+    await provider.onMessage({ type: "send", text: "direct linked", delivery: "queue" });
+    promptResponseID = "";
+    const linkedUser = posted.find((item) => item.type === "userMessage");
+    const linked = posted.find((item) => item.type === "userMessageLinked");
+    assert.ok(linked, "prompt response inbox id posts a link");
+    assert.strictEqual(linked.id, linkedUser.message.id);
+    assert.strictEqual(linked.inboxID, "inbox_link_1");
+
+    provider.queue = [];
+    posted.length = 0;
+    provider.onEvent({
+      type: "session.inbox.enqueued",
+      data: {
+        sessionID: "ses_keep",
+        inboxID: "inbox_q1",
+        item: { payload: { text: "queued one" }, delivery: "queue" },
+      },
+    });
+    assert.deepStrictEqual(provider.queue, [
+      { id: "inbox_q1", text: "queued one", delivery: "queue" },
+    ]);
+    assert.ok(
+      posted.some(
+        (item) =>
+          item.type === "queueAdd" &&
+          item.item.id === "inbox_q1" &&
+          item.item.text === "queued one"
+      )
+    );
+    posted.length = 0;
+    provider.onEvent({
+      type: "session.inbox.delivered",
+      data: { sessionID: "ses_keep", inboxID: "inbox_q1" },
+    });
+    assert.deepStrictEqual(provider.queue, [], "delivered item is removed from the queue");
+    assert.ok(
+      posted.some((item) => item.type === "queueRemove" && item.id === "inbox_q1")
+    );
+    const deliveredPost = posted.find((item) => item.type === "queueDelivered");
+    assert.ok(deliveredPost, "delivery posts queueDelivered");
+    assert.strictEqual(deliveredPost.id, "inbox_q1");
+    assert.strictEqual(deliveredPost.text, "queued one");
+
+    // 13d. loadHistory carries tool parts, tokens/cost and stored errors, and
+    //      the real chat.js renders them with the existing cards and marks.
+    const historyRowsWithTools = [
+      {
+        id: "a_hist",
+        type: "assistant",
+        content: [
+          { type: "text", text: "answer " },
+          {
+            type: "tool",
+            id: "t_ok",
+            name: "read",
+            state: {
+              status: "completed",
+              input: { path: "a.txt" },
+              content: [{ type: "text", text: "Read file a.txt" }],
+            },
+          },
+          {
+            type: "tool",
+            id: "t_bad",
+            name: "write",
+            state: {
+              status: "error",
+              input: { path: "b.txt" },
+              error: { message: "denied" },
+            },
+          },
+          {
+            type: "tool",
+            id: "t_run",
+            name: "bash",
+            state: { status: "running", input: { cmd: "ls" } },
+          },
+          {
+            type: "tool",
+            callID: "t_call",
+            name: "grep",
+            state: { status: "pending", input: {} },
+          },
+        ],
+        tokens: { input: 12, output: 34 },
+        cost: 0.5,
+      },
+      {
+        id: "a_abort",
+        type: "assistant",
+        content: [{ type: "text", text: "stopped" }],
+        error: { type: "aborted", message: "Step interrupted" },
+      },
+      {
+        id: "a_err",
+        type: "assistant",
+        content: [{ type: "text", text: "oops" }],
+        error: { type: "api", message: "boom" },
+      },
+      { id: "u_hist", type: "user", text: "question" },
+    ];
+    historyRows = historyRowsWithTools;
+    posted.length = 0;
+    await provider.loadHistory();
+    const historyPost = posted.filter((item) => item.type === "history").pop();
+    assert.ok(historyPost, "loadHistory posts history");
+    const histMessages = historyPost.messages;
+    assert.deepStrictEqual(
+      histMessages.filter((item) => item.role === "system"),
+      [{ id: "a_err-error", role: "system", text: "Error: boom" }],
+      "stored non-aborted error is kept and aborted error is skipped"
+    );
+    assert.ok(
+      !histMessages.some((item) => String(item.text || "").includes("Step interrupted")),
+      "aborted error text is not shown"
+    );
+    const errIndex = histMessages.findIndex((item) => item.id === "a_err");
+    assert.strictEqual(histMessages[errIndex + 1].role, "system");
+    const assistantHist = histMessages.find((item) => item.id === "a_hist");
+    assert.deepStrictEqual(assistantHist.tokens, { input: 12, output: 34 });
+    assert.strictEqual(assistantHist.cost, 0.5);
+    assert.deepStrictEqual(assistantHist.tools, [
+      {
+        id: "t_ok",
+        name: "read",
+        input: '{"path":"a.txt"}',
+        ok: true,
+        text: "Read file a.txt",
+      },
+      {
+        id: "t_bad",
+        name: "write",
+        input: '{"path":"b.txt"}',
+        ok: false,
+        text: "denied",
+      },
+      {
+        id: "t_run",
+        name: "bash",
+        input: '{"cmd":"ls"}',
+        ok: null,
+        text: "",
+      },
+      {
+        id: "t_call",
+        name: "grep",
+        input: "{}",
+        ok: null,
+        text: "",
+      },
+    ]);
+
+    const histChat = loadChat();
+    histChat.receive(historyPost);
+    assert.deepStrictEqual(
+      histChat.messagesEl.children.map((node) =>
+        node.dataset && node.dataset.id
+          ? node.dataset.id
+          : node.className + ":" + node.textContent
+      ),
+      ["u_hist", "a_err", "system:Error: boom", "a_abort", "a_hist"]
+    );
+    assert.deepStrictEqual(systemLines(histChat), ["Error: boom"]);
+    const histRoot = histChat.messagesEl.children.find(
+      (node) => node.dataset && node.dataset.id === "a_hist"
+    );
+    assert.ok(histRoot);
+    assert.strictEqual(histRoot.children[1].textContent, "answer ");
+    const toolEls = histRoot.children[2].children;
+    assert.strictEqual(toolEls.length, 4);
+    assert.strictEqual(toolEls[0].children[0].textContent, "✓ read");
+    assert.strictEqual(toolEls[0].children[1].textContent, '{\n  "path": "a.txt"\n}');
+    assert.strictEqual(toolEls[0].children[2].textContent, "Read file a.txt");
+    assert.strictEqual(toolEls[1].children[0].textContent, "✗ write");
+    assert.strictEqual(toolEls[1].children[2].textContent, "denied");
+    assert.strictEqual(toolEls[1].open, true);
+    assert.strictEqual(toolEls[2].children[0].textContent, "bash");
+    assert.ok(!toolEls[2].open);
+    assert.strictEqual(toolEls[2].children[2].textContent, "");
+    assert.strictEqual(toolEls[3].children[0].textContent, "grep");
+    assert.strictEqual(histRoot.children[3].textContent, "12 in · 34 out · $0.500000");
+
+    // 13e. Full reload still runs on webview ready, restart, Srv off,
+    //      generation change, lost event stream and session change.
+    historyRows = [];
+    await establish();
+    historyEventConnects = [];
+    let fullCallsBefore = ensureReadyCalls;
+    await provider.onMessage({ type: "ready" });
+    assert.ok(ensureReadyCalls > fullCallsBefore, "webview ready runs the full sequence");
+    assert.ok(historyEventConnects.length > 0, "webview ready reloads history");
+
+    await establish();
+    historyEventConnects = [];
+    await provider.onMessage({ type: "restartServer" });
+    assert.ok(historyEventConnects.length > 0, "restart reloads history");
+
+    await establish();
+    warningAnswer = (rest) =>
+      rest.includes("Stop chat server") ? "Stop chat server" : undefined;
+    await provider.stopServer();
+    warningAnswer = savedWarning3K;
+    assert.strictEqual(provider.serverStopped, true);
+    assert.strictEqual(provider.synced, null, "Srv off clears synced");
+    historyEventConnects = [];
+    promptBodies.length = 0;
+    posted.length = 0;
+    await provider.onMessage({ type: "send", text: "after srv off", delivery: "queue" });
+    assert.ok(historyEventConnects.length > 0, "send after Srv off reloads history");
+    assert.ok(promptBodies.some((body) => body.text === "after srv off"));
+
+    await establish();
+    historyEventConnects = [];
+    fullCallsBefore = ensureReadyCalls;
+    provider.server.generation += 1;
+    posted.length = 0;
+    promptBodies.length = 0;
+    await provider.onMessage({ type: "send", text: "gen change", delivery: "queue" });
+    assert.ok(ensureReadyCalls > fullCallsBefore, "generation change falls back to full load");
+    assert.ok(historyEventConnects.length > 0, "generation change reloads history");
+
+    await establish();
+    historyEventConnects = [];
+    fullCallsBefore = ensureReadyCalls;
+    provider.events.stop();
+    provider.events = null;
+    posted.length = 0;
+    promptBodies.length = 0;
+    await provider.onMessage({ type: "send", text: "events null", delivery: "queue" });
+    assert.ok(ensureReadyCalls > fullCallsBefore, "no event stream falls back to full load");
+    assert.ok(historyEventConnects.length > 0, "missing event stream reloads history");
+
+    await establish();
+    historyEventConnects = [];
+    fullCallsBefore = ensureReadyCalls;
+    provider.sessionID = "ses_changed";
+    state["opencodeChat.sessionID"] = "ses_changed";
+    posted.length = 0;
+    promptBodies.length = 0;
+    await provider.onMessage({ type: "send", text: "session changed", delivery: "queue" });
+    assert.ok(ensureReadyCalls > fullCallsBefore, "session change falls back to full load");
+    assert.ok(historyEventConnects.length > 0, "session change reloads history");
+
+    // 13f. Real chat.js: a queued delivery moves its bubble to the end before
+    //      its reply, dedupes delivered-before-link and duplicate texts.
+    const moveChat = loadChat();
+    moveChat.receive({
+      type: "history",
+      messages: [
+        { id: "u0", role: "user", text: "first" },
+        { id: "a0", role: "assistant", text: "first reply" },
+      ],
+    });
+    moveChat.receive({
+      type: "queue",
+      items: [{ id: "inbox_q1", text: "queued one", delivery: "queue" }],
+    });
+    moveChat.receive({
+      type: "userMessage",
+      message: { id: "local-q1", role: "user", text: "queued one" },
+    });
+    moveChat.receive({
+      type: "userMessageLinked",
+      id: "local-q1",
+      inboxID: "inbox_q1",
+    });
+    moveChat.receive({ type: "assistantStart", id: "a_other" });
+    moveChat.receive({ type: "delta", id: "a_other", text: "other run" });
+    moveChat.receive({ type: "queueDelivered", id: "inbox_q1", text: "queued one" });
+    assert.strictEqual(
+      userBubbles(moveChat).filter((node) => node.children[1].textContent === "queued one").length,
+      1,
+      "delivered queued bubble is not duplicated"
+    );
+    assert.strictEqual(userBubbles(moveChat).length, 2);
+    assert.strictEqual(userBubbles(moveChat)[1].dataset.id, "local-q1");
+    assert.strictEqual(
+      moveChat.messagesEl.children[moveChat.messagesEl.children.length - 1].dataset.id,
+      "local-q1",
+      "delivered queued bubble moves to the end"
+    );
+    assert.strictEqual(moveChat.elements.queue.hidden, true, "queue item is removed");
+    moveChat.receive({ type: "assistantStart", id: "a_reply" });
+    moveChat.receive({ type: "delta", id: "a_reply", text: "reply" });
+    assert.deepStrictEqual(
+      moveChat.messagesEl.children
+        .filter((node) => node.dataset && node.dataset.id)
+        .slice(-2)
+        .map((node) => node.dataset.id),
+      ["local-q1", "a_reply"],
+      "queued bubble appears directly before its reply"
+    );
+
+    const linkChat = loadChat();
+    linkChat.receive({
+      type: "history",
+      messages: [
+        { id: "u0", role: "user", text: "first" },
+        { id: "a0", role: "assistant", text: "first reply" },
+      ],
+    });
+    linkChat.receive({
+      type: "queueAdd",
+      item: { id: "inbox_q2", text: "queued two", delivery: "queue" },
+    });
+    linkChat.receive({
+      type: "userMessage",
+      message: { id: "local-q2", role: "user", text: "queued two" },
+    });
+    linkChat.receive({ type: "assistantStart", id: "a_after" });
+    linkChat.receive({ type: "delta", id: "a_after", text: "later" });
+    linkChat.receive({ type: "queueDelivered", id: "inbox_q2", text: "" });
+    assert.strictEqual(
+      userBubbles(linkChat).filter((node) => node.children[1].textContent === "queued two").length,
+      1,
+      "delivered before POST link matches the pending local bubble"
+    );
+    assert.strictEqual(userBubbles(linkChat).length, 2);
+    assert.strictEqual(userBubbles(linkChat)[1].dataset.id, "local-q2");
+    assert.strictEqual(
+      linkChat.messagesEl.children[linkChat.messagesEl.children.length - 1].dataset.id,
+      "local-q2"
+    );
+    linkChat.receive({
+      type: "userMessageLinked",
+      id: "local-q2",
+      inboxID: "inbox_q2",
+    });
+    assert.strictEqual(userBubbles(linkChat).length, 2, "late link does not add a bubble");
+    assert.strictEqual(userBubbles(linkChat)[1].dataset.id, "local-q2");
+    assert.ok(
+      !linkChat.messagesEl.children.some(
+        (node) => node.dataset && node.dataset.id === "inbox_q2"
+      )
+    );
+
+    const dupChat = loadChat();
+    dupChat.receive({
+      type: "history",
+      messages: [
+        { id: "u0", role: "user", text: "q" },
+        { id: "a0", role: "assistant", text: "a" },
+      ],
+    });
+    dupChat.receive({
+      type: "queue",
+      items: [
+        { id: "inbox_dup", text: "dup", delivery: "queue" },
+        { id: "inbox_other", text: "dup", delivery: "queue" },
+      ],
+    });
+    dupChat.receive({
+      type: "userMessage",
+      message: { id: "local-linked", role: "user", text: "dup" },
+    });
+    dupChat.receive({
+      type: "userMessageLinked",
+      id: "local-linked",
+      inboxID: "inbox_other",
+    });
+    dupChat.receive({ type: "queueDelivered", id: "inbox_dup", text: "dup" });
+    assert.deepStrictEqual(
+      userBubbles(dupChat).map((node) => node.dataset.id),
+      ["u0", "local-linked", "inbox_dup"],
+      "linked duplicate text is not stolen; a new inbox bubble is added"
+    );
+    dupChat.receive({ type: "queueDelivered", id: "inbox_dup", text: "dup" });
+    assert.deepStrictEqual(
+      userBubbles(dupChat).map((node) => node.dataset.id),
+      ["u0", "local-linked", "inbox_dup"],
+      "repeated delivery of the same inbox id adds no duplicate"
+    );
+    dupChat.receive({
+      type: "userMessageLinked",
+      id: "local-late",
+      inboxID: "inbox_dup",
+    });
+    assert.strictEqual(userBubbles(dupChat).length, 3);
+    assert.ok(
+      !userBubbles(dupChat).some((node) => node.dataset.id === "local-late"),
+      "userMessageLinked after delivery only links"
+    );
+
+    // 13g. A webview ready arriving while an ensureReady is in flight must
+    //      load history again for the new view and stamp synced with it.
+    provider.sessionID = "ses_keep";
+    state["opencodeChat.sessionID"] = "ses_keep";
+    historyRows = [];
+    historyEventConnects = [];
+    posted.length = 0;
+    await establish();
+    const originalRefreshInboxForReady = provider.refreshInbox;
+    let releaseInboxGate = null;
+    const inboxGate = new Promise((resolve) => {
+      releaseInboxGate = resolve;
+    });
+    let heldInbox = false;
+    provider.refreshInbox = async function (...args) {
+      if (!heldInbox) {
+        heldInbox = true;
+        await inboxGate;
+      }
+      return originalRefreshInboxForReady.apply(this, args);
+    };
+    posted.length = 0;
+    historyEventConnects = [];
+    const viewBeforeReady = provider.viewEpoch;
+    const firstLoad = provider.ensureReady();
+    await waitFor(
+      () => posted.some((item) => item.type === "history"),
+      4000,
+      "history posted before ready"
+    );
+    const historyBeforeReady = posted.filter((item) => item.type === "history").length;
+    const readyWhileLoading = provider.onMessage({ type: "ready" });
+    await waitFor(() => provider.viewEpoch > viewBeforeReady, 2000, "ready bumps view");
+    releaseInboxGate();
+    await Promise.all([firstLoad, readyWhileLoading]);
+    provider.refreshInbox = originalRefreshInboxForReady;
+    assert.ok(
+      posted.filter((item) => item.type === "history").length > historyBeforeReady,
+      "history is posted again after ready for the new webview"
+    );
+    assert.ok(provider.synced, "post-ready load marks synced");
+    assert.strictEqual(
+      provider.synced.view,
+      provider.viewEpoch,
+      "synced is stamped with the post-ready view"
+    );
+
+    // 13h. A reconnect whose loadHistory fails leaves synced cleared, so the
+    //      next send reloads history instead of trusting the old marker.
+    historyRows = [];
+    await establish();
+    const originalLoadHistoryForFail = provider.loadHistory;
+    let failHistoryOnce = true;
+    provider.loadHistory = async function (...args) {
+      if (failHistoryOnce) {
+        failHistoryOnce = false;
+        throw new Error("history boom");
+      }
+      return originalLoadHistoryForFail.apply(this, args);
+    };
+    await provider.onStreamReconnect();
+    provider.loadHistory = originalLoadHistoryForFail;
+    assert.strictEqual(provider.synced, null, "failed reconnect clears synced");
+    historyEventConnects = [];
+    posted.length = 0;
+    promptBodies.length = 0;
+    ensureReadyCalls = 0;
+    await provider.onMessage({
+      type: "send",
+      text: "after failed reconnect",
+      delivery: "queue",
+    });
+    assert.ok(ensureReadyCalls > 0, "send after failed reconnect runs full ensureReady");
+    assert.ok(historyEventConnects.length > 0, "send after failed reconnect reloads history");
+    assert.ok(promptBodies.some((body) => body.text === "after failed reconnect"));
+
+    // 13i. A generation change during the light-path server.ensure() recheck
+    //      falls back to the full sequence and reloads history.
+    historyRows = [];
+    await establish();
+    historyEventConnects = [];
+    posted.length = 0;
+    promptBodies.length = 0;
+    ensureReadyCalls = 0;
+    const originalServerEnsureForGen = provider.server.ensure;
+    let bumpedDuringEnsure = false;
+    provider.server.ensure = async function (...args) {
+      const result = await originalServerEnsureForGen.apply(this, args);
+      if (!bumpedDuringEnsure) {
+        bumpedDuringEnsure = true;
+        this.generation += 1;
+      }
+      return result;
+    };
+    try {
+      await provider.onMessage({
+        type: "send",
+        text: "generation during ensure",
+        delivery: "queue",
+      });
+    } finally {
+      provider.server.ensure = originalServerEnsureForGen;
+    }
+    assert.ok(bumpedDuringEnsure, "generation was bumped during server.ensure");
+    assert.ok(
+      ensureReadyCalls > 0,
+      "generation change after server.ensure falls back to full ensureReady"
+    );
+    assert.ok(
+      historyEventConnects.length > 0,
+      "generation change after server.ensure reloads history"
+    );
+
+    // 13i-bis. A light-path server.ensure() failure posts the status error and
+    //          still rejects the send.
+    assert.ok(provider.synced);
+    posted.length = 0;
+    promptBodies.length = 0;
+    const originalServerEnsureForLightFail = provider.server.ensure;
+    provider.server.ensure = async function () {
+      throw new Error("light ensure boom");
+    };
+    try {
+      await provider.onMessage({
+        type: "send",
+        text: "light ensure fail",
+        delivery: "queue",
+      });
+    } finally {
+      provider.server.ensure = originalServerEnsureForLightFail;
+    }
+    assert.ok(
+      posted.some(
+        (item) => item.type === "sendFailed" && item.text === "light ensure fail"
+      ),
+      "light-path ensure failure still rejects the send"
+    );
+    assert.ok(
+      posted.some(
+        (item) =>
+          item.type === "status" &&
+          item.state === "error" &&
+          /light ensure boom/.test(item.detail || "")
+      ),
+      "light-path ensure failure posts a status error"
+    );
+    assert.ok(
+      !posted.some((item) => item.type === "userMessage"),
+      "no user bubble on light-path ensure failure"
+    );
+
+    // 13j. End-to-end with real chat.js: a queued bubble delivered after
+    //      another message was sent is moved before its reply, and an Error
+    //      line from a failed run survives the next send.
+    const e2eChat = loadChat();
+    const savedPostImpl = provider.post;
+    const e2ePending = [];
+    provider.post = (type, payload = {}) => {
+      posted.push({ type, ...payload });
+      e2eChat.receive({ type, ...payload });
+    };
+    e2eChat.setOnPost((message) => {
+      if (message.type === "ready") return undefined;
+      const promise = provider.onMessage(message);
+      e2ePending.push(promise);
+      return promise;
+    });
+    try {
+      historyRows = [];
+      provider.synced = null;
+      await provider.onMessage({ type: "ready" });
+      await Promise.all(e2ePending.splice(0));
+      assert.ok(provider.synced);
+
+      e2eChat.input.value = "first";
+      e2eChat.sendBtn.dispatch("click");
+      await Promise.all(e2ePending.splice(0));
+      provider.onEvent({
+        type: "session.execution.started",
+        data: { sessionID: "ses_keep" },
+      });
+      provider.onEvent({
+        type: "session.text.started",
+        data: { sessionID: "ses_keep", assistantMessageID: "a_first" },
+      });
+      provider.onEvent({
+        type: "session.text.delta",
+        data: { sessionID: "ses_keep", assistantMessageID: "a_first", delta: "first reply" },
+      });
+      provider.onEvent({
+        type: "session.text.ended",
+        data: { sessionID: "ses_keep", assistantMessageID: "a_first", text: "first reply" },
+      });
+
+      promptResponseID = "inbox_e2e";
+      e2eChat.input.value = "queued e2e";
+      e2eChat.sendBtn.dispatch("click");
+      await Promise.all(e2ePending.splice(0));
+      promptResponseID = "";
+      provider.onEvent({
+        type: "session.inbox.enqueued",
+        data: {
+          sessionID: "ses_keep",
+          inboxID: "inbox_e2e",
+          item: { payload: { text: "queued e2e" }, delivery: "queue" },
+        },
+      });
+      const queuedLocal = posted
+        .filter((item) => item.type === "userMessage" && item.message.text === "queued e2e")
+        .pop().message.id;
+
+      e2eChat.input.value = "another message";
+      e2eChat.sendBtn.dispatch("click");
+      await Promise.all(e2ePending.splice(0));
+
+      provider.onEvent({
+        type: "session.inbox.delivered",
+        data: { sessionID: "ses_keep", inboxID: "inbox_e2e" },
+      });
+      provider.onEvent({
+        type: "session.text.started",
+        data: { sessionID: "ses_keep", assistantMessageID: "a_queued_reply" },
+      });
+      provider.onEvent({
+        type: "session.text.delta",
+        data: {
+          sessionID: "ses_keep",
+          assistantMessageID: "a_queued_reply",
+          delta: "reply to queued",
+        },
+      });
+      provider.onEvent({
+        type: "session.text.ended",
+        data: {
+          sessionID: "ses_keep",
+          assistantMessageID: "a_queued_reply",
+          text: "reply to queued",
+        },
+      });
+      const queuedMatches = userBubbles(e2eChat).filter(
+        (node) => node.children[1].textContent === "queued e2e"
+      );
+      assert.strictEqual(queuedMatches.length, 1, "exactly one queued user bubble");
+      assert.strictEqual(queuedMatches[0].dataset.id, queuedLocal);
+      const e2eIds = e2eChat.messagesEl.children
+        .filter((node) => node.dataset && node.dataset.id)
+        .map((node) => node.dataset.id);
+      assert.deepStrictEqual(
+        e2eIds.slice(-2),
+        [queuedLocal, "a_queued_reply"],
+        "queued bubble appears directly before its reply"
+      );
+
+      provider.onEvent({
+        type: "session.execution.failed",
+        data: { sessionID: "ses_keep", error: { message: "boom run" } },
+      });
+      assert.ok(
+        systemLines(e2eChat).some((line) => line === "Error: boom run"),
+        "failed run shows the error line"
+      );
+      const historyBeforeErrorSend = historyEventConnects.length;
+      e2eChat.input.value = "after error";
+      e2eChat.sendBtn.dispatch("click");
+      await Promise.all(e2ePending.splice(0));
+      assert.ok(
+        systemLines(e2eChat).some((line) => line === "Error: boom run"),
+        "Error line stays after another send"
+      );
+      assert.strictEqual(
+        historyEventConnects.length,
+        historyBeforeErrorSend,
+        "send after error stays on the light path"
+      );
+    } finally {
+      provider.post = savedPostImpl;
+      promptResponseID = "";
+    }
+
+    // 13k. queueDelivered with no queue text still moves a linked pending
+    //      local bubble; duplicate unlinked text prefers the most recent one.
+    const noTextChat = loadChat();
+    noTextChat.receive({
+      type: "history",
+      messages: [
+        { id: "u0", role: "user", text: "q" },
+        { id: "a0", role: "assistant", text: "a" },
+      ],
+    });
+    noTextChat.receive({
+      type: "userMessage",
+      message: { id: "local-pending", role: "user", text: "pending" },
+    });
+    noTextChat.receive({
+      type: "userMessageLinked",
+      id: "local-pending",
+      inboxID: "inbox_empty",
+    });
+    noTextChat.receive({ type: "assistantStart", id: "a_later" });
+    noTextChat.receive({ type: "delta", id: "a_later", text: "later" });
+    noTextChat.receive({ type: "queueDelivered", id: "inbox_empty", text: "" });
+    assert.strictEqual(
+      userBubbles(noTextChat).filter((node) => node.children[1].textContent === "pending").length,
+      1,
+      "empty queue text does not duplicate a linked pending bubble"
+    );
+    assert.strictEqual(userBubbles(noTextChat)[1].dataset.id, "local-pending");
+    assert.strictEqual(
+      noTextChat.messagesEl.children[noTextChat.messagesEl.children.length - 1].dataset.id,
+      "local-pending",
+      "linked pending bubble is moved to the end even with empty text"
+    );
+
+    const recentChat = loadChat();
+    recentChat.receive({
+      type: "history",
+      messages: [
+        { id: "u0", role: "user", text: "q" },
+        { id: "a0", role: "assistant", text: "a" },
+      ],
+    });
+    recentChat.receive({
+      type: "userMessage",
+      message: { id: "local-old", role: "user", text: "same" },
+    });
+    recentChat.receive({
+      type: "userMessage",
+      message: { id: "local-new", role: "user", text: "same" },
+    });
+    recentChat.receive({ type: "assistantStart", id: "a_tail" });
+    recentChat.receive({ type: "delta", id: "a_tail", text: "tail" });
+    recentChat.receive({ type: "queueDelivered", id: "inbox_recent", text: "same" });
+    const recentIds = recentChat.messagesEl.children
+      .filter((node) => node.dataset && node.dataset.id)
+      .map((node) => node.dataset.id);
+    assert.strictEqual(
+      recentIds[recentIds.length - 1],
+      "local-new",
+      "most recent unlinked bubble with the same text is moved"
+    );
+    assert.strictEqual(
+      userBubbles(recentChat).filter((node) => node.children[1].textContent === "same").length,
+      2
+    );
+
+    // 13l. cancelQueue removes the queued user bubble by id or link.
+    inboxRows = [];
+    provider.queue = [{ id: "inbox_cancel", text: "queued cancel", delivery: "queue" }];
+    posted.length = 0;
+    await provider.cancelQueue("inbox_cancel");
+    assert.deepStrictEqual(provider.queue, []);
+    assert.ok(
+      posted.some(
+        (item) => item.type === "queueCancelled" && item.id === "inbox_cancel"
+      )
+    );
+    assert.ok(posted.some((item) => item.type === "queue"));
+
+    const cancelChat = loadChat();
+    cancelChat.receive({
+      type: "history",
+      messages: [
+        { id: "u0", role: "user", text: "q" },
+        { id: "a0", role: "assistant", text: "a" },
+      ],
+    });
+    cancelChat.receive({
+      type: "userMessage",
+      message: { id: "local-cancel", role: "user", text: "queued cancel" },
+    });
+    cancelChat.receive({
+      type: "userMessageLinked",
+      id: "local-cancel",
+      inboxID: "inbox_cancel",
+    });
+    cancelChat.receive({
+      type: "userMessage",
+      message: { id: "inbox_cancel_id", role: "user", text: "by id" },
+    });
+    cancelChat.receive({
+      type: "queue",
+      items: [
+        { id: "inbox_cancel", text: "queued cancel", delivery: "queue" },
+        { id: "inbox_cancel_id", text: "by id", delivery: "queue" },
+      ],
+    });
+    cancelChat.receive({ type: "queueCancelled", id: "inbox_cancel" });
+    assert.deepStrictEqual(
+      userBubbles(cancelChat).map((node) => node.dataset.id),
+      ["u0", "inbox_cancel_id"]
+    );
+    cancelChat.receive({ type: "queueCancelled", id: "inbox_cancel_id" });
+    assert.deepStrictEqual(
+      userBubbles(cancelChat).map((node) => node.dataset.id),
+      ["u0"]
+    );
+
+    // 13m. cancelQueue racing with delivery: once delivered, the late cancel
+    //      does nothing and the delivered bubble stays. This also covers an
+    //      empty queueDelivered text with an unlinked local bubble whose text
+    //      is only in the queue, through the real provider+chat wiring.
+    provider.sessionID = "ses_keep";
+    state["opencodeChat.sessionID"] = "ses_keep";
+    provider.queue = [];
+    const raceChat = loadChat();
+    const savedPostRace = provider.post;
+    provider.post = (type, payload = {}) => {
+      posted.push({ type, ...payload });
+      raceChat.receive({ type, ...payload });
+    };
+    const originalJsonRace = provider.server.json;
+    let releaseDelete = null;
+    let markDeleteStarted = null;
+    const deleteStarted = new Promise((resolve) => {
+      markDeleteStarted = resolve;
+    });
+    const deleteGate = new Promise((resolve) => {
+      releaseDelete = resolve;
+    });
+    provider.server.json = async function (pathname, options) {
+      if (
+        options &&
+        options.method === "DELETE" &&
+        /\/inbox\//.test(String(pathname || ""))
+      ) {
+        markDeleteStarted();
+        await deleteGate;
+        return null;
+      }
+      return originalJsonRace.apply(this, arguments);
+    };
+    try {
+      provider.onEvent({
+        type: "session.inbox.enqueued",
+        data: {
+          sessionID: "ses_keep",
+          inboxID: "inbox_race",
+          item: { payload: { text: "queued race" }, delivery: "queue" },
+        },
+      });
+      provider.post("userMessage", {
+        message: { id: "local-race", role: "user", text: "queued race" },
+      });
+      provider.post("assistantStart", { id: "a_race_before" });
+      provider.post("delta", { id: "a_race_before", text: "before" });
+      // The extension queue loses the text; the webview queue still has it.
+      provider.queue[0] = { ...provider.queue[0], text: "" };
+      posted.length = 0;
+      const cancelPromise = provider.cancelQueue("inbox_race");
+      await deleteStarted;
+      provider.onEvent({
+        type: "session.inbox.delivered",
+        data: { sessionID: "ses_keep", inboxID: "inbox_race" },
+      });
+      releaseDelete();
+      releaseDelete = null;
+      await cancelPromise;
+      const raceDelivered = posted.find(
+        (item) => item.type === "queueDelivered" && item.id === "inbox_race"
+      );
+      assert.ok(raceDelivered, "delivery posts queueDelivered");
+      assert.strictEqual(raceDelivered.text, "", "queueDelivered carries empty text");
+      assert.ok(
+        !posted.some(
+          (item) => item.type === "queueCancelled" && item.id === "inbox_race"
+        ),
+        "late cancel after delivery does not post queueCancelled"
+      );
+      const raceBubbles = userBubbles(raceChat).filter(
+        (node) => node.children[1].textContent === "queued race"
+      );
+      assert.strictEqual(
+        raceBubbles.length,
+        1,
+        "delivered bubble stays exactly once after the racing cancel"
+      );
+      assert.strictEqual(raceBubbles[0].dataset.id, "local-race");
+      assert.strictEqual(
+        raceChat.messagesEl.children[raceChat.messagesEl.children.length - 1].dataset.id,
+        "local-race",
+        "delivered bubble with empty text is moved to the end"
+      );
+    } finally {
+      if (releaseDelete) releaseDelete();
+      provider.server.json = originalJsonRace;
+      provider.post = savedPostRace;
+    }
+
+    // 13n. A send while load A is in flight waits for the load B chained by a
+    //      ready that arrives during A: prompt after B, exactly one bubble.
+    await establish();
+    historyRows = [];
+    const loadRaceChat = loadChat();
+    const savedPostLoad = provider.post;
+    const loadRacePending = [];
+    provider.post = (type, payload = {}) => {
+      posted.push({ type, ...payload });
+      loadRaceChat.receive({ type, ...payload });
+    };
+    loadRaceChat.setOnPost((message) => {
+      if (message.type === "ready") return undefined;
+      const promise = provider.onMessage(message);
+      loadRacePending.push(promise);
+      return promise;
+    });
+    const originalRefreshForLoad = provider.refreshInbox;
+    let releaseLoadA = null;
+    const loadGate = new Promise((resolve) => {
+      releaseLoadA = resolve;
+    });
+    let heldLoadA = false;
+    provider.refreshInbox = async function (...args) {
+      if (!heldLoadA) {
+        heldLoadA = true;
+        await loadGate;
+      }
+      return originalRefreshForLoad.apply(this, args);
+    };
+    try {
+      posted.length = 0;
+      promptBodies.length = 0;
+      const loadA = provider.ensureReady();
+      await waitFor(
+        () => posted.some((item) => item.type === "history"),
+        4000,
+        "load A posted history"
+      );
+      loadRaceChat.input.value = "during load";
+      loadRaceChat.sendBtn.dispatch("click");
+      const sendDuringLoad = loadRacePending[0];
+      assert.ok(sendDuringLoad, "send during load started");
+      const viewBeforeReady = provider.viewEpoch;
+      const readyDuringLoad = provider.onMessage({ type: "ready" });
+      await waitFor(
+        () => provider.viewEpoch > viewBeforeReady,
+        2000,
+        "ready during load bumped the view"
+      );
+      releaseLoadA();
+      releaseLoadA = null;
+      await Promise.all([loadA, readyDuringLoad, sendDuringLoad]);
+      provider.refreshInbox = originalRefreshForLoad;
+      const historyPosts = posted.filter((item) => item.type === "history");
+      assert.ok(historyPosts.length >= 2, "both loads posted history");
+      const lastHistoryIndex = posted.map((item) => item.type).lastIndexOf("history");
+      const sentUserIndex = posted.findIndex(
+        (item) => item.type === "userMessage" && item.message.text === "during load"
+      );
+      assert.ok(sentUserIndex >= 0, "send posted the user bubble");
+      assert.ok(
+        sentUserIndex > lastHistoryIndex,
+        "send posts the user bubble after the chained load history"
+      );
+      assert.ok(
+        promptBodies.some((body) => body.text === "during load"),
+        "prompt was posted"
+      );
+      assert.strictEqual(
+        userBubbles(loadRaceChat).filter(
+          (node) => node.children[1].textContent === "during load"
+        ).length,
+        1,
+        "exactly one user bubble remains after both loads"
+      );
+    } finally {
+      if (releaseLoadA) releaseLoadA();
+      provider.refreshInbox = originalRefreshForLoad;
+      provider.post = savedPostLoad;
+    }
+
+    // 13o. Concurrent ready + stop in the same load window: interrupt fires
+    //      once after the chained load for the current view, status ends
+    //      connected, and a later bubble is not cleared by the chained load.
+    await establish();
+    historyRows = [];
+    const stopRaceChat = loadChat();
+    const savedPostStop = provider.post;
+    provider.post = (type, payload = {}) => {
+      posted.push({ type, ...payload });
+      stopRaceChat.receive({ type, ...payload });
+    };
+    const orderStop = [];
+    const originalLoadHistoryStop = provider.loadHistory;
+    provider.loadHistory = async function (...args) {
+      orderStop.push("history");
+      return originalLoadHistoryStop.apply(this, args);
+    };
+    const originalJsonStop = provider.server.json;
+    provider.server.json = async function (pathname, options) {
+      if (/\/interrupt$/.test(String(pathname || ""))) orderStop.push("interrupt");
+      return originalJsonStop.apply(this, arguments);
+    };
+    const originalRefreshStop = provider.refreshInbox;
+    let releaseStopLoadA = null;
+    const stopLoadGate = new Promise((resolve) => {
+      releaseStopLoadA = resolve;
+    });
+    let heldStopLoadA = false;
+    provider.refreshInbox = async function (...args) {
+      if (!heldStopLoadA) {
+        heldStopLoadA = true;
+        await stopLoadGate;
+      }
+      return originalRefreshStop.apply(this, args);
+    };
+    try {
+      posted.length = 0;
+      interruptCalls = 0;
+      const loadA = provider.ensureReady();
+      await waitFor(
+        () => posted.some((item) => item.type === "history"),
+        4000,
+        "stop-race load A posted history"
+      );
+      const stopDuringLoad = provider.onMessage({ type: "stop" });
+      const viewBeforeReady = provider.viewEpoch;
+      const readyDuringStop = provider.onMessage({ type: "ready" });
+      await waitFor(
+        () => provider.viewEpoch > viewBeforeReady,
+        2000,
+        "ready during stop bumped the view"
+      );
+      releaseStopLoadA();
+      releaseStopLoadA = null;
+      await stopDuringLoad;
+      provider.post("userMessage", {
+        message: { id: "local_after_stop", role: "user", text: "after stop" },
+      });
+      await Promise.all([loadA, readyDuringStop]);
+      assert.strictEqual(interruptCalls, 1, "interrupt is sent exactly once");
+      assert.deepStrictEqual(
+        orderStop,
+        ["history", "history", "interrupt"],
+        "interrupt is sent after the chained history load for the current view"
+      );
+      const statuses = posted
+        .filter((item) => item.type === "status")
+        .map((item) => item.state);
+      assert.strictEqual(statuses[statuses.length - 1], "connected");
+      assert.strictEqual(
+        userBubbles(stopRaceChat).filter(
+          (node) => node.children[1].textContent === "after stop"
+        ).length,
+        1,
+        "bubble posted after stop is not cleared by the chained load"
+      );
+    } finally {
+      if (releaseStopLoadA) releaseStopLoadA();
+      provider.refreshInbox = originalRefreshStop;
+      provider.server.json = originalJsonStop;
+      provider.loadHistory = originalLoadHistoryStop;
+      provider.post = savedPostStop;
+    }
+  } finally {
+    await stopCurrent();
+    provider.ensureReady = savedState3K.ensureReady;
+    provider.post = savedState3K.post;
+    provider.view = savedState3K.view;
+    provider.server.url = savedState3K.serverUrl;
+    provider.server.password = savedState3K.serverPassword;
+    provider.server.version = savedState3K.serverVersion;
+    provider.server.generation = savedState3K.serverGeneration;
+    provider.mcpGeneration = savedState3K.mcpGeneration;
+    provider.sessionID = savedState3K.sessionID;
+    provider.running = savedState3K.running;
+    provider.serverStopped = savedState3K.serverStopped;
+    provider.forcedNative = savedState3K.forcedNative;
+    provider.lifecycleEpoch = savedState3K.lifecycleEpoch;
+    provider.webUrl = savedState3K.webUrl;
+    provider.webSentUrl = savedState3K.webSentUrl;
+    provider.reconcileText = savedState3K.reconcileText;
+    provider.synced = savedState3K.synced;
+    provider.viewEpoch = savedState3K.viewEpoch;
+    provider.queue = savedState3K.queue;
+    provider.ready = null;
+    warningAnswer = savedWarning3K;
+    promptResponseID = "";
+    for (const key of Object.keys(settings)) delete settings[key];
+    Object.assign(settings, savedSettings3K);
+    eventFailures = [];
+    eventConnects = 0;
+    sessionGetStatus = 200;
+    sessionLocation = null;
+    sessionTime = null;
+    historyRows = [];
+    historyEventConnects = [];
+    historyDelayMs = 0;
+    infoDown = false;
+    onEventConnect = null;
+    for (const response of eventResponses) {
+      if (!response.writableEnded) response.end();
+    }
+    eventResponses = [];
+  }
+
+  // 14. New while the previous session is still loading: the late history is
+  //     dropped and the new session is not marked as already loaded.
+  {
+    const names = [
+      "sessionID", "synced", "view", "serverStopped", "server", "post", "ensureSession",
+      "refreshInbox", "refreshPermissions", "afterServerReady", "startPermissionPolling",
+      "startEvents", "startReconcileText", "mode",
+    ];
+    const own = names.filter((name) => Object.hasOwn(provider, name));
+    const saved = Object.fromEntries(own.map((name) => [name, provider[name]]));
+    const sent = [];
+    let answer;
+    try {
+      Object.assign(provider, {
+        serverStopped: false,
+        view: null,
+        post: (type) => sent.push(type),
+        server: {
+          ensure: async () => {},
+          json: () => new Promise((resolve) => (answer = resolve)),
+        },
+        ensureSession: async () => {},
+        refreshInbox: async () => {},
+        refreshPermissions: async () => {},
+        afterServerReady: async () => {},
+        startPermissionPolling: () => {},
+        mode: () => "native",
+        startEvents: () => null,
+        startReconcileText: () => sent.push("reconcile"),
+      });
+      for (const load of ["ensureReadyInternal", "onStreamReconnect"]) {
+        for (const leave of [true, false]) {
+          sent.length = 0;
+          answer = null;
+          provider.sessionID = "ses_old";
+          const done = provider[load]();
+          await waitFor(() => answer, 2000, `${load}: history request`);
+          if (leave) provider.sessionID = "ses_new";
+          answer({ data: [{ id: "m1", type: "user", text: "OLD" }] });
+          await done;
+          assert.strictEqual(sent.includes("history"), !leave, `${load}: history ${leave}`);
+          assert.strictEqual(Boolean(provider.synced), !leave, `${load}: synced ${leave}`);
+          assert.ok(!(leave && sent.includes("reconcile")), `${load}: reconcile`);
+        }
+      }
+    } finally {
+      for (const name of names) delete provider[name];
+      Object.assign(provider, saved);
+    }
   }
 
   console.log("    chat extension draft / sendFailed OK");
