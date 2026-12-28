@@ -2781,6 +2781,9 @@ for bad in (
     "---\nmode: subagent\nmode: primary\n---\n# x\n",
     '---\nmode: subagent\ndescription: "open\n---\n# x\n',
     "---\nmode: subagent\n    effect: deny\n---\n# x\n",
+    "---\nmode: subagent\nhidden: False\n---\n# x\n",
+    "---\nmode: subagent\nsteps: 0x10\n---\n# x\n",
+    "---\nmode: subagent\npermissions:\n  - action: edit\n    effect: deny\t# no\n---\n# x\n",
 ):
     write("ARBITER", bad)
     try:
@@ -2791,6 +2794,25 @@ for bad in (
         raise AssertionError(f"accepted: {bad!r}")
     assert read() == before
     assert os.path.isfile(prompt)
+
+# Settings in both places, or a broken user config: the same.
+write("ARBITER", HEAD["ARBITER"])
+both = os.path.join(base, "both")
+shutil.copytree(new, both)
+shutil.copy2(os.path.join(old, "opencode.json"), both)
+broken = os.path.join(base, "broken.jsonc")
+with open(broken, "w", encoding="utf-8") as handle:
+    handle.write('{"agents": ')
+os.utime(prompt, (1, 1))
+for source, path in ((both, config), (new, broken)):
+    try:
+        install_skills.install_plugin(entry, source, path, agents, previous_record=record)
+    except (RuntimeError, ValueError, SystemExit):
+        pass
+    else:
+        raise AssertionError(f"accepted: {source} {path}")
+    assert read() == before
+    assert os.stat(prompt).st_mtime == 1, "agent files replaced"
 
 install_skills.remove_plugin(entry, record, config, agents)
 assert read() == mine, read()

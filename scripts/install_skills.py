@@ -243,11 +243,11 @@ def rewrite_system(value, agent_dir: str):
 
 
 def agent_value(text: str):
-    """One value of an agent header: "quoted", a number, true/false, or plain text."""
-    text = text.strip()
+    """One value of an agent header: "quoted", a number, true/false, or one plain word."""
     if text.startswith('"') or re.fullmatch(r"-?\d+(\.\d+)?|true|false", text):
         return json.loads(text)
-    if text.lower() in ("", "null", "~", "yes", "no", "on", "off") or text[0] in "'[{|>&*!%@`#" or " #" in text or ": " in text:
+    word = re.fullmatch(r"[A-Za-z]([A-Za-z0-9_./#:-]*[A-Za-z0-9])?", text)
+    if not word or text.lower() in ("null", "true", "false", "yes", "no", "on", "off"):
         raise ValueError(f"unsupported value: {text!r}")
     return text
 
@@ -333,6 +333,10 @@ def install_plugin(
         raise RuntimeError("plugin agents/config not found")
     repo_config = load_jsonc(config_src)
     repo_agents = repo_config.get("agents") if isinstance(repo_config, dict) else None
+    # Read it before replacing any file: if it is broken, nothing changes.
+    config = load_jsonc(config_path)
+    if not isinstance(config, dict):
+        config = {}
     prompts = {}
     if not repo_agents:
         # One file per agent: the settings go to the config, like the older form,
@@ -345,6 +349,13 @@ def install_plugin(
                 repo_agents[name[:-3]] = {**settings, "system": f"{{file:{name}}}"}
     if not isinstance(repo_agents, dict) or not repo_agents:
         raise RuntimeError("plugin has no agents")
+    if not prompts:
+        for name in sorted(os.listdir(agents_src)):
+            path = os.path.join(agents_src, name)
+            if os.path.isfile(path) and not os.path.islink(path):
+                with open(path, encoding="utf-8", errors="replace") as handle:
+                    if handle.readline().rstrip() == "---":
+                        raise RuntimeError(f"{name}: agent settings both here and in the config")
     if dry_run:
         print(f"    ~ plugin {entry['id']}: {len(repo_agents)} agent(s)")
         return None
@@ -363,9 +374,6 @@ def install_plugin(
             with open(target, "w", encoding="utf-8") as handle:
                 handle.write(prompts[name])
 
-    config = load_jsonc(config_path)
-    if not isinstance(config, dict):
-        config = {}
     current_agents = config.get("agents") if isinstance(config.get("agents"), dict) else {}
     requested_default = plugin.get("default_agent")
     previous_agents = {}
