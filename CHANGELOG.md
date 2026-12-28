@@ -110,6 +110,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Shop: a skill card shows **Update** when the repository has a newer version.
 - Shop: **Update open-coDEV** downloads and installs the new version; `ocupdate` no longer
   stops because of untracked files.
+- Chat: replies appear again after the server restarts or its address changes.
 
 ## [0.4.0] - 2026-12-22
 

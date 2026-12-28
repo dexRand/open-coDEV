@@ -33,6 +33,16 @@ let promptBodies = [];
 let heldPrompts = [];
 let heldPromptResolvers = [];
 let eventResponses = [];
+let eventFailures = [];
+let eventConnects = 0;
+let sessionGetStatus = 200;
+let sessionLocation = null;
+let sessionTime = null;
+let historyRows = [];
+let historyEventConnects = [];
+let historyDelayMs = 0;
+let infoDown = false;
+let onEventConnect = null;
 
 function nextHeldPrompt() {
   if (heldPrompts.length) return Promise.resolve(heldPrompts.shift());
@@ -45,11 +55,26 @@ const server = http.createServer((req, res) => {
     res.writeHead(code, { "Content-Type": "application/json" });
     res.end(body === undefined ? "" : JSON.stringify(body));
   };
-  if (url.pathname === "/api/info") return send(200, { version: infoVersion });
+  if (url.pathname === "/api/info") {
+    if (infoDown) return send(503, { error: "down" });
+    return send(200, { version: infoVersion });
+  }
   if (url.pathname === "/api/event") {
+    const failure = eventFailures.shift();
+    if (failure === "drop") {
+      req.socket.destroy();
+      return;
+    }
+    if (failure) return send(failure, { error: "sse" });
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.write(": connected\n\n");
+    eventConnects += 1;
     eventResponses.push(res);
+    if (onEventConnect) {
+      const hook = onEventConnect;
+      onEventConnect = null;
+      hook(res);
+    }
     return;
   }
   if (url.pathname === "/api/session" && req.method === "POST") {
@@ -72,11 +97,23 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (/^\/api\/session\/[^/]+$/.test(url.pathname) && req.method === "GET") {
+    if (sessionGetStatus !== 200) {
+      return send(sessionGetStatus, { error: "session" });
+    }
     const id = decodeURIComponent(url.pathname.split("/").pop());
-    return send(200, { data: { id, location: { directory: tmp } } });
+    const data = { id, location: { directory: sessionLocation || tmp } };
+    if (sessionTime) data.time = sessionTime;
+    return send(200, { data });
   }
   if (/^\/api\/session\/[^/]+\/message$/.test(url.pathname) && req.method === "GET") {
-    return send(200, { data: [] });
+    historyEventConnects.push(eventConnects);
+    if (historyDelayMs > 0) {
+      setTimeout(() => {
+        if (!res.writableEnded) send(200, { data: historyRows });
+      }, historyDelayMs);
+      return;
+    }
+    return send(200, { data: historyRows });
   }
   if (/^\/api\/session\/[^/]+\/permission$/.test(url.pathname) && req.method === "GET") {
     return send(200, { data: [] });
@@ -355,6 +392,162 @@ function systemLines(chat) {
   return chat.messagesEl.children
     .filter((child) => child.className === "system")
     .map((child) => child.textContent);
+}
+
+function assistantText(chat, id) {
+  const node = chat.messagesEl.children.find(
+    (child) => child.dataset && child.dataset.id === id
+  );
+  return node && node.children[1] ? node.children[1].textContent : "";
+}
+
+async function waitFor(predicate, timeoutMs = 12000, label = "condition") {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+function sendSse(response, event) {
+  response.write(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+function writeLocalServer(name, options = {}) {
+  const scriptPath = path.join(tmp, `${name}.js`);
+  const startsLog = path.join(tmp, `${name}.starts`);
+  const startsTimeLog = path.join(tmp, `${name}.times`);
+  const failFile = path.join(tmp, `${name}.fail`);
+  const eventFailFile = path.join(tmp, `${name}.eventfail`);
+  fs.writeFileSync(
+    scriptPath,
+    `#!${process.execPath}
+const fs = require("fs");
+const http = require("http");
+const startsLog = ${JSON.stringify(startsLog)};
+const startsTimeLog = ${JSON.stringify(startsTimeLog)};
+const failFile = ${JSON.stringify(failFile)};
+const eventFailFile = ${JSON.stringify(eventFailFile)};
+const exitDelayMs = ${Number(options.exitDelayMs || 0)};
+const healthDelayMs = ${Number(options.healthDelayMs || 0)};
+if (exitDelayMs > 0) {
+  process.on("SIGTERM", () => setTimeout(() => process.exit(0), exitDelayMs));
+}
+fs.appendFileSync(startsLog, process.pid + "\\n");
+fs.appendFileSync(startsTimeLog, Date.now() + "\\n");
+if (${JSON.stringify(Boolean(options.failImmediately))} || fs.existsSync(failFile)) process.exit(1);
+const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+const sessions = new Map();
+let sessionCounter = 0;
+const clients = [];
+const readBody = (req) => new Promise((resolve) => {
+  let raw = "";
+  req.on("data", (chunk) => { raw += chunk; });
+  req.on("end", () => resolve(raw));
+});
+const json = (res, code, body) => {
+  res.writeHead(code, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(body));
+};
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, "http://x");
+  if (url.pathname === "/api/info") {
+    const info = { version: ${JSON.stringify(options.version || "2.5.1")} };
+    if (healthDelayMs > 0) {
+      setTimeout(() => {
+        if (!res.writableEnded) json(res, 200, info);
+      }, healthDelayMs);
+      return;
+    }
+    return json(res, 200, info);
+  }
+  if (url.pathname === "/api/event") {
+    if (fs.existsSync(eventFailFile)) return json(res, 500, { error: "sse" });
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(": connected\\n\\n");
+    clients.push(res);
+    req.on("close", () => {
+      const index = clients.indexOf(res);
+      if (index >= 0) clients.splice(index, 1);
+    });
+    return;
+  }
+  if (url.pathname === "/api/test/event" && req.method === "POST") {
+    const raw = await readBody(req);
+    for (const client of clients) client.write("data: " + raw + "\\n\\n");
+    return json(res, 200, { data: {} });
+  }
+  if (url.pathname === "/api/session" && req.method === "POST") {
+    const raw = await readBody(req);
+    let body = {};
+    try { body = raw ? JSON.parse(raw) : {}; } catch {}
+    sessionCounter += 1;
+    const id = "local_ses_" + sessionCounter;
+    const session = { id, location: body.location || { directory: process.cwd() } };
+    sessions.set(id, session);
+    return json(res, 200, { data: session });
+  }
+  if (/^\\/api\\/session\\/[^/]+$/.test(url.pathname) && req.method === "GET") {
+    const id = decodeURIComponent(url.pathname.split("/").pop());
+    const session = sessions.get(id) || { id, location: { directory: process.cwd() } };
+    return json(res, 200, { data: session });
+  }
+  if (/^\\/api\\/session\\/[^/]+\\/message$/.test(url.pathname) && req.method === "GET") {
+    return json(res, 200, { data: [] });
+  }
+  if (/^\\/api\\/session\\/[^/]+\\/(inbox|permission)$/.test(url.pathname) && req.method === "GET") {
+    return json(res, 200, { data: [] });
+  }
+  if (/^\\/api\\/session\\/[^/]+\\/(prompt|interrupt)$/.test(url.pathname) && req.method === "POST") {
+    await readBody(req);
+    return json(res, 200, { data: {} });
+  }
+  if (/^\\/api\\/session\\/[^/]+\\/inbox\\/[^/]+$/.test(url.pathname) && req.method === "DELETE") {
+    return json(res, 204);
+  }
+  if (url.pathname === "/api/mcp") {
+    return json(res, 200, { data: [{ name: "fake", status: { status: "connected" } }] });
+  }
+  if (/^\\/api\\/experimental\\/mcp\\/[^/]+\\/(connect|disconnect)$/.test(url.pathname)) {
+    return json(res, 204);
+  }
+  return json(res, 404, { error: "not found" });
+});
+server.listen(port, "127.0.0.1");
+`,
+    { mode: 0o755 }
+  );
+  return {
+    scriptPath,
+    startsLog,
+    failFile,
+    eventFailFile,
+    starts: () =>
+      fs.existsSync(startsLog)
+        ? fs.readFileSync(startsLog, "utf8").trim().split("\n").filter(Boolean)
+        : [],
+    times: () =>
+      fs.existsSync(startsTimeLog)
+        ? fs
+            .readFileSync(startsTimeLog, "utf8")
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map(Number)
+        : [],
+  };
+}
+
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const probe = http.createServer();
+    probe.on("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const port = probe.address().port;
+      probe.close(() => resolve(port));
+    });
+  });
 }
 
 async function main() {
@@ -1445,8 +1638,1355 @@ server.listen(port, "127.0.0.1");
   }
   eventResponses = [];
 
+  // 11. Failed reconnects, reconnection state reload, server configuration
+  //     changes and abandoning a start in progress.
+  const savedSettings = { ...settings };
+  const savedState = {
+    sessionID: provider.sessionID,
+    running: provider.running,
+    serverStopped: provider.serverStopped,
+    forcedNative: provider.forcedNative,
+    lifecycleEpoch: provider.lifecycleEpoch,
+    webUrl: provider.webUrl,
+    webSentUrl: provider.webSentUrl,
+    serverUrl: provider.server.url,
+    serverPassword: provider.server.password,
+    serverVersion: provider.server.version,
+    serverGeneration: provider.server.generation,
+    mcpGeneration: provider.mcpGeneration,
+  };
+  const localA = writeLocalServer("localserve-a");
+  const localB = writeLocalServer("localserve-b");
+  const localC = writeLocalServer("localserve-c");
+  const missingServer = writeLocalServer("localserve-missing", {
+    failImmediately: true,
+  });
+  const hangServer = path.join(tmp, "localserve-hang");
+  fs.writeFileSync(hangServer, "#!/bin/sh\nsleep 30\n", { mode: 0o755 });
+  const stopCurrent = async () => {
+    const proc = provider.server.proc;
+    const exited = proc
+      ? new Promise((resolve) => proc.once("exit", resolve))
+      : Promise.resolve();
+    provider.events?.stop();
+    provider.events = null;
+    if (provider.permissionTimer) {
+      clearInterval(provider.permissionTimer);
+      provider.permissionTimer = null;
+    }
+    provider.server.stop();
+    await Promise.race([
+      exited,
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
+    provider.ready = null;
+  };
+  const fireConfig = (key) =>
+    configListeners.forEach((listener) =>
+      listener({ affectsConfiguration: (changed) => changed === key })
+    );
+  const postLocalEvent = async (event) => {
+    const response = await fetch(provider.server.url + "/api/test/event", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(event),
+    });
+    assert.ok(response.ok, "local fake server accepted the event");
+  };
+  try {
+    // 11a. Remote URL: failed reconnect attempts keep retrying after 2500 ms
+    //      (non-OK response and connection error), then reload session state
+    //      once after the new stream is open, and post status connected.
+    await stopCurrent();
+    eventResponses = [];
+    eventFailures = [];
+    eventConnects = 0;
+    sessionGetStatus = 200;
+    sessionLocation = null;
+    sessionTime = null;
+    historyRows = [
+      { id: "u_reconnect", type: "user", text: "slow question" },
+      { id: "a_reconnect", type: "assistant", content: [{ type: "text", text: "finished reply" }] },
+    ];
+    historyEventConnects = [];
+    settings.ui = "native";
+    settings["server.url"] = url;
+    settings["server.command"] = fakeOpencode;
+    settings["server.autoStart"] = true;
+    delete settings["server.password"];
+    provider.forcedNative = true;
+    provider.serverStopped = false;
+    provider.sessionID = "ses_reconnect";
+    state["opencodeChat.sessionID"] = "ses_reconnect";
+    provider.running = true;
+    provider.webUrl = "";
+    provider.webSentUrl = "";
+    await provider.ensureReady();
+    assert.ok(provider.events && provider.events.running, "stream connected over server.url");
+    assert.strictEqual(eventConnects, 1);
+    assert.ok(provider.permissionTimer, "permission poll running for the active run");
+
+    posted.length = 0;
+    provider.running = true;
+    provider.post("running", { value: true });
+    eventFailures = [500, "drop"];
+    historyEventConnects = [];
+    for (const response of eventResponses) {
+      if (!response.writableEnded) response.end();
+    }
+    await waitFor(
+      () =>
+        posted.some(
+          (item) =>
+            item.type === "history" &&
+            item.messages.some((message) => message.text === "finished reply")
+        ) &&
+        posted.some((item) => item.type === "status" && item.state === "connected"),
+      12000,
+      "reconnect state reload"
+    );
+    assert.strictEqual(eventConnects, 2, "stream reconnected without any click");
+    assert.strictEqual(provider.running, false, "finished run reloaded as idle");
+    assert.ok(
+      historyEventConnects.includes(2),
+      "history was reloaded after the new stream was open"
+    );
+    assert.ok(
+      posted.some((item) => item.type === "running" && item.value === false),
+      "Stop is hidden after the reconnect reload"
+    );
+    assert.ok(
+      posted.some((item) => item.type === "status" && item.state === "connected"),
+      "header reports connected after reconnect"
+    );
+    // The new stream still streams live events.
+    const reconnectedStream = eventResponses[eventResponses.length - 1];
+    sendSse(reconnectedStream, {
+      type: "session.text.delta",
+      data: {
+        sessionID: "ses_reconnect",
+        assistantMessageID: "a_live",
+        delta: "live after reconnect",
+      },
+    });
+    await waitFor(
+      () =>
+        posted.some(
+          (item) => item.type === "delta" && item.text === "live after reconnect"
+        ),
+      2000,
+      "live event after reconnect"
+    );
+
+    // 11b. ensureSession only replaces the session on 404 or folder mismatch;
+    //      any other failure is rethrown without creating a session.
+    const sessionBefore = sessionCounter;
+    sessionGetStatus = 500;
+    await assert.rejects(() => provider.ensureSession(), /HTTP 500/);
+    assert.strictEqual(sessionCounter, sessionBefore, "500 does not create a session");
+    assert.strictEqual(provider.sessionID, "ses_reconnect");
+    const originalJson = provider.server.json;
+    provider.server.json = async () => {
+      throw new TypeError("fetch failed");
+    };
+    await assert.rejects(() => provider.ensureSession(), /fetch failed/);
+    provider.server.json = originalJson;
+    assert.strictEqual(sessionCounter, sessionBefore, "network error does not create a session");
+    sessionGetStatus = 404;
+    await provider.ensureSession();
+    assert.ok(sessionCounter > sessionBefore, "404 creates a session");
+    const replacedID = provider.sessionID;
+    sessionGetStatus = 200;
+    sessionLocation = path.join(tmp, "other-workspace");
+    const after404 = sessionCounter;
+    await provider.ensureSession();
+    assert.ok(sessionCounter > after404, "folder mismatch creates a session");
+    assert.notStrictEqual(provider.sessionID, replacedID);
+    sessionLocation = null;
+
+    // 11c. Local server configuration changes.
+    await stopCurrent();
+    delete settings["server.url"];
+    delete settings["server.password"];
+    delete settings["server.port"];
+    settings.ui = "native";
+    settings["server.command"] = localA.scriptPath;
+    settings["server.autoStart"] = true;
+    provider.forcedNative = true;
+    provider.serverStopped = false;
+    provider.sessionID = "";
+    state["opencodeChat.sessionID"] = "";
+    provider.running = false;
+    await provider.ensureReady();
+    assert.strictEqual(localA.starts().length, 1, "local server started once");
+    assert.ok(provider.events && provider.events.running, "local event stream running");
+
+    // Changing server.password with server.url empty must not stop the local
+    // server or its event stream.
+    const procBeforePassword = provider.server.proc;
+    const eventsBeforePassword = provider.events;
+    const urlBeforePassword = provider.server.url;
+    settings["server.password"] = "ignored-for-local";
+    fireConfig("opencodeChat.server.password");
+    assert.strictEqual(provider.server.proc, procBeforePassword, "local process kept");
+    assert.strictEqual(provider.server.url, urlBeforePassword, "local url kept");
+    assert.strictEqual(provider.events, eventsBeforePassword, "local event stream kept");
+    assert.ok(provider.events.running, "local event stream still running");
+    delete settings["server.password"];
+
+    // ui and webOnNewServers changes keep the server and stream running, clear
+    // webUrl/webSentUrl even without a view, and reset forcedNative.
+    provider.webUrl = "http://old/web";
+    provider.webSentUrl = "http://old/sent";
+    provider.forcedNative = true;
+    fireConfig("opencodeChat.ui");
+    assert.strictEqual(provider.server.proc, procBeforePassword, "ui change keeps process");
+    assert.strictEqual(provider.server.url, urlBeforePassword, "ui change keeps url");
+    assert.strictEqual(provider.events, eventsBeforePassword, "ui change keeps event stream");
+    assert.ok(provider.events.running, "ui change keeps event stream running");
+    assert.strictEqual(provider.webUrl, "", "ui change clears webUrl without a view");
+    assert.strictEqual(provider.webSentUrl, "", "ui change clears webSentUrl without a view");
+    assert.strictEqual(provider.forcedNative, false, "ui change resets forcedNative");
+    provider.webUrl = "http://old/web";
+    provider.webSentUrl = "http://old/sent";
+    provider.forcedNative = true;
+    fireConfig("opencodeChat.webOnNewServers");
+    assert.strictEqual(provider.server.proc, procBeforePassword, "webOnNewServers keeps process");
+    assert.strictEqual(provider.events, eventsBeforePassword, "webOnNewServers keeps stream");
+    assert.ok(provider.events.running, "webOnNewServers keeps stream running");
+    assert.strictEqual(provider.webUrl, "");
+    assert.strictEqual(provider.webSentUrl, "");
+    provider.forcedNative = true;
+
+    // Changing server.command stops the old local process and starts the new
+    // command once the view is ready again.
+    const oldCommandProc = provider.server.proc;
+    settings["server.command"] = localB.scriptPath;
+    fireConfig("opencodeChat.server.command");
+    assert.strictEqual(provider.events, null, "command change stops the event stream");
+    assert.strictEqual(provider.ready, null);
+    await waitFor(
+      () => oldCommandProc.exitCode !== null || oldCommandProc.signalCode !== null,
+      4000,
+      "old command process termination"
+    );
+    assert.strictEqual(localB.starts().length, 0, "new command waits for ready");
+    await provider.onMessage({ type: "ready" });
+    assert.strictEqual(localB.starts().length, 1, "new command started");
+    assert.ok(provider.events && provider.events.running, "new command stream running");
+
+    // Setting server.url to another running server terminates the spawned
+    // process, clears webUrl/webSentUrl without a view, and uses the new server.
+    eventFailures = [];
+    eventConnects = 0;
+    sessionGetStatus = 200;
+    sessionLocation = null;
+    sessionTime = null;
+    historyRows = [];
+    const localProcForUrl = provider.server.proc;
+    provider.webUrl = "http://old/web";
+    provider.webSentUrl = "http://old/sent";
+    settings["server.url"] = url;
+    fireConfig("opencodeChat.server.url");
+    assert.strictEqual(provider.events, null, "url change stops the local event stream");
+    assert.strictEqual(provider.server.url, "", "url change clears server url");
+    assert.strictEqual(provider.webUrl, "", "url change clears webUrl without a view");
+    assert.strictEqual(provider.webSentUrl, "", "url change clears webSentUrl without a view");
+    await waitFor(
+      () => localProcForUrl.exitCode !== null || localProcForUrl.signalCode !== null,
+      4000,
+      "local process terminated when switching to server.url"
+    );
+    await provider.onMessage({ type: "ready" });
+    assert.strictEqual(provider.server.url, url, "uses the new server.url");
+    assert.ok(provider.events && provider.events.running, "event stream attached to new server");
+    posted.length = 0;
+    promptBodies.length = 0;
+    await provider.onMessage({ type: "send", text: "to new server", delivery: "queue" });
+    assert.ok(promptBodies.some((body) => body.text === "to new server"));
+    const newServerStream = eventResponses[eventResponses.length - 1];
+    sendSse(newServerStream, {
+      type: "session.text.delta",
+      data: {
+        sessionID: provider.sessionID,
+        assistantMessageID: "a_new",
+        delta: "reply from new server",
+      },
+    });
+    await waitFor(
+      () =>
+        posted.some(
+          (item) => item.type === "delta" && item.text === "reply from new server"
+        ),
+      2000,
+      "reply from new server"
+    );
+
+    // Clearing server.url starts and uses a local server instead.
+    posted.length = 0;
+    const remoteEventsBeforeClear = provider.events;
+    settings["server.url"] = "";
+    fireConfig("opencodeChat.server.url");
+    assert.strictEqual(remoteEventsBeforeClear.running, false, "old remote stream stopped");
+    assert.strictEqual(provider.events, null);
+    assert.strictEqual(provider.server.url, "");
+    const localBStarts = localB.starts().length;
+    await provider.onMessage({ type: "ready" });
+    assert.ok(provider.server.url.startsWith("http://127.0.0.1:"), "local server used after clearing url");
+    assert.strictEqual(localB.starts().length, localBStarts + 1, "local command started");
+    assert.ok(provider.events && provider.events.running, "local stream running after clearing url");
+    posted.length = 0;
+    await postLocalEvent({
+      type: "session.text.delta",
+      data: {
+        sessionID: provider.sessionID,
+        assistantMessageID: "a_local",
+        delta: "reply from local server",
+      },
+    });
+    await waitFor(
+      () =>
+        posted.some(
+          (item) => item.type === "delta" && item.text === "reply from local server"
+        ),
+      2000,
+      "reply from local server"
+    );
+
+    // Changing server.password stops/resets when server.url is set.
+    const localProcBeforeRemote = provider.server.proc;
+    settings["server.url"] = url;
+    fireConfig("opencodeChat.server.url");
+    await waitFor(
+      () =>
+        localProcBeforeRemote.exitCode !== null ||
+        localProcBeforeRemote.signalCode !== null,
+      4000,
+      "local process stopped before password test"
+    );
+    await provider.onMessage({ type: "ready" });
+    assert.strictEqual(provider.server.url, url);
+    const remoteEventsBeforePassword = provider.events;
+    settings["server.password"] = "new-remote-password";
+    fireConfig("opencodeChat.server.password");
+    assert.strictEqual(remoteEventsBeforePassword.running, false, "password change stops stream");
+    assert.strictEqual(provider.events, null);
+    assert.strictEqual(provider.server.url, "", "password change clears url");
+    assert.strictEqual(provider.ready, null);
+    provider.webUrl = "http://old/web";
+    provider.webSentUrl = "http://old/sent";
+    settings["server.password"] = "new-remote-password-2";
+    fireConfig("opencodeChat.server.password");
+    assert.strictEqual(provider.webUrl, "", "password reset clears webUrl without a view");
+    assert.strictEqual(provider.webSentUrl, "", "password reset clears webSentUrl without a view");
+    await provider.onMessage({ type: "ready" });
+    assert.strictEqual(provider.server.url, url);
+    assert.strictEqual(provider.server.password, "new-remote-password-2", "new password applied");
+    assert.ok(provider.events && provider.events.running);
+    delete settings["server.password"];
+
+    // 11d. A configuration change abandons a pending ensureReady/start promptly
+    //      and the old start does not latch a stale url, stream or status.
+    await stopCurrent();
+    posted.length = 0;
+    settings["server.url"] = "";
+    settings["server.command"] = hangServer;
+    settings["server.autoStart"] = true;
+    provider.forcedNative = true;
+    provider.serverStopped = false;
+    provider.sessionID = "ses_pending";
+    state["opencodeChat.sessionID"] = "ses_pending";
+    const pendingReady = provider.ensureReady();
+    await waitFor(() => Boolean(provider.server.proc), 4000, "hanging server spawn");
+    const hangProc = provider.server.proc;
+    const startedReset = Date.now();
+    posted.length = 0;
+    settings["server.url"] = url;
+    fireConfig("opencodeChat.server.url");
+    await pendingReady;
+    assert.ok(
+      Date.now() - startedReset < 2000,
+      "pending ensureReady settled promptly after config change"
+    );
+    await waitFor(
+      () => hangProc.exitCode !== null || hangProc.signalCode !== null,
+      4000,
+      "abandoned hanging process killed"
+    );
+    assert.strictEqual(provider.events, null, "abandoned start did not open a stream");
+    assert.strictEqual(provider.server.url, "", "abandoned start did not latch its url");
+    assert.ok(
+      !posted.some((item) => item.type === "status" && item.state === "connected"),
+      "abandoned start did not post connected"
+    );
+    await provider.ensureReady();
+    assert.strictEqual(provider.server.url, url, "new start uses the new url");
+    assert.ok(provider.events && provider.events.running);
+
+    // A spawned process that exits before healthy fails the health wait
+    // promptly instead of waiting the full 45 s.
+    await stopCurrent();
+    settings["server.url"] = "";
+    settings["server.command"] = missingServer.scriptPath;
+    settings["server.autoStart"] = true;
+    const missingBefore = missingServer.starts().length;
+    const missingStarted = Date.now();
+    await assert.rejects(() => provider.server.ensure(), /terminato|non risponde/);
+    assert.ok(
+      Date.now() - missingStarted < 3000,
+      "a process exiting before healthy does not wait 45 s"
+    );
+    assert.ok(missingServer.starts().length > missingBefore);
+
+    // 11e. A failed automatic local restart while a run is active stops the
+    //      stream, clears running and the permission poll, posts error and does
+    //      not respawn servers in a loop; ↻ recovers and replies stream again.
+    await stopCurrent();
+    posted.length = 0;
+    delete settings["server.url"];
+    delete settings["server.password"];
+    settings.ui = "native";
+    settings["server.command"] = localC.scriptPath;
+    settings["server.autoStart"] = true;
+    provider.forcedNative = true;
+    provider.serverStopped = false;
+    provider.sessionID = "";
+    state["opencodeChat.sessionID"] = "";
+    provider.running = false;
+    await provider.ensureReady();
+    assert.strictEqual(localC.starts().length, 1);
+    assert.ok(provider.permissionTimer, "permission timer started");
+    provider.onEvent({
+      type: "session.execution.started",
+      data: { sessionID: provider.sessionID },
+    });
+    assert.strictEqual(provider.running, true, "run active before crash");
+    fs.writeFileSync(localC.failFile, "fail next start\n");
+    posted.length = 0;
+    const crashedProc = provider.server.proc;
+    process.kill(crashedProc.pid, "SIGTERM");
+    await waitFor(
+      () => crashedProc.exitCode !== null || crashedProc.signalCode !== null,
+      4000,
+      "local process crash"
+    );
+    await waitFor(
+      () =>
+        provider.events === null &&
+        provider.running === false &&
+        provider.permissionTimer === null,
+      8000,
+      "failed automatic local restart"
+    );
+    assert.strictEqual(localC.starts().length, 2, "single automatic restart attempt");
+    assert.ok(
+      posted.some((item) => item.type === "running" && item.value === false),
+      "Stop is hidden when the automatic restart fails"
+    );
+    assert.ok(
+      posted.some((item) => item.type === "status" && item.state === "error"),
+      "header shows error when the automatic restart fails"
+    );
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    assert.strictEqual(localC.starts().length, 2, "no respawn loop after the failed restart");
+    assert.strictEqual(provider.events, null);
+    assert.strictEqual(provider.running, false);
+    assert.strictEqual(provider.permissionTimer, null);
+    fs.rmSync(localC.failFile, { force: true });
+    posted.length = 0;
+    await provider.onMessage({ type: "restartServer" });
+    assert.strictEqual(localC.starts().length, 3, "↻ started a fresh local server");
+    assert.ok(provider.events && provider.events.running, "stream restored after ↻");
+    assert.ok(
+      posted.some((item) => item.type === "status" && item.state === "connected"),
+      "header connected after ↻"
+    );
+    posted.length = 0;
+    await provider.onMessage({ type: "send", text: "after restart", delivery: "queue" });
+    await postLocalEvent({
+      type: "session.text.delta",
+      data: {
+        sessionID: provider.sessionID,
+        assistantMessageID: "a_restart",
+        delta: "reply after restart",
+      },
+    });
+    await waitFor(
+      () =>
+        posted.some(
+          (item) => item.type === "delta" && item.text === "reply after restart"
+        ),
+      2000,
+      "reply after restart"
+    );
+  } finally {
+    await stopCurrent();
+    provider.server.url = savedState.serverUrl;
+    provider.server.password = savedState.serverPassword;
+    provider.server.version = savedState.serverVersion;
+    provider.server.generation = savedState.serverGeneration;
+    provider.mcpGeneration = savedState.mcpGeneration;
+    provider.sessionID = savedState.sessionID;
+    provider.running = savedState.running;
+    provider.serverStopped = savedState.serverStopped;
+    provider.forcedNative = savedState.forcedNative;
+    provider.lifecycleEpoch = savedState.lifecycleEpoch;
+    provider.webUrl = savedState.webUrl;
+    provider.webSentUrl = savedState.webSentUrl;
+    provider.ready = null;
+    for (const key of Object.keys(settings)) delete settings[key];
+    Object.assign(settings, savedSettings);
+    eventFailures = [];
+    eventConnects = 0;
+    sessionGetStatus = 200;
+    sessionLocation = null;
+    sessionTime = null;
+    historyRows = [];
+    historyEventConnects = [];
+    for (const response of eventResponses) {
+      if (!response.writableEnded) response.end();
+    }
+    eventResponses = [];
+  }
+
+  // 12. Stream-open recovery, reconciling text deltas during the reconnect
+  //     reload, a real outage, config change while stopped with Srv off, and
+  //     failed-start process cleanup.
+  const savedSettings2 = { ...settings };
+  const savedState2 = {
+    view: provider.view,
+    post: provider.post,
+    sessionID: provider.sessionID,
+    running: provider.running,
+    serverStopped: provider.serverStopped,
+    forcedNative: provider.forcedNative,
+    lifecycleEpoch: provider.lifecycleEpoch,
+    webUrl: provider.webUrl,
+    webSentUrl: provider.webSentUrl,
+    serverUrl: provider.server.url,
+    serverPassword: provider.server.password,
+    serverVersion: provider.server.version,
+    serverGeneration: provider.server.generation,
+    mcpGeneration: provider.mcpGeneration,
+    reconcileText: provider.reconcileText,
+    warningAnswer,
+  };
+  const localStopped = writeLocalServer("localserve-stopped");
+  const cleanupHangPids = path.join(tmp, "cleanup-hang.pids");
+  const cleanupHang = path.join(tmp, "cleanup-hang");
+  fs.writeFileSync(
+    cleanupHang,
+    `#!/bin/sh\necho $$ >> ${JSON.stringify(cleanupHangPids)}\nsleep 30\n`,
+    { mode: 0o755 }
+  );
+  let recoverTimer = null;
+  try {
+    // 12a. A delta that lands during the delayed reconnect history reload is
+    //      reconciled against the snapshot: the real chat.js shows it once,
+    //      and a later uncovered delta still appears.
+    await stopCurrent();
+    eventResponses = [];
+    eventFailures = [];
+    eventConnects = 0;
+    sessionGetStatus = 200;
+    sessionLocation = null;
+    sessionTime = { busy: 10, idle: 5 };
+    historyRows = [
+      { id: "u_rec", type: "user", text: "question" },
+      {
+        id: "a_rec",
+        type: "assistant",
+        content: [{ type: "text", text: "hello " }],
+      },
+    ];
+    historyEventConnects = [];
+    historyDelayMs = 0;
+    infoDown = false;
+    onEventConnect = null;
+    settings.ui = "native";
+    settings["server.url"] = url;
+    settings["server.command"] = fakeOpencode;
+    settings["server.autoStart"] = true;
+    delete settings["server.password"];
+    provider.forcedNative = true;
+    provider.serverStopped = false;
+    provider.sessionID = "ses_reconcile";
+    state["opencodeChat.sessionID"] = "ses_reconcile";
+    provider.running = true;
+    provider.reconcileText = null;
+    await provider.ensureReady();
+    const reconcileChat = loadChat();
+    const savedPost = provider.post;
+    provider.post = (type, payload = {}) => {
+      posted.push({ type, ...payload });
+      reconcileChat.receive({ type, ...payload });
+    };
+    posted.length = 0;
+    historyDelayMs = 150;
+    onEventConnect = (streamRes) => {
+      setTimeout(() => {
+        historyRows = [
+          { id: "u_rec", type: "user", text: "question" },
+          {
+            id: "a_rec",
+            type: "assistant",
+            content: [{ type: "text", text: "hello world" }],
+          },
+        ];
+        sendSse(streamRes, {
+          type: "session.text.delta",
+          data: { assistantMessageID: "a_rec", delta: "hello world" },
+        });
+      }, 30);
+    };
+    for (const response of eventResponses) {
+      if (!response.writableEnded) response.end();
+    }
+    await waitFor(
+      () =>
+        eventConnects === 2 &&
+        posted.some((item) => item.type === "status" && item.state === "connected"),
+      6000,
+      "reconnect with delayed history"
+    );
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.strictEqual(
+      assistantText(reconcileChat, "a_rec"),
+      "hello world",
+      "rendered assistant text is not duplicated after the reconnect reload"
+    );
+    posted.length = 0;
+    sendSse(eventResponses[eventResponses.length - 1], {
+      type: "session.text.delta",
+      data: { assistantMessageID: "a_rec", delta: "!" },
+    });
+    await waitFor(
+      () => assistantText(reconcileChat, "a_rec") === "hello world!",
+      2000,
+      "uncovered delta after reconnect reload"
+    );
+    assert.ok(
+      posted.some((item) => item.type === "delta" && item.text === "!"),
+      "only the uncovered remainder is applied"
+    );
+    provider.post = savedPost;
+    historyDelayMs = 0;
+    onEventConnect = null;
+
+    // 12b. If the very first SSE attempt fails while the server and history
+    //      are up, ensureReady must not post connected; the successful retry
+    //      reloads session state and posts connected only once open.
+    await stopCurrent();
+    eventResponses = [];
+    eventFailures = [500];
+    eventConnects = 0;
+    sessionGetStatus = 200;
+    sessionLocation = null;
+    sessionTime = null;
+    historyRows = [];
+    historyEventConnects = [];
+    historyDelayMs = 0;
+    infoDown = false;
+    onEventConnect = null;
+    settings.ui = "native";
+    settings["server.url"] = url;
+    settings["server.command"] = fakeOpencode;
+    settings["server.autoStart"] = true;
+    delete settings["server.password"];
+    provider.forcedNative = true;
+    provider.serverStopped = false;
+    provider.sessionID = "ses_first_fail";
+    state["opencodeChat.sessionID"] = "ses_first_fail";
+    provider.running = true;
+    provider.reconcileText = null;
+    posted.length = 0;
+    await assert.rejects(() => provider.ensureReady(), /SSE HTTP 500/);
+    assert.strictEqual(eventConnects, 0, "first SSE attempt failed");
+    assert.ok(provider.events && provider.events.running, "remote stream keeps retrying");
+    assert.ok(
+      !posted.some((item) => item.type === "status" && item.state === "connected"),
+      "no connected status before the stream is open"
+    );
+    assert.ok(
+      posted.some((item) => item.type === "status" && item.state === "error"),
+      "header reports error until the stream opens"
+    );
+    historyRows = [
+      { id: "u_gap", type: "user", text: "gap question" },
+      {
+        id: "a_gap",
+        type: "assistant",
+        content: [{ type: "text", text: "gap answer" }],
+      },
+    ];
+    provider.running = true;
+    await waitFor(
+      () =>
+        eventConnects === 1 &&
+        posted.some(
+          (item) =>
+            item.type === "history" &&
+            item.messages.some((message) => message.text === "gap answer")
+        ) &&
+        posted.some((item) => item.type === "status" && item.state === "connected"),
+      6000,
+      "first SSE retry recovery"
+    );
+    assert.ok(historyEventConnects.includes(1), "history reloaded after the stream opened");
+    assert.ok(
+      posted.some((item) => item.type === "running" && item.value === false),
+      "finished run in the gap reloads as idle"
+    );
+    assert.strictEqual(
+      posted.filter((item) => item.type === "status" && item.state === "connected").length,
+      1,
+      "connected is posted once after the stream is actually open"
+    );
+    assert.ok(provider.events && provider.events.running);
+    // A send after the retry opens must not hit the stale first-attempt error:
+    // it reloads the session and reports connected, not error.
+    posted.length = 0;
+    promptBodies.length = 0;
+    historyEventConnects = [];
+    await provider.onMessage({
+      type: "send",
+      text: "after first fail",
+      delivery: "queue",
+    });
+    assert.ok(promptBodies.some((body) => body.text === "after first fail"));
+    assert.ok(historyEventConnects.length > 0, "send after recovery reloads history");
+    assert.ok(
+      posted.some((item) => item.type === "status" && item.state === "connected"),
+      "send after recovery reports connected"
+    );
+    assert.ok(
+      !posted.some((item) => item.type === "status" && item.state === "error"),
+      "stale first-attempt error is cleared after the stream opens"
+    );
+
+    // 12c. A real-ish outage: both /api/info and SSE drop briefly, then
+    //      recover; after reconnect a message streams deltas normally.
+    posted.length = 0;
+    const beforeOutageConnects = eventConnects;
+    infoDown = true;
+    recoverTimer = setTimeout(() => {
+      infoDown = false;
+      recoverTimer = null;
+    }, 2800);
+    for (const response of eventResponses) {
+      if (!response.writableEnded) response.end();
+    }
+    await waitFor(
+      () => eventConnects === beforeOutageConnects + 1,
+      7000,
+      "reconnect after info outage"
+    );
+    if (recoverTimer) clearTimeout(recoverTimer);
+    recoverTimer = null;
+    infoDown = false;
+    await waitFor(
+      () => posted.some((item) => item.type === "status" && item.state === "connected"),
+      2000,
+      "connected after info outage"
+    );
+    posted.length = 0;
+    promptBodies.length = 0;
+    await provider.onMessage({
+      type: "send",
+      text: "message after outage",
+      delivery: "queue",
+    });
+    assert.ok(promptBodies.some((body) => body.text === "message after outage"));
+    const outageStream = eventResponses[eventResponses.length - 1];
+    sendSse(outageStream, {
+      type: "session.text.started",
+      data: { sessionID: provider.sessionID, assistantMessageID: "a_outage" },
+    });
+    sendSse(outageStream, {
+      type: "session.text.delta",
+      data: { sessionID: provider.sessionID, assistantMessageID: "a_outage", delta: "streamed " },
+    });
+    sendSse(outageStream, {
+      type: "session.text.delta",
+      data: { sessionID: provider.sessionID, assistantMessageID: "a_outage", delta: "reply" },
+    });
+    await waitFor(
+      () =>
+        posted
+          .filter((item) => item.type === "delta")
+          .map((item) => item.text)
+          .join("") === "streamed reply",
+      2000,
+      "streaming deltas after outage"
+    );
+
+    // 12d. Config change while stopped with Srv off: the webview ready
+    //      reconnects using the new settings.
+    await stopCurrent();
+    delete settings["server.url"];
+    delete settings["server.password"];
+    settings.ui = "native";
+    settings["server.command"] = localStopped.scriptPath;
+    settings["server.autoStart"] = true;
+    provider.forcedNative = true;
+    provider.serverStopped = false;
+    provider.sessionID = "";
+    state["opencodeChat.sessionID"] = "";
+    provider.running = false;
+    provider.reconcileText = null;
+    let readyHandler = null;
+    const viewMessages = [];
+    const fakeView = {
+      webview: {
+        options: {},
+        cspSource: "vscode-webview:",
+        html: "",
+        asWebviewUri: (uri) => ({
+          toString: () => "vscode-webview://" + uri.fsPath,
+        }),
+        postMessage: (message) => viewMessages.push(message),
+        onDidReceiveMessage: (handler) => {
+          readyHandler = handler;
+          return { dispose() {} };
+        },
+      },
+      onDidDispose: () => ({ dispose() {} }),
+    };
+    provider.resolveWebviewView(fakeView);
+    assert.ok(readyHandler, "webview message handler registered");
+    await provider.ensureReady();
+    assert.strictEqual(localStopped.starts().length, 1);
+    assert.ok(provider.events && provider.events.running);
+    const htmlBefore = fakeView.webview.html;
+    const previousWarning = warningAnswer;
+    warningAnswer = (rest) =>
+      rest.includes("Stop chat server") ? "Stop chat server" : undefined;
+    settings["server.command"] = fakeOpencode;
+    await provider.stopServer();
+    warningAnswer = previousWarning;
+    assert.strictEqual(provider.serverStopped, true, "stopped with Srv off");
+    assert.strictEqual(provider.events, null);
+    eventFailures = [];
+    eventConnects = 0;
+    infoDown = false;
+    sessionGetStatus = 200;
+    sessionLocation = null;
+    sessionTime = null;
+    historyRows = [];
+    settings["server.url"] = url;
+    provider.webUrl = "http://old/web";
+    provider.webSentUrl = "http://old/sent";
+    fireConfig("opencodeChat.server.url");
+    assert.strictEqual(provider.serverStopped, true, "config change keeps stopped until ready");
+    assert.strictEqual(provider.events, null);
+    assert.strictEqual(provider.server.url, "");
+    assert.strictEqual(provider.webUrl, "");
+    assert.strictEqual(provider.webSentUrl, "");
+    assert.notStrictEqual(fakeView.webview.html, htmlBefore, "view html reloaded");
+    posted.length = 0;
+    await readyHandler({ type: "ready" });
+    assert.strictEqual(provider.serverStopped, false, "ready clears stopped state");
+    assert.strictEqual(provider.server.url, url, "ready reconnects with the new url");
+    assert.ok(provider.events && provider.events.running, "stream opened after ready");
+    assert.ok(
+      posted.some((item) => item.type === "status" && item.state === "connected"),
+      "connected after ready with new settings"
+    );
+    assert.strictEqual(localStopped.starts().length, 1, "old local command not restarted");
+
+    // 12e. A failed health wait (timeout/abort/early exit) terminates the
+    //      spawned process and clears proc/url/password.
+    await stopCurrent();
+    provider.view = null;
+    delete settings["server.url"];
+    delete settings["server.password"];
+    settings.ui = "native";
+    settings["server.command"] = cleanupHang;
+    settings["server.autoStart"] = true;
+    provider.forcedNative = true;
+    provider.serverStopped = false;
+    provider.server.stop();
+    const originalWaitForHealth = provider.server.waitForHealth;
+    provider.server.waitForHealth = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      throw new Error("health timeout");
+    };
+    try {
+      await assert.rejects(() => provider.server.ensure(), /health timeout/);
+    } finally {
+      provider.server.waitForHealth = originalWaitForHealth;
+    }
+    assert.strictEqual(provider.server.proc, null, "failed start clears proc");
+    assert.strictEqual(provider.server.url, "", "failed start clears url");
+    assert.strictEqual(provider.server.password, "", "failed start clears password");
+    await waitFor(
+      () =>
+        fs.existsSync(cleanupHangPids) &&
+        fs.readFileSync(cleanupHangPids, "utf8").trim().length > 0,
+      2000,
+      "cleanup hang pid recorded"
+    );
+    const cleanupPids = fs
+      .readFileSync(cleanupHangPids, "utf8")
+      .trim()
+      .split("\n")
+      .map(Number)
+      .filter(Boolean);
+    const cleanupPid = cleanupPids[cleanupPids.length - 1];
+    await waitFor(
+      () => {
+        try {
+          process.kill(cleanupPid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      },
+      3000,
+      "failed health wait terminates the spawned process"
+    );
+
+    // 12f. Local server whose first SSE open fails: the failed stream is
+    //      cleared, the run state reset, and a send is rejected instead of
+    //      posting a prompt with no stream to receive the reply.
+    await stopCurrent();
+    fs.writeFileSync(localStopped.eventFailFile, "1");
+    delete settings["server.url"];
+    delete settings["server.password"];
+    settings.ui = "native";
+    settings["server.command"] = localStopped.scriptPath;
+    settings["server.autoStart"] = true;
+    provider.forcedNative = true;
+    provider.serverStopped = false;
+    provider.sessionID = "";
+    state["opencodeChat.sessionID"] = "";
+    provider.running = true;
+    provider.reconcileText = null;
+    provider.permissionTimer = setInterval(() => {}, 1000);
+    posted.length = 0;
+    await assert.rejects(() => provider.ensureReady(), /SSE HTTP 500/);
+    assert.strictEqual(provider.events, null, "failed local stream is cleared");
+    assert.strictEqual(provider.running, false, "failed local stream stops the run state");
+    assert.strictEqual(provider.permissionTimer, null, "permission poll stopped");
+    assert.ok(
+      posted.some((item) => item.type === "status" && item.state === "error"),
+      "header reports error when the local stream cannot open"
+    );
+    posted.length = 0;
+    await provider.onMessage({
+      type: "send",
+      text: "must not send",
+      delivery: "queue",
+    });
+    assert.ok(posted.some((item) => item.type === "sendFailed"), "send rejected");
+    assert.ok(
+      !posted.some((item) => item.type === "userMessage"),
+      "prompt not accepted without a live stream"
+    );
+    fs.unlinkSync(localStopped.eventFailFile);
+  } finally {
+    if (recoverTimer) clearTimeout(recoverTimer);
+    provider.post = savedState2.post;
+    provider.view = savedState2.view;
+    warningAnswer = savedState2.warningAnswer;
+    await stopCurrent();
+    provider.server.url = savedState2.serverUrl;
+    provider.server.password = savedState2.serverPassword;
+    provider.server.version = savedState2.serverVersion;
+    provider.server.generation = savedState2.serverGeneration;
+    provider.mcpGeneration = savedState2.mcpGeneration;
+    provider.sessionID = savedState2.sessionID;
+    provider.running = savedState2.running;
+    provider.serverStopped = savedState2.serverStopped;
+    provider.forcedNative = savedState2.forcedNative;
+    provider.lifecycleEpoch = savedState2.lifecycleEpoch;
+    provider.webUrl = savedState2.webUrl;
+    provider.webSentUrl = savedState2.webSentUrl;
+    provider.reconcileText = savedState2.reconcileText;
+    provider.ready = null;
+    for (const key of Object.keys(settings)) delete settings[key];
+    Object.assign(settings, savedSettings2);
+    eventFailures = [];
+    eventConnects = 0;
+    sessionGetStatus = 200;
+    sessionLocation = null;
+    sessionTime = null;
+    historyRows = [];
+    historyEventConnects = [];
+    historyDelayMs = 0;
+    infoDown = false;
+    onEventConnect = null;
+    for (const response of eventResponses) {
+      if (!response.writableEnded) response.end();
+    }
+    eventResponses = [];
+  }
+
+  // 13. Switching from the native view to the web UI detaches the hidden
+  //     event stream (so a server crash does not respawn it), and a command
+  //     change with a fixed port waits for the old process to exit.
+  const savedSettings3 = { ...settings };
+  const savedState3 = {
+    view: provider.view,
+    warningAnswer,
+    sessionID: provider.sessionID,
+    running: provider.running,
+    serverStopped: provider.serverStopped,
+    forcedNative: provider.forcedNative,
+    lifecycleEpoch: provider.lifecycleEpoch,
+    webUrl: provider.webUrl,
+    webSentUrl: provider.webSentUrl,
+    serverUrl: provider.server.url,
+    serverPassword: provider.server.password,
+    serverVersion: provider.server.version,
+    serverGeneration: provider.server.generation,
+    mcpGeneration: provider.mcpGeneration,
+    reconcileText: provider.reconcileText,
+  };
+  const localNativeUi = writeLocalServer("localserve-native-ui");
+  const localWeb26 = writeLocalServer("localserve-web26", { version: "2.6.0" });
+  const fixedPort = await findFreePort();
+  const localSlowExit = writeLocalServer("localserve-slow-exit", {
+    exitDelayMs: 500,
+  });
+  const localFixedNew = writeLocalServer("localserve-fixed-new");
+  const localSlowHealth = writeLocalServer("localserve-slow-health", {
+    healthDelayMs: 1000,
+  });
+  const localSlowHealth26 = writeLocalServer("localserve-slow-health26", {
+    version: "2.6.0",
+    healthDelayMs: 1000,
+  });
+  try {
+    // 13a. Native -> web through opencodeChat.ui: the native stream is
+    //      detached, so crashing the server neither respawns it nor posts
+    //      "connected".
+    await stopCurrent();
+    delete settings["server.url"];
+    delete settings["server.password"];
+    delete settings["server.port"];
+    settings.ui = "native";
+    settings["server.command"] = localNativeUi.scriptPath;
+    settings["server.autoStart"] = true;
+    provider.forcedNative = true;
+    provider.serverStopped = false;
+    provider.sessionID = "";
+    state["opencodeChat.sessionID"] = "";
+    provider.running = false;
+    provider.reconcileText = null;
+    provider.view = null;
+    await provider.ensureReady();
+    assert.strictEqual(localNativeUi.starts().length, 1);
+    const nativeStream = provider.events;
+    assert.ok(nativeStream && nativeStream.running, "native stream running");
+    const uiProc = provider.server.proc;
+    settings.ui = "web";
+    fireConfig("opencodeChat.ui");
+    assert.strictEqual(provider.mode(), "web", "opencodeChat.ui switches to web");
+    assert.strictEqual(provider.events, null, "ui switch detaches the stream");
+    assert.strictEqual(nativeStream.running, false, "ui switch stops the old stream");
+    assert.strictEqual(provider.server.proc, uiProc, "ui switch keeps the server");
+    posted.length = 0;
+    process.kill(uiProc.pid, "SIGTERM");
+    await waitFor(
+      () => uiProc.exitCode !== null || uiProc.signalCode !== null,
+      4000,
+      "server crash after ui switch"
+    );
+    await new Promise((resolve) => setTimeout(resolve, 3500));
+    assert.strictEqual(
+      localNativeUi.starts().length,
+      1,
+      "ui switch: crashing the hidden server does not respawn it"
+    );
+    assert.strictEqual(provider.events, null, "ui switch: no stream reattached");
+    assert.ok(
+      !posted.some((item) => item.type === "status" && item.state === "connected"),
+      "ui switch: no connected status after the crash"
+    );
+
+    // 13b. Native -> web through webOnNewServers after the 2.6 fallback's
+    //      "Try web UI anyway" button: same detach on crash.
+    await stopCurrent();
+    delete settings["server.url"];
+    delete settings["server.password"];
+    delete settings["server.port"];
+    settings.ui = "web";
+    settings.webOnNewServers = false;
+    settings["server.command"] = localWeb26.scriptPath;
+    settings["server.autoStart"] = true;
+    provider.forcedNative = false;
+    provider.serverStopped = false;
+    provider.sessionID = "";
+    state["opencodeChat.sessionID"] = "";
+    provider.running = false;
+    provider.reconcileText = null;
+    provider.view = null;
+    warningAnswer = (rest) =>
+      rest.includes("Try web UI anyway") ? "Try web UI anyway" : undefined;
+    await provider.ensureWeb(false).catch(() => {});
+    assert.strictEqual(provider.mode(), "native", "2.6 fallback uses native");
+    assert.strictEqual(
+      settings.webOnNewServers,
+      true,
+      "Try web UI anyway enables webOnNewServers"
+    );
+    await provider.ensureReady();
+    const fallbackStream = provider.events;
+    assert.ok(fallbackStream && fallbackStream.running, "fallback native stream running");
+    const web26Proc = provider.server.proc;
+    fireConfig("opencodeChat.webOnNewServers");
+    assert.strictEqual(provider.mode(), "web", "webOnNewServers switches back to web");
+    assert.strictEqual(provider.events, null, "webOnNewServers detaches the stream");
+    assert.strictEqual(fallbackStream.running, false, "webOnNewServers stops the old stream");
+    assert.strictEqual(provider.server.proc, web26Proc, "webOnNewServers keeps the server");
+    posted.length = 0;
+    process.kill(web26Proc.pid, "SIGTERM");
+    await waitFor(
+      () => web26Proc.exitCode !== null || web26Proc.signalCode !== null,
+      4000,
+      "server crash after webOnNewServers switch"
+    );
+    await new Promise((resolve) => setTimeout(resolve, 3500));
+    assert.strictEqual(
+      localWeb26.starts().length,
+      1,
+      "webOnNewServers: crashing the hidden server does not respawn it"
+    );
+    assert.strictEqual(provider.events, null, "webOnNewServers: no stream reattached");
+    assert.ok(
+      !posted.some((item) => item.type === "status" && item.state === "connected"),
+      "webOnNewServers: no connected status after the crash"
+    );
+
+    // 13c. Changing server.command with a fixed port waits for the old
+    //      process (500 ms to exit) before spawning the new one, and the new
+    //      command binds the same port.
+    await stopCurrent();
+    delete settings["server.url"];
+    delete settings["server.password"];
+    settings.ui = "native";
+    settings["server.port"] = fixedPort;
+    settings["server.command"] = localSlowExit.scriptPath;
+    settings["server.autoStart"] = true;
+    settings.webOnNewServers = false;
+    provider.forcedNative = true;
+    provider.serverStopped = false;
+    provider.sessionID = "";
+    state["opencodeChat.sessionID"] = "";
+    provider.running = false;
+    provider.reconcileText = null;
+    provider.view = null;
+    warningAnswer = null;
+    await provider.ensureReady();
+    assert.strictEqual(localSlowExit.starts().length, 1);
+    const slowProc = provider.server.proc;
+    assert.ok(
+      provider.server.url.endsWith(":" + fixedPort),
+      "old server bound to the fixed port"
+    );
+    assert.ok(provider.events && provider.events.running);
+    let slowExitAt = 0;
+    const slowExit = new Promise((resolve) => {
+      slowProc.once("exit", () => {
+        slowExitAt = Date.now();
+        resolve();
+      });
+    });
+    const changeAt = Date.now();
+    settings["server.command"] = localFixedNew.scriptPath;
+    fireConfig("opencodeChat.server.command");
+    assert.strictEqual(provider.events, null, "command change stops the stream");
+    const readyPromise = provider.onMessage({ type: "ready" });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.strictEqual(
+      localFixedNew.starts().length,
+      0,
+      "new command waits while the old process is still exiting"
+    );
+    await slowExit;
+    await readyPromise;
+    assert.strictEqual(localFixedNew.starts().length, 1, "new command started");
+    const newStartedAt = localFixedNew.times()[0];
+    assert.ok(
+      newStartedAt >= slowExitAt,
+      "new command spawned only after the old process exited"
+    );
+    assert.ok(
+      newStartedAt - changeAt < 3000,
+      "wait for the old process is capped under 3 s"
+    );
+    assert.ok(
+      provider.server.url.endsWith(":" + fixedPort),
+      "new server bound to the same fixed port"
+    );
+    assert.ok(provider.events && provider.events.running, "new command stream running");
+
+    // 13d. opencodeChat.ui switched to web while ensureReady is still waiting
+    //      for a slow health check must abandon that start: no hidden stream
+    //      may appear, and a crash must not respawn the server.
+    await stopCurrent();
+    delete settings["server.url"];
+    delete settings["server.password"];
+    delete settings["server.port"];
+    delete settings.webOnNewServers;
+    settings.ui = "native";
+    settings["server.command"] = localSlowHealth.scriptPath;
+    settings["server.autoStart"] = true;
+    provider.forcedNative = true;
+    provider.serverStopped = false;
+    provider.sessionID = "";
+    state["opencodeChat.sessionID"] = "";
+    provider.running = false;
+    provider.reconcileText = null;
+    provider.view = null;
+    warningAnswer = null;
+    posted.length = 0;
+    const pendingUiReady = provider.ensureReady().catch(() => {});
+    await waitFor(
+      () => Boolean(provider.server.proc) && Boolean(provider.server.url),
+      2000,
+      "pending ui start spawned"
+    );
+    const uiRaceProc = provider.server.proc;
+    assert.strictEqual(provider.events, null, "no stream before the health wait ends");
+    settings.ui = "web";
+    fireConfig("opencodeChat.ui");
+    assert.strictEqual(provider.mode(), "web", "ui switches to web while starting");
+    await pendingUiReady;
+    assert.strictEqual(
+      provider.events,
+      null,
+      "in-flight native start is abandoned when switching to web"
+    );
+    assert.ok(
+      !posted.some((item) => item.type === "status" && item.state === "connected"),
+      "abandoned ui start does not post connected"
+    );
+    posted.length = 0;
+    process.kill(uiRaceProc.pid, "SIGTERM");
+    await waitFor(
+      () => uiRaceProc.exitCode !== null || uiRaceProc.signalCode !== null,
+      4000,
+      "race server crash after ui switch"
+    );
+    await new Promise((resolve) => setTimeout(resolve, 4800));
+    assert.strictEqual(
+      localSlowHealth.starts().length,
+      1,
+      "ui race: crashing the server does not respawn it"
+    );
+    assert.strictEqual(provider.events, null, "ui race: no hidden stream after crash");
+    assert.ok(
+      !posted.some((item) => item.type === "status" && item.state === "connected"),
+      "ui race: no connected status after crash"
+    );
+
+    // 13e. Same race through the 2.6 fallback's "Try web UI anyway" button
+    //      (webOnNewServers) while a post-fallback ensureReady is pending.
+    await stopCurrent();
+    delete settings["server.url"];
+    delete settings["server.password"];
+    delete settings["server.port"];
+    settings.ui = "web";
+    settings.webOnNewServers = false;
+    settings["server.command"] = localSlowHealth26.scriptPath;
+    settings["server.autoStart"] = true;
+    provider.forcedNative = false;
+    provider.serverStopped = false;
+    provider.sessionID = "";
+    state["opencodeChat.sessionID"] = "";
+    provider.running = false;
+    provider.reconcileText = null;
+    provider.view = null;
+    let answerWarning = null;
+    warningAnswer = (rest) => {
+      if (!rest.includes("Try web UI anyway")) return undefined;
+      return new Promise((resolve) => {
+        answerWarning = () => resolve("Try web UI anyway");
+      });
+    };
+    const fallbackWeb = provider.ensureWeb(false).catch(() => {});
+    await waitFor(
+      () => typeof answerWarning === "function",
+      5000,
+      "2.6 fallback warning shown"
+    );
+    assert.strictEqual(provider.mode(), "native", "fallback warning uses native");
+    const pendingFallbackReady = provider.ensureReady().catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.strictEqual(provider.events, null, "no stream while health probe is pending");
+    answerWarning();
+    await fallbackWeb;
+    assert.strictEqual(
+      settings.webOnNewServers,
+      true,
+      "Try web UI anyway enables webOnNewServers"
+    );
+    posted.length = 0;
+    fireConfig("opencodeChat.webOnNewServers");
+    assert.strictEqual(provider.mode(), "web", "webOnNewServers switches to web");
+    await pendingFallbackReady;
+    assert.strictEqual(
+      provider.events,
+      null,
+      "in-flight native start is abandoned when webOnNewServers switches to web"
+    );
+    assert.ok(
+      !posted.some((item) => item.type === "status" && item.state === "connected"),
+      "abandoned fallback start does not post connected"
+    );
+    const fallbackRaceProc = provider.server.proc;
+    posted.length = 0;
+    process.kill(fallbackRaceProc.pid, "SIGTERM");
+    await waitFor(
+      () =>
+        fallbackRaceProc.exitCode !== null || fallbackRaceProc.signalCode !== null,
+      4000,
+      "race server crash after webOnNewServers switch"
+    );
+    await new Promise((resolve) => setTimeout(resolve, 4800));
+    assert.strictEqual(
+      localSlowHealth26.starts().length,
+      1,
+      "webOnNewServers race: crashing the server does not respawn it"
+    );
+    assert.strictEqual(provider.events, null, "webOnNewServers race: no hidden stream");
+    assert.ok(
+      !posted.some((item) => item.type === "status" && item.state === "connected"),
+      "webOnNewServers race: no connected status after crash"
+    );
+  } finally {
+    warningAnswer = savedState3.warningAnswer;
+    await stopCurrent();
+    provider.view = savedState3.view;
+    provider.server.url = savedState3.serverUrl;
+    provider.server.password = savedState3.serverPassword;
+    provider.server.version = savedState3.serverVersion;
+    provider.server.generation = savedState3.serverGeneration;
+    provider.mcpGeneration = savedState3.mcpGeneration;
+    provider.sessionID = savedState3.sessionID;
+    provider.running = savedState3.running;
+    provider.serverStopped = savedState3.serverStopped;
+    provider.forcedNative = savedState3.forcedNative;
+    provider.lifecycleEpoch = savedState3.lifecycleEpoch;
+    provider.webUrl = savedState3.webUrl;
+    provider.webSentUrl = savedState3.webSentUrl;
+    provider.reconcileText = savedState3.reconcileText;
+    provider.ready = null;
+    for (const key of Object.keys(settings)) delete settings[key];
+    Object.assign(settings, savedSettings3);
+    for (const response of eventResponses) {
+      if (!response.writableEnded) response.end();
+    }
+    eventResponses = [];
+  }
+
   console.log("    chat extension draft / sendFailed OK");
   console.log("    chat extension MCP picker / stop server OK");
+  console.log("    chat extension reconnect / config reset OK");
+  console.log("    chat extension reconnect reload / outage / stopped ready OK");
+  console.log("    chat extension view switch detach / fixed port wait OK");
 }
 
 main()
