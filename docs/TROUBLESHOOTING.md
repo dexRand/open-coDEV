@@ -75,7 +75,7 @@ dependencies, extensions, skills) without printing secret values.
 - **`has no configuration block` when importing from GitHub** → that README shows no
   JSON: open it and paste its command (`npx …`, `uvx …`, `docker run …`) instead.
 - **Node missing** → `./install.sh --with-mcp <server>` installs Node in
-  `~/.local/share/open-codev/node`; or install system Node.
+  `~/.local/share/open-codev/node`; or install system Node 22+.
 - **Browser MCP does not start** → press **Repair** on its Shop card, or run
   `./install.sh --with-mcp browser` (repeat `--browser firefox` or `webkit` if you
   chose one: without it the MCP goes back to Chromium). Playwright downloads the
