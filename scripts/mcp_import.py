@@ -382,6 +382,52 @@ def docker_environment(command: list[str]) -> tuple[list[str], dict[str, str]]:
     return result, values
 
 
+def docker_run_index(command: list[str]) -> int | None:
+    """Index of `run` in `docker run` or `docker container run`, else None."""
+    if not command or os.path.basename(command[0]) != "docker":
+        return None
+    if len(command) >= 2 and command[1] == "run":
+        return 1
+    if len(command) >= 3 and command[1:3] == ["container", "run"]:
+        return 2
+    return None
+
+
+def docker_env_passed(command: list[str], name: str) -> bool:
+    for index, word in enumerate(command):
+        if word in ("-e", "--env") and index + 1 < len(command) and command[index + 1] == name:
+            return True
+        if word in (f"--env={name}", f"-e{name}"):
+            return True
+    return False
+
+
+def add_docker_env(command: list[str], name: str) -> list[str]:
+    """Pass NAME through to the container; the value stays in the server environment."""
+    run = docker_run_index(command)
+    if run is None or docker_env_passed(command, name):
+        return command
+    return [*command[: run + 1], "-e", name, *command[run + 1 :]]
+
+
+def remove_docker_env(command: list[str], name: str) -> list[str]:
+    if docker_run_index(command) is None:
+        return command
+    result: list[str] = []
+    skip = False
+    for index, word in enumerate(command):
+        if skip:
+            skip = False
+            continue
+        if word in ("-e", "--env") and index + 1 < len(command) and command[index + 1] == name:
+            skip = True
+            continue
+        if word in (f"--env={name}", f"-e{name}"):
+            continue
+        result.append(word)
+    return result
+
+
 def check_url(url: str) -> list[str]:
     parts = urlsplit(url)
     host = parts.hostname or ""
@@ -787,6 +833,8 @@ def change(entry: dict, key: str, args) -> None:
     if args.unset:
         if not group or entry[group].pop(name, None) is None:
             raise McpImportError(f"cannot remove {key}")
+        if group == "environment" and entry["type"] == "local":
+            entry["command"] = remove_docker_env(entry["command"], name)
         return
     value = args.value if args.value is not None else sys.stdin.read(MAX_SOURCE + 1)
     value = text_value(value.strip(), kind)
@@ -830,6 +878,8 @@ def change(entry: dict, key: str, args) -> None:
             item, found = setting(ident, name, value, group == "headers", placeholder=False)
             entry[group][name] = item
             store_secrets(found)
+        if group == "environment" and entry["type"] == "local":
+            entry["command"] = add_docker_env(entry["command"], name)
     elif kind == "secret" and name in secret_names(entry):
         store_secrets({name: value})
     else:

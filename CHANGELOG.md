@@ -98,6 +98,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   agent, theme, Code Runner).
 - Folders and kubeconfig paths with an apostrophe are read correctly.
 - Shop: after **Set token**, **Repair** uses the new GitHub token without asking again.
+- Variables added with **Configure** to an imported Docker MCP server reach the container.
 
 ## [0.4.0] - 2026-12-22
 

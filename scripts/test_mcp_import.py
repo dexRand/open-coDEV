@@ -403,6 +403,120 @@ class McpImportTest(unittest.TestCase):
         self.assertNotIn("n" * 9, (self.config / "mcp.user.json").read_text())
         self.assertIn("MCP_B__NEW_KEY", (self.config / "secrets.env").read_text())
 
+    def test_configure_docker_variables(self) -> None:
+        self.add(
+            {
+                "mcpServers": {
+                    "gh": {
+                        "command": "docker",
+                        "args": ["run", "-i", "--rm", "ghcr.io/github/github-mcp-server"],
+                    },
+                    "ct": {"command": "docker", "args": ["container", "run", "--rm", "a/b"]},
+                    "npxsrv": {"command": "npx", "args": ["-y", "@acme/server@1.0"]},
+                    "gw": {"command": "docker", "args": ["mcp", "gateway", "run"]},
+                    "comp": {"command": "docker", "args": ["compose", "run", "svc"]},
+                    "pair": {
+                        "command": "docker",
+                        "args": ["run", "--env", "FOO", "--rm", "a/b"],
+                        "env": {"FOO": "x"},
+                    },
+                    "eqform": {
+                        "command": "docker",
+                        "args": ["run", "--env=FOO", "--rm", "a/b"],
+                        "env": {"FOO": "x"},
+                    },
+                    "short": {
+                        "command": "docker",
+                        "args": ["run", "-eFOO", "--rm", "a/b"],
+                        "env": {"FOO": "x"},
+                    },
+                }
+            }
+        )
+        # A new variable reaches the container before the image; the value stays out
+        # of the command.
+        self.tool("config", "gh", "--set", "env:FOO", "--value", "plain-value")
+        entry = self.entries()["gh"]
+        self.assertEqual(
+            entry["command"],
+            ["docker", "run", "-e", "FOO", "-i", "--rm", "ghcr.io/github/github-mcp-server"],
+        )
+        self.assertNotIn("plain-value", " ".join(entry["command"]))
+        self.assertEqual(entry["environment"]["FOO"], {"value": "plain-value"})
+
+        # A secret-named variable is passed by name only.
+        secret = "ghp_abcdefghijklmnop"
+        self.tool("config", "gh", "--set", "env:GITHUB_TOKEN", "--value", secret)
+        entry = self.entries()["gh"]
+        self.assertIn("-e", entry["command"])
+        self.assertEqual(
+            entry["command"].count("GITHUB_TOKEN"), 1
+        )
+        self.assertNotIn(secret, " ".join(entry["command"]))
+        self.assertNotIn(secret, (self.config / "mcp.user.json").read_text())
+        self.assertIn(secret, (self.config / "secrets.env").read_text())
+        self.assertEqual(
+            entry["environment"]["GITHUB_TOKEN"], {"secret": "MCP_GH__GITHUB_TOKEN"}
+        )
+
+        # Changing an already passed variable does not add a second -e FOO.
+        before = self.entries()["gh"]["command"]
+        self.tool("config", "gh", "--set", "env:FOO", "--value", "other")
+        after = self.entries()["gh"]["command"]
+        self.assertEqual(after, before)
+        self.assertEqual(after.count("FOO"), 1)
+
+        # --unset removes the -e FOO pair, and the other docker env forms too.
+        self.tool("config", "gh", "--unset", "env:FOO")
+        self.assertNotIn("FOO", self.entries()["gh"]["command"])
+        for ident in ("pair", "eqform", "short"):
+            with self.subTest(ident=ident):
+                self.tool("config", ident, "--unset", "env:FOO")
+                self.assertNotIn("FOO", " ".join(self.entries()[ident]["command"]))
+
+        # docker container run behaves like docker run.
+        self.tool("config", "ct", "--set", "env:FOO", "--value", "v")
+        self.assertEqual(
+            self.entries()["ct"]["command"],
+            ["docker", "container", "run", "-e", "FOO", "--rm", "a/b"],
+        )
+
+        # Unsetting FOO leaves a similarly named variable alone.
+        self.tool("config", "gh", "--set", "env:FOO", "--value", "v")
+        self.tool("config", "gh", "--set", "env:FOOBAR", "--value", "v")
+        self.tool("config", "gh", "--unset", "env:FOO")
+        command = self.entries()["gh"]["command"]
+        self.assertIn("FOOBAR", command)
+        self.assertNotIn("FOO", command)
+
+        # Re-saving an existing secret-named variable stores the new value and keeps
+        # only the -e NAME in the command.
+        new_secret = "ghp_zyxwvutsrqponmlk"
+        self.tool("config", "gh", "--set", "env:GITHUB_TOKEN", "--value", new_secret)
+        entry = self.entries()["gh"]
+        self.assertEqual(entry["command"].count("GITHUB_TOKEN"), 1)
+        self.assertNotIn(new_secret, (self.config / "mcp.user.json").read_text())
+        self.assertIn(new_secret, (self.config / "secrets.env").read_text())
+
+        # --unset on docker container run removes the -e FOO pair.
+        self.tool("config", "ct", "--unset", "env:FOO")
+        self.assertEqual(
+            self.entries()["ct"]["command"],
+            ["docker", "container", "run", "--rm", "a/b"],
+        )
+
+        # Non-docker-run commands are unchanged, on --set and on --unset.
+        for ident, command in (
+            ("npxsrv", ["npx", "-y", "@acme/server@1.0"]),
+            ("gw", ["docker", "mcp", "gateway", "run"]),
+            ("comp", ["docker", "compose", "run", "svc"]),
+        ):
+            with self.subTest(ident=ident):
+                self.tool("config", ident, "--set", "env:BAR", "--value", "v")
+                self.assertEqual(self.entries()[ident]["command"], command)
+                self.tool("config", ident, "--unset", "env:BAR")
+                self.assertEqual(self.entries()[ident]["command"], command)
+
     def test_configure(self) -> None:
         self.add({"mcpServers": {"acme": {"command": "sh", "args": ["-c", "true"], "env": {"A_KEY": ""}}}})
         self.install("--with-mcp", "acme")
