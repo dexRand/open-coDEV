@@ -52,7 +52,8 @@ def find_repo(explicit: str | None) -> str:
         root = top.stdout.strip()
         if os.path.isfile(os.path.join(root, "install.sh")):
             return root
-    raise SystemExit("error: open-coDEV repository not found; use --repo PATH")
+    print("error: open-coDEV repository not found; use --repo PATH", file=sys.stderr)
+    raise SystemExit(2)
 
 
 def read_saved_args(path: str) -> list[str]:
@@ -60,6 +61,15 @@ def read_saved_args(path: str) -> list[str]:
         return []
     with open(path, encoding="utf-8") as handle:
         return [line.rstrip("\n") for line in handle if line.rstrip("\n")]
+
+
+def read_state(name: str) -> str:
+    """First line of a file written by the last successful install.sh, or ""."""
+    try:
+        with open(os.path.expanduser(f"~/.config/opencode/{name}"), encoding="utf-8") as handle:
+            return handle.readline().strip()
+    except OSError:
+        return ""
 
 
 def main() -> int:
@@ -87,7 +97,7 @@ def main() -> int:
         print("error: current branch has no upstream; set one with git branch --set-upstream-to", file=sys.stderr)
         return 2
     upstream_name = upstream.stdout.strip()
-    dirty = bool(git(repo, "status", "--porcelain").stdout.strip())
+    dirty = bool(git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip())
 
     if args.check:
         if dirty:
@@ -103,8 +113,17 @@ def main() -> int:
         print(f"repo: {repo}")
         print(f"branch: {branch_name} -> {upstream_name}")
         print(f"behind: {behind}, ahead: {ahead}")
-        if behind:
+        # Pulled but not installed: the last install.sh failed or never ran.
+        installed = read_state("install.commit")
+        pending = bool(installed) and installed != git(repo, "rev-parse", "HEAD").stdout.strip()
+        if behind or pending:
             print("update available")
+            if pending:
+                print("the downloaded version is not installed yet")
+            titles = git(repo, "log", "--format=%s", "-n", "10", "HEAD..@{u}").stdout
+            for title in titles.splitlines():
+                if title.strip():
+                    print(f"  * {title}")
             return 1
         print("up to date")
         return 0
@@ -117,8 +136,14 @@ def main() -> int:
         install_args = list(explicit)
     else:
         install_args = read_saved_args(os.path.expanduser("~/.config/opencode/install.args"))
+    env = dict(os.environ)
     if args.non_interactive and "--non-interactive" not in install_args:
         install_args.append("--non-interactive")
+        env["OPEN_CODEV_NONINTERACTIVE_ONCE"] = "1"
+    # Keep the editor chosen with EDITOR_CLI, unless this run asks for another.
+    editor = read_state("install.editor")
+    if editor and not env.get("EDITOR_CLI") and "--wsl-editor" not in explicit:
+        env["EDITOR_CLI"] = editor
 
     if args.dry_run:
         print(f"repo: {repo}")
@@ -126,6 +151,8 @@ def main() -> int:
         if dirty:
             print("working tree: dirty (--force)")
         print(f"would run: git -C {repo} pull --ff-only")
+        if env.get("EDITOR_CLI"):
+            print(f"editor: {env['EDITOR_CLI']}")
         command = ["bash", "install.sh", *install_args]
         print("would run: " + " ".join(command))
         return 0
@@ -134,6 +161,14 @@ def main() -> int:
     if fetch.returncode != 0:
         print(f"error: git fetch failed: {fetch.stderr.strip()}", file=sys.stderr)
         return 2
+    counts = git(repo, "rev-list", "--left-right", "--count", "HEAD...@{u}").stdout.split()
+    if len(counts) == 2 and "0" not in counts:
+        print(
+            f"error: {branch_name} has local commits that are not in {upstream_name}; "
+            "rebase or merge them, then update again",
+            file=sys.stderr,
+        )
+        return 1
     pull = git(repo, "pull", "--ff-only")
     if pull.returncode != 0:
         print(f"error: fast-forward pull failed: {pull.stderr.strip() or pull.stdout.strip()}", file=sys.stderr)
@@ -142,7 +177,7 @@ def main() -> int:
 
     command = ["bash", os.path.join(repo, "install.sh"), *install_args]
     print("running: " + " ".join(command))
-    result = subprocess.run(command, cwd=repo, check=False)
+    result = subprocess.run(command, cwd=repo, env=env, check=False)
     return result.returncode
 
 

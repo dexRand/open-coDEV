@@ -33,6 +33,31 @@ Three tabs generated from the repository manifests:
 
 Search filters the current tab. The refresh button reloads the catalog.
 
+The header also has **Update open-coDEV**, which updates open-coDEV itself. It only
+checks when you click it: opening the Shop runs no git or network command.
+
+- Up to date: a notice says so and nothing is installed.
+- Update available: a confirmation dialog shows the number of new commits and their
+  titles (at most 10). Cancel pulls and installs nothing. If the last install failed
+  after the download, it says so and installs it again.
+- Local changes in tracked files: the check reports a dirty tree and the Shop asks
+  you to commit or stash them before updating; there is no confirmation and
+  nothing is installed. `--force` is never used.
+- Confirm: runs `python3 <repo>/scripts/update.py --repo <repo> --non-interactive`
+  with a progress notification (limit 30 minutes) and writes both stdout and
+  stderr to Output → **open-coDEV Shop**.
+- At the end it says to close and reopen all editor windows, both in the Shop and
+  as an editor notification, because reloading is not enough. It never closes or
+  reloads a window by itself.
+- On failure the reason is the last `error:` line (or `update failed (exit N)`
+  when there is none, never a warning), shown in a notice and an error dialog
+  with **Retry** and **Show output**. Show output opens the channel with both
+  streams. After a failed check, Retry checks again and then asks as usual; after
+  a failed install, already confirmed, it runs the install again. Local changes are never discarded: `--force` is not used.
+- While the check or update runs the button is disabled and a second click does
+  nothing; messages from other actions do not re-enable it, and it stays disabled
+  during a retry.
+
 ## Languages actions
 
 Each language card shows one of:
@@ -308,7 +333,11 @@ Shop coverage includes:
 - `test_skill_import.py`: every source type, choice, clashes, symlinks, path
   traversal, limits, update, and removal, with local git repositories
 - `test_shop_extension.js`: import, update, and removal through the real
-  extension, and the rendered cards
+  extension, the rendered cards, and self-update (header button, cancel,
+  confirmation, progress, failure reasons and both streams, Retry, Show output,
+  dirty tree, no check on open, real `update.py` flow with local git repos)
+- `ocupdate`: dirty check ignores untracked files, tracked changes stop the
+  update, a conflicting untracked file is kept, and `--check` lists commit titles
 - `install.sh --mcp-only --dry-run`, `install_mcp.py list --json`,
   `secrets.py set --stdin`
 - `node --check` for extension/webview JS, package JSON contributions, CSP and
@@ -319,6 +348,10 @@ Shop coverage includes:
 After `./install.sh` and a full window reload:
 
 1. open **open-coDEV** in the activity bar → **Shop**
+   Press **Update open-coDEV**: up to date gives a notice, new commits ask for
+   confirmation (cancel, then confirm), and after updating close and reopen all
+   windows; local changes ask to commit or stash; a failure shows the error line
+   or exit code with **Retry** and **Show output**
 2. **Languages**: check status; Create project (C and Python); Repair/Remove
 3. **MCP**: Enable/Disable; Kubernetes should stay disabled with a kubeconfig
    reason; set a token through the password prompt; restart the chat server and

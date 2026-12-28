@@ -52,6 +52,11 @@ const ui = {
   asked: [],
   terminal: [],
   errors: [],
+  errorDialogs: [],
+  errorAnswer: undefined,
+  progress: [],
+  outputShown: [],
+  information: [],
   opened: [],
   textDocuments: [],
   openError: undefined,
@@ -67,12 +72,21 @@ const vscode = {
     onDidChangeConfiguration: () => ({ dispose() {} }),
   },
   window: {
-    createOutputChannel: () => ({ appendLine() {}, show() {}, dispose() {} }),
+    createOutputChannel: () => ({
+      appendLine() {},
+      show() {
+        ui.outputShown.push(true);
+      },
+      dispose() {},
+    }),
     registerWebviewViewProvider: (_id, value) => {
       provider = value;
       return { dispose() {} };
     },
-    showInformationMessage: async () => undefined,
+    showInformationMessage: async (message, ...buttons) => {
+      ui.information.push({ message: String(message), buttons });
+      return undefined;
+    },
     showWarningMessage: async (message, options, ...buttons) => {
       ui.dialogs.push({ message, detail: (options && options.detail) || "", buttons });
       return ui.answer(buttons);
@@ -84,14 +98,18 @@ const vscode = {
     showOpenDialog: async () => ui.folders,
     createTerminal: () => ({ show() {}, sendText: (text) => ui.terminal.push(text) }),
     showQuickPick: async (items) => ui.pick(items),
-    showErrorMessage: async (message) => {
+    showErrorMessage: async (message, ...buttons) => {
       ui.errors.push(String(message));
-      return undefined;
+      ui.errorDialogs.push({ message: String(message), buttons });
+      return ui.errorAnswer ? ui.errorAnswer(buttons) : undefined;
     },
     showTextDocument: async (uri) => {
       ui.textDocuments.push({ type: "file", path: uri.fsPath });
     },
-    withProgress: async (_options, fn) => fn({ report() {} }),
+    withProgress: async (options, fn) => {
+      ui.progress.push(options);
+      return fn({ report() {} });
+    },
   },
   ProgressLocation: { Notification: 15 },
   commands: {
@@ -157,6 +175,7 @@ function renderTab(data, repo, tab) {
   }
   const nodes = {};
   const listeners = {};
+  const posted = [];
   const document = {
     getElementById: (id) => (nodes[id] = nodes[id] || new Node(id)),
     createElement: (tag) => new Node(tag),
@@ -168,11 +187,17 @@ function renderTab(data, repo, tab) {
     "utf8"
   );
   new Function("document", "window", "acquireVsCodeApi", code)(document, window, () => ({
-    postMessage() {},
+    postMessage(message) {
+      posted.push(message);
+    },
   }));
   listeners.message({ data: { type: "data", data, repo } });
   nodes.tabs.listeners.click({ target: { closest: () => ({ dataset: { tab } }) } });
-  return nodes.content.all();
+  const result = nodes.content.all();
+  result.nodes = nodes;
+  result.listeners = listeners;
+  result.posted = posted;
+  return result;
 }
 
 async function testMcpImport() {
@@ -1170,6 +1195,833 @@ with open(lock_path, "w", encoding="utf-8") as handle:
   }
 }
 
+async function testSelfUpdate() {
+  const config = path.join(home, ".config", "opencode");
+  const repoFile = path.join(config, "open-codev.repo");
+  const keep = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined);
+  const restoreFile = (file, text) => {
+    if (text === undefined) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, text);
+  };
+  const saved = {
+    repo: keep(repoFile),
+    outputAppend: provider.output.appendLine,
+    view: provider.view,
+    post: provider.post,
+    answer: ui.answer,
+    errorAnswer: ui.errorAnswer,
+    errorDialogs: ui.errorDialogs,
+    errors: ui.errors,
+    progress: ui.progress,
+    outputShown: ui.outputShown,
+    information: ui.information,
+  };
+  const fakeRepo = path.join(home, "self-update-repo");
+  const callsFile = path.join(home, "self-update-calls.jsonl");
+  const resultDir = path.join(home, "self-update-results");
+  const logged = [];
+  provider.output.appendLine = (text) => logged.push(String(text));
+
+  const writeResult = (mode, spec) =>
+    fs.writeFileSync(path.join(resultDir, `${mode}.json`), JSON.stringify(spec));
+  const calls = () => {
+    if (!fs.existsSync(callsFile)) return [];
+    return fs
+      .readFileSync(callsFile, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map(JSON.parse);
+  };
+  const clearCalls = () => fs.rmSync(callsFile, { force: true });
+
+  const posted = [];
+  provider.post = (message) => posted.push(message);
+  let webviewHandler;
+  const view = {
+    webview: {
+      options: {},
+      html: "",
+      cspSource: "vscode-webview://test",
+      asWebviewUri: () => ({ toString: () => "vscode-webview://test/x" }),
+      onDidReceiveMessage: (handler) => {
+        webviewHandler = handler;
+        return { dispose() {} };
+      },
+      postMessage: async (message) => {
+        posted.push(message);
+      },
+    },
+  };
+  const send = (message) => webviewHandler(message);
+
+  try {
+    fs.rmSync(fakeRepo, { recursive: true, force: true });
+    fs.rmSync(resultDir, { recursive: true, force: true });
+    fs.mkdirSync(path.join(fakeRepo, "languages"), { recursive: true });
+    fs.mkdirSync(path.join(fakeRepo, "scripts"), { recursive: true });
+    fs.mkdirSync(resultDir, { recursive: true });
+    fs.writeFileSync(path.join(fakeRepo, "scripts", "apply_lang.py"), "");
+    fs.writeFileSync(
+      path.join(fakeRepo, "scripts", "update.py"),
+      `#!/usr/bin/env python3
+import json, os, sys, time
+with open(${JSON.stringify(callsFile)}, "a", encoding="utf-8") as handle:
+    handle.write(json.dumps(sys.argv[1:]) + "\\n")
+hold = os.path.join(${JSON.stringify(resultDir)}, "hold")
+while os.path.exists(hold):
+    time.sleep(0.02)
+mode = "check" if "--check" in sys.argv else "update"
+path = os.path.join(${JSON.stringify(resultDir)}, mode + ".json")
+if os.path.exists(path):
+    with open(path, encoding="utf-8") as handle:
+        spec = json.load(handle)
+else:
+    spec = {"code": 0, "stdout": "", "stderr": ""}
+if spec.get("kill"):
+    os.kill(os.getpid(), 9)
+sys.stdout.write(spec.get("stdout", ""))
+sys.stderr.write(spec.get("stderr", ""))
+sys.exit(spec.get("code", 0))
+`
+    );
+    fs.writeFileSync(repoFile, fakeRepo + "\n");
+    clearCalls();
+
+    provider.resolveWebviewView(view);
+
+    // Opening the Shop, ready and refresh never run update.py or git.
+    await send({ type: "ready" });
+    await send({ type: "refresh" });
+    await provider.postData();
+    assert.deepStrictEqual(calls(), [], "no update.py call on open/refresh");
+
+    // Header markup: the button next to refresh with an accessible name.
+    const html = provider.html(view.webview);
+    assert.match(html, /id="update-self"[^>]*aria-label="Update open-coDEV"[^>]*>Update open-coDEV</);
+    assert.ok(
+      html.indexOf('id="update-self"') < html.indexOf('id="refresh"'),
+      "update button next to refresh"
+    );
+
+    const dataMessage = posted.filter((message) => message.type === "data").pop();
+    assert.ok(dataMessage, "postData delivered data");
+    const nodes = renderTab(dataMessage.data, fakeRepo, "languages");
+    const updateNode = nodes.nodes["update-self"];
+    assert.ok(updateNode, "update button rendered");
+    assert.strictEqual(Boolean(updateNode.disabled), false, "button enabled when idle");
+    assert.ok(
+      nodes.posted.every((message) => message.type === "ready"),
+      "opening the Shop sends only ready, never updateSelf"
+    );
+
+    // Clicking disables the button and posts updateSelf; a second click does nothing.
+    nodes.posted.length = 0;
+    updateNode.listeners.click();
+    assert.strictEqual(updateNode.disabled, true, "button disabled while running");
+    assert.deepStrictEqual(
+      nodes.posted.filter((message) => message.type === "updateSelf"),
+      [{ type: "updateSelf" }]
+    );
+    updateNode.listeners.click();
+    assert.strictEqual(
+      nodes.posted.filter((message) => message.type === "updateSelf").length,
+      1,
+      "second click posts nothing"
+    );
+    // Messages from other actions do not re-enable the self-update button.
+    for (const message of [
+      { type: "notice", kind: "info", message: "other" },
+      { type: "actionError", message: "other failed" },
+      { type: "actionCancelled" },
+    ]) {
+      nodes.listeners.message({ data: message });
+      assert.strictEqual(
+        Boolean(updateNode.disabled),
+        true,
+        `button stays disabled after other ${message.type}`
+      );
+    }
+    // Only a self-update terminal message re-enables it; notices use message.kind.
+    nodes.listeners.message({
+      data: { type: "notice", kind: "info", message: "done", self: true },
+    });
+    assert.strictEqual(Boolean(updateNode.disabled), false, "button re-enabled by self notice");
+    assert.ok(
+      nodes.nodes.content.all().some((node) => node.className === "notice info"),
+      "info notice rendered"
+    );
+    nodes.listeners.message({ data: { type: "notice", kind: "error", message: "bad" } });
+    assert.ok(
+      nodes.nodes.content.all().some((node) => node.className === "notice error"),
+      "error notice rendered with kind"
+    );
+    // selfUpdateBusy disables the button for a retry; self actionCancelled ends it.
+    updateNode.listeners.click();
+    nodes.listeners.message({ data: { type: "selfUpdateBusy", busy: true } });
+    assert.strictEqual(Boolean(updateNode.disabled), true, "retry disables the button");
+    nodes.listeners.message({ data: { type: "actionCancelled", self: true } });
+    assert.strictEqual(Boolean(updateNode.disabled), false, "self cancel re-enables button");
+    nodes.posted.length = 0;
+
+    // Up to date: notice, nothing else runs.
+    writeResult("check", {
+      code: 0,
+      stdout: "repo: x\nbranch: main -> origin/main\nbehind: 0, ahead: 0\nup to date\n",
+      stderr: "",
+    });
+    clearCalls();
+    posted.length = 0;
+    ui.progress = [];
+    ui.dialogs.length = 0;
+    await send({ type: "updateSelf" });
+    let runCalls = calls();
+    assert.strictEqual(runCalls.length, 1, "only --check ran");
+    assert.deepStrictEqual(runCalls[0], ["--repo", fakeRepo, "--check"]);
+    assert.ok(!runCalls[0].includes("--force"));
+    assert.strictEqual(ui.progress.length, 0, "no install when up to date");
+    const upToDate = posted.filter((message) => message.type === "notice").pop();
+    assert.ok(upToDate && /up to date/i.test(upToDate.message), "up to date notice");
+    assert.strictEqual(upToDate.kind, "info");
+    assert.strictEqual(upToDate.self, true);
+
+    // Dirty tree from --check (exit 0 or 1): no confirmation, nothing runs.
+    for (const code of [0, 1]) {
+      writeResult("check", {
+        code,
+        stdout:
+          "working tree: dirty\nrepo: x\nbranch: main -> origin/main\n" +
+          (code ? "behind: 1, ahead: 0\nupdate available\n  * change\n" : "behind: 0, ahead: 0\nup to date\n"),
+        stderr: "",
+      });
+      clearCalls();
+      posted.length = 0;
+      ui.progress = [];
+      ui.dialogs.length = 0;
+      ui.answer = () => "Update";
+      await send({ type: "updateSelf" });
+      assert.strictEqual(calls().length, 1, `only --check ran with dirty tree exit ${code}`);
+      assert.strictEqual(ui.progress.length, 0, "no install with local changes");
+      assert.strictEqual(ui.dialogs.length, 0, `no confirmation with dirty tree exit ${code}`);
+      const dirtyNotice = posted.filter((message) => message.type === "notice").pop();
+      assert.strictEqual(dirtyNotice.kind, "error");
+      assert.strictEqual(dirtyNotice.self, true);
+      assert.strictEqual(
+        dirtyNotice.message,
+        "Local changes in tracked files: commit or stash them before updating open-coDEV."
+      );
+      assert.ok(!/--force/.test(dirtyNotice.message), "dirty notice never mentions --force");
+      assert.ok(!/up to date/i.test(dirtyNotice.message), "dirty notice contains no up-to-date wording");
+    }
+
+    // Three new commits: confirmation shows the count and titles; cancel runs nothing.
+    writeResult("check", {
+      code: 1,
+      stdout:
+        "repo: x\nbranch: main -> origin/main\nbehind: 3, ahead: 0\nupdate available\n  * third change\n  * second change\n  * first change\n",
+      stderr: "",
+    });
+    clearCalls();
+    posted.length = 0;
+    ui.progress = [];
+    ui.dialogs.length = 0;
+    ui.answer = () => undefined;
+    await send({ type: "updateSelf" });
+    assert.strictEqual(calls().length, 1, "cancel does not run update");
+    assert.strictEqual(ui.progress.length, 0);
+    assert.strictEqual(ui.dialogs.length, 1, "confirmation shown");
+    const confirm = ui.dialogs[0];
+    assert.strictEqual(confirm.buttons[0], "Update");
+    assert.match(confirm.detail, /3 new commit/);
+    for (const title of ["third change", "second change", "first change"]) {
+      assert.ok(confirm.detail.includes(title), `detail shows ${title}`);
+    }
+    assert.ok(
+      confirm.detail.indexOf("third change") < confirm.detail.indexOf("second change") &&
+        confirm.detail.indexOf("second change") < confirm.detail.indexOf("first change"),
+      "titles are newest first"
+    );
+    assert.ok(
+      posted.some((message) => message.type === "actionCancelled" && message.self === true),
+      "cancel posts self actionCancelled"
+    );
+
+    // Confirm: runs --non-interactive with progress, then asks to close/reopen.
+    writeResult("check", {
+      code: 1,
+      stdout: "repo: x\nbehind: 1, ahead: 0\nupdate available\n  * only change\n",
+      stderr: "",
+    });
+    writeResult("update", { code: 0, stdout: "installed\n", stderr: "" });
+    clearCalls();
+    posted.length = 0;
+    ui.progress = [];
+    ui.dialogs.length = 0;
+    ui.information = [];
+    const openedBefore = ui.opened.length;
+    ui.answer = (buttons) => (buttons.includes("Update") ? "Update" : undefined);
+    await send({ type: "updateSelf" });
+    runCalls = calls();
+    assert.strictEqual(runCalls.length, 2, "check then update");
+    assert.deepStrictEqual(runCalls[1], ["--repo", fakeRepo, "--non-interactive"]);
+    assert.ok(
+      runCalls.every((args) => !args.includes("--force")),
+      "never passes --force"
+    );
+    assert.strictEqual(ui.progress.length, 1, "progress notification shown");
+    assert.strictEqual(ui.progress[0].location, vscode.ProgressLocation.Notification);
+    assert.strictEqual(ui.progress[0].cancellable, false);
+    assert.strictEqual(ui.opened.length, openedBefore, "nothing opened or reloaded");
+    const success = posted.filter((message) => message.type === "notice").pop();
+    assert.strictEqual(
+      success.message,
+      "open-coDEV updated. Close and reopen all editor windows: reloading is not enough."
+    );
+    assert.strictEqual(success.self, true);
+    assert.strictEqual(ui.information.length, 1, "editor notification shown");
+    assert.strictEqual((ui.information[0] || {}).message, success.message);
+    assert.ok(logged.some((line) => line.includes("installed")), "output logged");
+
+    // Failure on --check with both streams: both logged, last error: line wins.
+    writeResult("check", {
+      code: 2,
+      stdout: "check stdout line\nerror: first error\n",
+      stderr: "warning: skip me\nerror: git fetch failed: no network\n",
+    });
+    clearCalls();
+    posted.length = 0;
+    ui.errorDialogs.length = 0;
+    ui.outputShown.length = 0;
+    logged.length = 0;
+    ui.errorAnswer = () => "Show output";
+    await send({ type: "updateSelf" });
+    await new Promise((resolve) => setImmediate(resolve));
+    let failNotice = posted.filter((message) => message.type === "notice").pop();
+    assert.strictEqual(failNotice.kind, "error");
+    assert.strictEqual(failNotice.self, true);
+    assert.strictEqual(failNotice.message, "error: git fetch failed: no network");
+    assert.strictEqual(ui.errorDialogs.length, 1);
+    assert.strictEqual(ui.errorDialogs[0].message, "error: git fetch failed: no network");
+    assert.deepStrictEqual(ui.errorDialogs[0].buttons, ["Retry", "Show output"]);
+    assert.strictEqual(ui.outputShown.length, 1, "Show output opens the channel");
+    assert.strictEqual(calls().length, 1, "no update after failed check");
+    const checkLogged = logged.join("\n");
+    assert.ok(checkLogged.includes("check stdout line"), "check stdout kept in output");
+    assert.ok(checkLogged.includes("first error"), "all stdout kept in output");
+    assert.ok(checkLogged.includes("warning: skip me"), "check stderr kept in output");
+    assert.ok(checkLogged.includes("git fetch failed"), "full stderr kept in output");
+
+    // Failure with only a warning: update failed (exit N), never the warning.
+    writeResult("check", {
+      code: 2,
+      stdout: "stdout only\n",
+      stderr: "warning: something to ignore\n",
+    });
+    clearCalls();
+    posted.length = 0;
+    ui.errorDialogs.length = 0;
+    logged.length = 0;
+    ui.errorAnswer = () => undefined;
+    await send({ type: "updateSelf" });
+    await new Promise((resolve) => setImmediate(resolve));
+    failNotice = posted.filter((message) => message.type === "notice").pop();
+    assert.strictEqual(failNotice.kind, "error");
+    assert.strictEqual(failNotice.self, true);
+    assert.strictEqual(failNotice.message, "update failed (exit 2)");
+    assert.ok(!/warning/i.test(failNotice.message), "warning is never the reason");
+    assert.strictEqual(ui.errorDialogs[0].message, "update failed (exit 2)");
+    assert.ok(logged.join("\n").includes("warning: something to ignore"));
+
+    // Exit 1 without the "update available" line is a failure, never a modal.
+    writeResult("check", {
+      code: 1,
+      stdout: "behind: 0, ahead: 0\nnot the expected line\n",
+      stderr: "",
+    });
+    clearCalls();
+    posted.length = 0;
+    ui.dialogs.length = 0;
+    ui.errorDialogs.length = 0;
+    ui.progress = [];
+    await send({ type: "updateSelf" });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(ui.dialogs.length, 0, "no confirmation for exit 1 without update available");
+    assert.strictEqual(ui.progress.length, 0, "nothing installs");
+    assert.strictEqual(calls().length, 1, "only --check ran");
+    failNotice = posted.filter((message) => message.type === "notice").pop();
+    assert.strictEqual(failNotice.kind, "error");
+    assert.strictEqual(failNotice.message, "update failed (exit 1)");
+    assert.strictEqual(ui.errorDialogs.length, 1);
+    assert.strictEqual((ui.errorDialogs[0] || {}).message, "update failed (exit 1)");
+
+    // Failure during the update: both streams logged, last error: line, Retry + Show output.
+    writeResult("check", {
+      code: 1,
+      stdout: "behind: 1, ahead: 0\nupdate available\n  * change\n",
+      stderr: "",
+    });
+    writeResult("update", {
+      code: 2,
+      stdout: "install prints steps\nwarning: on stdout\n",
+      stderr: "warning: stderr warning\nerror: install step failed\nlast warning line\n",
+    });
+    clearCalls();
+    posted.length = 0;
+    ui.progress = [];
+    ui.dialogs.length = 0;
+    ui.errorDialogs.length = 0;
+    ui.outputShown.length = 0;
+    logged.length = 0;
+    ui.answer = () => "Update";
+    ui.errorAnswer = () => undefined;
+    await send({ type: "updateSelf" });
+    await new Promise((resolve) => setImmediate(resolve));
+    failNotice = posted.filter((message) => message.type === "notice").pop();
+    assert.strictEqual(failNotice.kind, "error");
+    assert.strictEqual(failNotice.self, true);
+    assert.strictEqual(failNotice.message, "error: install step failed");
+    assert.strictEqual(ui.errorDialogs[0].message, "error: install step failed");
+    assert.deepStrictEqual(ui.errorDialogs[0].buttons, ["Retry", "Show output"]);
+    assert.ok(
+      calls().every((args) => !args.includes("--force")),
+      "local changes are never discarded"
+    );
+    const failLogged = logged.join("\n");
+    assert.ok(failLogged.includes("install prints steps"), "update stdout kept");
+    assert.ok(failLogged.includes("warning: on stdout"), "full stdout kept");
+    assert.ok(failLogged.includes("warning: stderr warning"), "full stderr kept");
+    assert.ok(failLogged.includes("install step failed"), "update error line kept");
+
+    // Update failure with only a warning: never shown as the reason.
+    writeResult("update", {
+      code: 2,
+      stdout: "update stdout\n",
+      stderr: "warning: just a warning\n",
+    });
+    clearCalls();
+    posted.length = 0;
+    ui.progress = [];
+    ui.dialogs.length = 0;
+    ui.errorDialogs.length = 0;
+    logged.length = 0;
+    await send({ type: "updateSelf" });
+    await new Promise((resolve) => setImmediate(resolve));
+    failNotice = posted.filter((message) => message.type === "notice").pop();
+    assert.strictEqual(failNotice.message, "update failed (exit 2)");
+    assert.ok(!/warning/i.test(failNotice.message));
+    assert.ok(logged.join("\n").includes("warning: just a warning"));
+
+    // A crash without an exit code (spawn/signal error) is a failure too.
+    fs.writeFileSync(
+      path.join(resultDir, "update.json"),
+      JSON.stringify({ code: 2, stdout: "", stderr: "", kill: true })
+    );
+    clearCalls();
+    posted.length = 0;
+    ui.errorDialogs.length = 0;
+    ui.answer = () => "Update";
+    await send({ type: "updateSelf" });
+    await new Promise((resolve) => setImmediate(resolve));
+    failNotice = posted.filter((message) => message.type === "notice").pop();
+    assert.ok(failNotice && failNotice.kind === "error", "spawn failure shown as error");
+    assert.strictEqual(failNotice.message, "update failed (exit -1)");
+    assert.strictEqual(ui.errorDialogs.length, 1, "spawn failure dialog shown");
+    assert.deepStrictEqual(ui.errorDialogs[0].buttons, ["Retry", "Show output"]);
+
+    // Retry after a failed check: checks again and asks, never installs directly.
+    writeResult("check", { code: 2, stdout: "", stderr: "error: git fetch failed: no network\n" });
+    writeResult("update", { code: 0, stdout: "installed\n", stderr: "" });
+    clearCalls();
+    posted.length = 0;
+    ui.dialogs.length = 0;
+    ui.errorDialogs.length = 0;
+    ui.errorAnswer = () => {
+      writeResult("check", {
+        code: 1,
+        stdout: "behind: 1, ahead: 0\nupdate available\n  * never confirmed\n",
+        stderr: "",
+      });
+      return "Retry";
+    };
+    ui.answer = () => undefined;
+    await send({ type: "updateSelf" });
+    const checkRetryDeadline = Date.now() + 5000;
+    while (
+      !posted.some((message) => message.type === "actionCancelled") &&
+      Date.now() < checkRetryDeadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.strictEqual(ui.dialogs.length, 1, "Retry after a failed check asks for confirmation");
+    assert.strictEqual(calls().length, 2, "two checks, no install");
+    assert.ok(!JSON.stringify(calls()).includes("--non-interactive"), "no install");
+
+    // Retry reruns only --non-interactive, shows progress, then succeeds.
+    writeResult("check", {
+      code: 1,
+      stdout: "behind: 1, ahead: 0\nupdate available\n  * change\n",
+      stderr: "",
+    });
+    writeResult("update", {
+      code: 2,
+      stdout: "retry first stdout\n",
+      stderr: "error: first failure\n",
+    });
+    clearCalls();
+    posted.length = 0;
+    ui.progress = [];
+    ui.dialogs.length = 0;
+    ui.errorDialogs.length = 0;
+    ui.information = [];
+    logged.length = 0;
+    ui.answer = () => "Update";
+    ui.errorAnswer = () => {
+      writeResult("update", { code: 0, stdout: "retry succeeded\n", stderr: "" });
+      return "Retry";
+    };
+    await send({ type: "updateSelf" });
+    assert.deepStrictEqual(ui.errorDialogs[0].buttons, ["Retry", "Show output"]);
+    const retryDeadline = Date.now() + 5000;
+    while (
+      (calls().length < 3 ||
+        !posted.some((message) => message.type === "notice" && /updated/.test(message.message))) &&
+      Date.now() < retryDeadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const retryCalls = calls();
+    assert.strictEqual(retryCalls.length, 3, "check, first update, retry update");
+    assert.deepStrictEqual(retryCalls[0], ["--repo", fakeRepo, "--check"]);
+    assert.deepStrictEqual(retryCalls[1], ["--repo", fakeRepo, "--non-interactive"]);
+    assert.deepStrictEqual(retryCalls[2], ["--repo", fakeRepo, "--non-interactive"]);
+    assert.ok(
+      retryCalls.every((args) => !args.includes("--force")),
+      "retry never passes --force"
+    );
+    assert.strictEqual(ui.dialogs.length, 1, "retry asks no confirmation");
+    assert.strictEqual(ui.progress.length, 2, "progress for update and retry");
+    assert.ok(
+      ui.progress.every(
+        (options) =>
+          options.location === vscode.ProgressLocation.Notification &&
+          options.cancellable === false
+      ),
+      "progress notification on retry"
+    );
+    assert.ok(
+      posted.some((message) => message.type === "selfUpdateBusy" && message.busy === true),
+      "retry tells the webview the update is busy"
+    );
+    const retryNotice = posted.filter((message) => message.type === "notice").pop();
+    assert.strictEqual(
+      retryNotice.message,
+      "open-coDEV updated. Close and reopen all editor windows: reloading is not enough."
+    );
+    assert.strictEqual(retryNotice.self, true);
+    assert.ok(
+      ui.information.some(
+        (item) =>
+          item.message ===
+          "open-coDEV updated. Close and reopen all editor windows: reloading is not enough."
+      ),
+      "editor notification on retry success"
+    );
+    assert.ok(logged.join("\n").includes("retry first stdout"));
+    assert.ok(logged.join("\n").includes("retry succeeded"));
+
+    // Repeated failure offers Retry and Show output again.
+    writeResult("update", {
+      code: 2,
+      stdout: "",
+      stderr: "error: first failure again\n",
+    });
+    clearCalls();
+    posted.length = 0;
+    ui.progress = [];
+    ui.dialogs.length = 0;
+    ui.errorDialogs.length = 0;
+    ui.information = [];
+    ui.answer = () => "Update";
+    let retryAnswers = 0;
+    ui.errorAnswer = () => {
+      retryAnswers += 1;
+      if (retryAnswers === 1) {
+        writeResult("update", { code: 2, stdout: "", stderr: "error: second failure\n" });
+        return "Retry";
+      }
+      return undefined;
+    };
+    await send({ type: "updateSelf" });
+    assert.deepStrictEqual(ui.errorDialogs[0].buttons, ["Retry", "Show output"]);
+    const repeatDeadline = Date.now() + 5000;
+    while (
+      (calls().length < 3 || ui.errorDialogs.length < 2) &&
+      Date.now() < repeatDeadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.strictEqual(calls().length, 3, "check and two update attempts");
+    assert.ok(calls().every((args) => !args.includes("--force")));
+    assert.strictEqual(ui.errorDialogs.length, 2, "another Retry offer on repeated failure");
+    assert.strictEqual((ui.errorDialogs[1] || {}).message, "error: second failure");
+    assert.deepStrictEqual((ui.errorDialogs[1] || {}).buttons, ["Retry", "Show output"]);
+    assert.strictEqual(ui.dialogs.length, 1, "still only one confirmation");
+    ui.errorAnswer = () => undefined;
+
+    // Missing repository: an error notice and no update.py call.
+    restoreFile(repoFile, undefined);
+    clearCalls();
+    posted.length = 0;
+    ui.errors = [];
+    await send({ type: "updateSelf" });
+    assert.deepStrictEqual(calls(), [], "no script without a repository");
+    const missingRepo = posted.filter((message) => message.type === "actionError").pop();
+    assert.ok(missingRepo && /repository not found/.test(missingRepo.message));
+    assert.strictEqual(missingRepo.self, true);
+    fs.writeFileSync(repoFile, fakeRepo + "\n");
+
+    // Concurrent press: the extension guard ignores a second call while busy.
+    writeResult("check", {
+      code: 0,
+      stdout: "behind: 0, ahead: 0\nup to date\n",
+      stderr: "",
+    });
+    clearCalls();
+    posted.length = 0;
+    ui.answer = () => undefined;
+    fs.writeFileSync(path.join(resultDir, "hold"), "");
+    const first = provider.updateSelf();
+    const deadline = Date.now() + 5000;
+    while (calls().length < 1 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(calls().length >= 1, "first call started");
+    await provider.updateSelf();
+    assert.strictEqual(calls().length, 1, "second call did not spawn another process");
+    fs.rmSync(path.join(resultDir, "hold"), { force: true });
+    await first;
+    assert.strictEqual(calls().length, 1);
+  } finally {
+    fs.rmSync(path.join(resultDir, "hold"), { force: true });
+    provider.output.appendLine = saved.outputAppend;
+    provider.view = saved.view;
+    provider.post = saved.post;
+    ui.answer = saved.answer;
+    ui.errorAnswer = saved.errorAnswer;
+    ui.errorDialogs = saved.errorDialogs;
+    ui.errors = saved.errors;
+    ui.progress = saved.progress;
+    ui.outputShown = saved.outputShown;
+    ui.information = saved.information;
+    restoreFile(repoFile, saved.repo);
+    fs.rmSync(fakeRepo, { recursive: true, force: true });
+    fs.rmSync(resultDir, { recursive: true, force: true });
+    fs.rmSync(callsFile, { force: true });
+  }
+}
+
+async function testSelfUpdateReal() {
+  const config = path.join(home, ".config", "opencode");
+  const repoFile = path.join(config, "open-codev.repo");
+  const commitFile = path.join(config, "install.commit");
+  const keep = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined);
+  const restoreFile = (file, text) => {
+    if (text === undefined) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, text);
+  };
+  const saved = {
+    repo: keep(repoFile),
+    commit: keep(commitFile),
+    outputAppend: provider.output.appendLine,
+    view: provider.view,
+    post: provider.post,
+    answer: ui.answer,
+    errorAnswer: ui.errorAnswer,
+    dialogs: ui.dialogs,
+    errorDialogs: ui.errorDialogs,
+    errors: ui.errors,
+    progress: ui.progress,
+    information: ui.information,
+    outputShown: ui.outputShown,
+  };
+  const base = path.join(home, "real-update");
+  const logged = [];
+  provider.output.appendLine = (text) => logged.push(String(text));
+  const posted = [];
+  provider.post = (message) => posted.push(message);
+  let webviewHandler;
+  const view = {
+    webview: {
+      options: {},
+      html: "",
+      cspSource: "vscode-webview://test",
+      asWebviewUri: () => ({ toString: () => "vscode-webview://test/x" }),
+      onDidReceiveMessage: (handler) => {
+        webviewHandler = handler;
+        return { dispose() {} };
+      },
+      postMessage: async (message) => {
+        posted.push(message);
+      },
+    },
+  };
+  const send = (message) => webviewHandler(message);
+  const git = (cwd, ...args) =>
+    execFileSync("git", ["-C", cwd, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+
+  try {
+    fs.rmSync(base, { recursive: true, force: true });
+    fs.mkdirSync(base, { recursive: true });
+    const remote = path.join(base, "remote.git");
+    const work = path.join(base, "work");
+    const up = path.join(base, "up");
+    const marker = path.join(base, "install-marker.txt");
+    const argsFile = path.join(base, "install-args.txt");
+    execFileSync("git", ["init", "--bare", "-b", "main", remote], { stdio: "ignore" });
+    execFileSync("git", ["clone", remote, work], { stdio: "ignore" });
+    git(work, "config", "user.email", "test@example.com");
+    git(work, "config", "user.name", "Test");
+    fs.mkdirSync(path.join(work, "languages"), { recursive: true });
+    fs.mkdirSync(path.join(work, "scripts"), { recursive: true });
+    fs.writeFileSync(path.join(work, "languages", "keep.txt"), "keep\n");
+    fs.writeFileSync(path.join(work, "scripts", "apply_lang.py"), "");
+    fs.copyFileSync(
+      path.join(root, "scripts", "update.py"),
+      path.join(work, "scripts", "update.py")
+    );
+    fs.writeFileSync(
+      path.join(work, "install.sh"),
+      `#!/usr/bin/env bash
+printf '%s\\n' "$*" > ${JSON.stringify(argsFile)}
+printf 'installed\\n' >> ${JSON.stringify(marker)}
+echo "install output"
+`,
+      { mode: 0o755 }
+    );
+    git(work, "add", ".");
+    git(work, "commit", "-m", "initial");
+    git(work, "push", "-u", "origin", "main");
+    execFileSync("git", ["clone", remote, up], { stdio: "ignore" });
+    git(up, "config", "user.email", "test@example.com");
+    git(up, "config", "user.name", "Test");
+    fs.writeFileSync(path.join(up, "next.txt"), "next\n");
+    git(up, "add", "next.txt");
+    git(up, "commit", "-m", "next change");
+    git(up, "push");
+    fs.writeFileSync(repoFile, work + "\n");
+    provider.resolveWebviewView(view);
+
+    // Tracked dirty: real --check refuses, no confirmation, no pull or install.
+    fs.appendFileSync(path.join(work, "languages", "keep.txt"), "dirty\n");
+    const headBefore = git(work, "rev-parse", "HEAD");
+    posted.length = 0;
+    ui.dialogs.length = 0;
+    ui.progress.length = 0;
+    ui.errorDialogs.length = 0;
+    ui.outputShown.length = 0;
+    ui.information.length = 0;
+    ui.answer = () => undefined;
+    await send({ type: "updateSelf" });
+    assert.strictEqual(ui.dialogs.length, 0, "no confirmation for a dirty tracked tree");
+    assert.strictEqual(fs.existsSync(marker), false, "dirty tree installs nothing");
+    assert.strictEqual(git(work, "rev-parse", "HEAD"), headBefore, "dirty tree pulls nothing");
+    const dirtyNotice = posted.filter((message) => message.type === "notice").pop();
+    assert.ok(dirtyNotice, "dirty notice posted");
+    assert.strictEqual((dirtyNotice || {}).kind, "error");
+    assert.strictEqual((dirtyNotice || {}).self, true);
+    assert.strictEqual(
+      (dirtyNotice || {}).message,
+      "Local changes in tracked files: commit or stash them before updating open-coDEV."
+    );
+    assert.ok(!/--force/.test((dirtyNotice || {}).message || ""));
+    git(work, "checkout", "--", "languages/keep.txt");
+
+    // Clean repository with a new commit: confirmation, pull, install, notices.
+    posted.length = 0;
+    ui.dialogs.length = 0;
+    ui.progress.length = 0;
+    ui.information.length = 0;
+    ui.errorDialogs.length = 0;
+    logged.length = 0;
+    ui.answer = (buttons) => (buttons.includes("Update") ? "Update" : undefined);
+    await send({ type: "updateSelf" });
+    assert.strictEqual(ui.dialogs.length, 1, "confirmation shown");
+    assert.match(ui.dialogs[0].detail, /1 new commit/);
+    assert.ok(ui.dialogs[0].detail.includes("next change"), "title shown in confirmation");
+    assert.strictEqual(ui.progress.length, 1, "progress shown");
+    assert.strictEqual(ui.errorDialogs.length, 0, "no failure dialog");
+    assert.strictEqual(
+      git(work, "rev-parse", "HEAD"),
+      git(up, "rev-parse", "HEAD"),
+      "pull fast-forwarded the repository"
+    );
+    assert.ok(fs.existsSync(path.join(work, "next.txt")), "new file pulled");
+    assert.ok(fs.existsSync(marker), "install.sh ran");
+    assert.ok(fs.readFileSync(marker, "utf8").includes("installed"));
+    const installArgs = fs.readFileSync(argsFile, "utf8");
+    assert.ok(installArgs.includes("--non-interactive"), "install gets --non-interactive");
+    assert.ok(!installArgs.includes("--force"), "install never gets --force");
+    const success = posted.filter((message) => message.type === "notice").pop();
+    assert.strictEqual(
+      success.message,
+      "open-coDEV updated. Close and reopen all editor windows: reloading is not enough."
+    );
+    assert.strictEqual(success.self, true);
+    assert.strictEqual(ui.information.length, 1, "editor notification shown");
+    assert.strictEqual((ui.information[0] || {}).message, success.message);
+
+    // The install fails after the pull and the dialog is closed: the next click
+    // offers the same version again instead of saying "up to date".
+    const failFile = path.join(base, "fail");
+    fs.writeFileSync(commitFile, git(work, "rev-parse", "HEAD") + "\n");
+    fs.writeFileSync(
+      path.join(up, "install.sh"),
+      `#!/usr/bin/env bash
+if [[ -e ${JSON.stringify(failFile)} ]]; then echo "error: broken" >&2; exit 1; fi
+git rev-parse HEAD > ${JSON.stringify(commitFile)}
+`
+    );
+    git(up, "commit", "-am", "broken install");
+    git(up, "push");
+    fs.writeFileSync(failFile, "");
+    ui.errorAnswer = () => undefined;
+    await send({ type: "updateSelf" });
+    assert.strictEqual(git(work, "rev-parse", "HEAD"), git(up, "rev-parse", "HEAD"));
+    fs.rmSync(failFile);
+    posted.length = 0;
+    ui.dialogs.length = 0;
+    await send({ type: "updateSelf" });
+    assert.strictEqual(ui.dialogs.length, 1, "a failed install is offered again");
+    assert.match(ui.dialogs[0].detail, /not installed yet/);
+    assert.strictEqual(
+      fs.readFileSync(commitFile, "utf8").trim(),
+      git(up, "rev-parse", "HEAD"),
+      "the second click installs it"
+    );
+    ui.dialogs.length = 0;
+    await send({ type: "updateSelf" });
+    assert.strictEqual(ui.dialogs.length, 0, "then it is up to date");
+  } finally {
+    provider.output.appendLine = saved.outputAppend;
+    provider.view = saved.view;
+    provider.post = saved.post;
+    ui.answer = saved.answer;
+    ui.errorAnswer = saved.errorAnswer;
+    ui.dialogs = saved.dialogs;
+    ui.errorDialogs = saved.errorDialogs;
+    ui.errors = saved.errors;
+    ui.progress = saved.progress;
+    ui.information = saved.information;
+    ui.outputShown = saved.outputShown;
+    restoreFile(repoFile, saved.repo);
+    restoreFile(commitFile, saved.commit);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+
 function testShopPackage() {
   const packageFile = path.join(root, "local-extension/open-codev-shop/package.json");
   const pkg = JSON.parse(fs.readFileSync(packageFile, "utf8"));
@@ -1568,6 +2420,8 @@ async function main() {
   await testMechanusModels();
   await testImports();
   await testSkillUpdate();
+  await testSelfUpdate();
+  await testSelfUpdateReal();
   testShopPackage();
   await testOpenPath();
 

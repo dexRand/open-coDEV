@@ -18,6 +18,7 @@ export PYTHONDONTWRITEBYTECODE=1
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EDITOR_CLI="${EDITOR_CLI:-}"
+EDITOR_CHOICE="$EDITOR_CLI"   # what the user asked for, before auto-detection
 INSTALL_ARGS=("$@")
 
 # ---------- arguments ----------
@@ -652,6 +653,8 @@ PY
   fi
   uninstall_remove_file "$OPENCODE_DIR/mcp-managed.json"
   uninstall_remove_file "$OPENCODE_DIR/open-codev.repo"
+  uninstall_remove_file "$OPENCODE_DIR/install.commit"
+  uninstall_remove_file "$OPENCODE_DIR/install.editor"
   local name
   for name in mcp-toggle.sh ocdeps open-codev-deps.py install_deps.py \
     ocsecrets open-codev-secrets.py ocdoctor open-codev-doctor.py \
@@ -1552,6 +1555,8 @@ if ((DRY_RUN == 0)); then
   : > "$OPENCODE_DIR/install.args.tmp"
   for arg in "${INSTALL_ARGS[@]}"; do
     [[ "$arg" == "--replace-secrets" ]] && continue
+    # Added by ocupdate for this run only: the user did not ask for it.
+    [[ "$arg" == "--non-interactive" && "${OPEN_CODEV_NONINTERACTIVE_ONCE:-}" == 1 ]] && continue
     printf '%s\n' "$arg" >> "$OPENCODE_DIR/install.args.tmp"
   done
   chmod 600 "$OPENCODE_DIR/install.args.tmp"
@@ -1566,6 +1571,18 @@ fi
 if ((DRY_RUN == 0)) && ((IN_WSL)) && [[ "$WSL_EDITOR_MODE" == linux && -e "$OPENCODE_DIR/wsl-editor.json" ]]; then
   rm -f "$OPENCODE_DIR/wsl-editor.json"
   info "    removed stale Windows editor state: $OPENCODE_DIR/wsl-editor.json"
+fi
+
+# What was installed, and for which editor: ocupdate and the Shop read them.
+# Last on purpose: if anything above fails, the update is offered again.
+if ((DRY_RUN == 0)); then
+  if [[ -n "$EDITOR_CHOICE" ]]; then
+    printf '%s\n' "$EDITOR_CHOICE" > "$OPENCODE_DIR/install.editor"
+  else
+    rm -f "$OPENCODE_DIR/install.editor"
+  fi
+  git -C "$SCRIPT_DIR" rev-parse HEAD > "$OPENCODE_DIR/install.commit" 2>/dev/null || \
+    rm -f "$OPENCODE_DIR/install.commit"
 fi
 
 # ---------- done ----------

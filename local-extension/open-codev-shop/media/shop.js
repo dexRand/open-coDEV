@@ -7,6 +7,7 @@ const state = {
   error: null,
   loading: true,
   busy: null,
+  updatingSelf: false,
   notice: null,
   repo: null,
 };
@@ -14,6 +15,7 @@ const state = {
 const content = document.getElementById('content');
 const search = document.getElementById('search');
 const refresh = document.getElementById('refresh');
+const updateSelf = document.getElementById('update-self');
 const tabs = document.getElementById('tabs');
 
 function itemsFor(tab) {
@@ -395,6 +397,9 @@ function importBar(tab) {
 }
 
 function render() {
+  if (updateSelf) {
+    updateSelf.disabled = state.updatingSelf;
+  }
   for (const tab of ['languages', 'mcp', 'skills']) {
     const count = document.querySelector(`[data-count="${tab}"]`);
     if (count) {
@@ -480,6 +485,16 @@ refresh.addEventListener('click', () => {
   vscode.postMessage({ type: 'refresh' });
 });
 
+updateSelf.addEventListener('click', () => {
+  if (state.updatingSelf) {
+    return;
+  }
+  state.updatingSelf = true;
+  state.notice = null;
+  render();
+  vscode.postMessage({ type: 'updateSelf' });
+});
+
 content.addEventListener('click', (event) => {
   const button = event.target.closest('[data-action]');
   if (!button || button.disabled) {
@@ -537,14 +552,26 @@ window.addEventListener('message', (event) => {
     render();
   } else if (message.type === 'actionError') {
     state.busy = null;
+    if (message.self === true) {
+      state.updatingSelf = false;
+    }
     state.notice = { kind: 'error', message: message.message || 'Action failed.' };
     render();
   } else if (message.type === 'actionCancelled') {
     state.busy = null;
+    if (message.self === true) {
+      state.updatingSelf = false;
+    }
     render();
   } else if (message.type === 'notice') {
     state.busy = null;
-    state.notice = { kind: 'info', message: message.message };
+    if (message.self === true) {
+      state.updatingSelf = false;
+    }
+    state.notice = { kind: message.kind || 'info', message: message.message };
+    render();
+  } else if (message.type === 'selfUpdateBusy') {
+    state.updatingSelf = Boolean(message.busy);
     render();
   }
 });
