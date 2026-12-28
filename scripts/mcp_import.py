@@ -53,7 +53,15 @@ SECRET_NAME_RE = re.compile(
 )
 SECRET_VALUE_RE = re.compile(
     r"^(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[a-z]-|AKIA|AIza|eyJ|hf_|npm_|pypi-|lin_api_)"
-    r"|^[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@",
+    r"|^ASIA[A-Z0-9]{16}(?![A-Z0-9])"
+    r"|^dapi[0-9a-fA-F]{32}(?![0-9a-fA-F])"
+    r"|^(?:gsk_|tvly-|dop_v1_|SG\.|ya29\.|ATATT3|ntn_|shpat_|figd_|glsa_|AGE-SECRET-KEY-1)"
+    r"[A-Za-z0-9._+/=-]{8,}"
+    r"|^xai-[A-Za-z0-9._+/=-]{20,}"
+    r"|^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
+    r"|^[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@"
+    r"|^[A-Za-z][A-Za-z0-9+.-]*://[^\s?#]*\?(?:[^\s#]*&)?"
+    r"(?i:api_key|apikey|access_token|token|key|secret|password)=[^&#\s]+",
 )
 PLACEHOLDER_RE = re.compile(
     r"^$|<[^<>]*>|\$\{?[A-Za-z_]|\{(?:env|file|input):|\.\.\.|…|x{4,}|\*{3,}|"
@@ -94,7 +102,10 @@ class McpImportError(RuntimeError):
 
 
 def is_secret(name: str, value: str = "") -> bool:
-    return bool(SECRET_NAME_RE.search(name) or SECRET_VALUE_RE.search(value))
+    return bool(
+        SECRET_NAME_RE.search(name)
+        or (SECRET_VALUE_RE.search(value) and not REFERENCE_RE.search(value))
+    )
 
 
 def is_placeholder(value: str) -> bool:
@@ -332,7 +343,14 @@ def command_secrets(ident: str, command: list[str]) -> tuple[list[str], dict]:
         flag = word if re.fullmatch(r"--?[A-Za-z][\w-]*", word) else ""
         is_value = bool(name) and not flag and not SECRET_REF_RE.search(value)
         hidden = is_value and SECRET_NAME_RE.search(name) and not os.path.exists(value)
-        if index and (hidden or (not flag and SECRET_VALUE_RE.search(value))):
+        if index and (
+            hidden
+            or (
+                not flag
+                and not REFERENCE_RE.search(value)
+                and SECRET_VALUE_RE.search(value)
+            )
+        ):
             label = re.sub(r"\W+", "_", name.strip("-")) or f"ARG{index}"
             key = secret_name(ident, f"ARG_{label}")
             if not is_placeholder(value):
@@ -388,7 +406,7 @@ def url_secrets(ident: str, url: str) -> tuple[str, dict]:
     pairs = []
     for pair in query.split("&"):
         name, _, value = pair.partition("=")
-        if value and not SECRET_REF_RE.search(value) and is_secret(name, value):
+        if value and not REFERENCE_RE.search(value) and is_secret(name, value):
             key = secret_name(ident, f"URL_{re.sub(r'[^A-Za-z0-9]+', '_', name)}")
             if not is_placeholder(dict(parse_qsl(pair)).get(name, value)):
                 secrets[key] = value

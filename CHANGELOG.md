@@ -88,6 +88,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `install.sh` no longer makes a new `keybindings.json` backup at every run when `cmp` is
   missing.
 - fish: secrets with apostrophes, `$`, `~`, or backslashes are loaded with their exact value.
+- MCP import: more API key formats, and keys inside a URL, are stored as secrets.
 
 ## [0.4.0] - 2026-12-22
 

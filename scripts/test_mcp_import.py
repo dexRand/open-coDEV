@@ -179,6 +179,163 @@ class McpImportTest(unittest.TestCase):
         entry = self.entries()["acme"]
         self.assertIn("setting:EMPTY", entry["requires"])
 
+    def test_common_secret_formats(self) -> None:
+        secret_values = {
+            "aws-session": "ASIAABCDEFGHIJKLMNOP",
+            "gsk": "gsk_abcdefghijklmnop",
+            "tvly": "tvly-abcdefghijklmnop",
+            "xai": "xai-abcdefghijklmnopqrst",
+            "dop": "dop_v1_abcdefghijklmnop",
+            "scale": "SG.abcdefghijklmnop",
+            "google": "ya29.abcdefghijklmnop",
+            "atlassian": "ATATT3abcdefghijklmnop",
+            "notion": "ntn_abcdefghijklmnop",
+            "shopify": "shpat_abcdefghijklmnop",
+            "figma": "figd_abcdefghijklmnop",
+            "grafana": "glsa_abcdefghijklmnop",
+            "age": "AGE-SECRET-KEY-1abcdefghijklmnop",
+            "databricks": "dapi" + "0123456789abcdef" * 2,
+            "pem": "-----BEGIN RSA PRIVATE KEY-----MIIEowIBAAKCAQEA",
+            "pem-open": "-----BEGIN OPENSSH PRIVATE KEY-----",
+            "pem-header": "-----BEGIN PRIVATE KEY-----",
+            "url-query": "https://host/x?api_key=abc123def456",
+        }
+        self.add(
+            {
+                "mcpServers": {
+                    f"fmt-{name}": {
+                        "command": "sh",
+                        "args": ["-c", "true"],
+                        "env": {"ENDPOINT": value},
+                    }
+                    for name, value in secret_values.items()
+                }
+            }
+        )
+        entries = self.entries()
+        ids = []
+        for name, value in secret_values.items():
+            ident = f"fmt-{name}"
+            ids.append(ident)
+            key = f"MCP_{ident.replace('-', '_').upper()}__ENDPOINT"
+            self.assertEqual(entries[ident]["environment"]["ENDPOINT"], {"secret": key})
+        self.install("--with-mcp", ",".join(ids))
+        secrets = (self.config / "secrets.env").read_text()
+        catalog = (self.config / "mcp.user.json").read_text()
+        opencode = (self.config / "opencode.jsonc").read_text()
+        for value in secret_values.values():
+            with self.subTest(value=value):
+                self.assertIn(value, secrets)
+                self.assertNotIn(value, catalog)
+                self.assertNotIn(value, opencode)
+
+        plain_values = (
+            "https://host/x?page=2",
+            "asia-southeast1",
+            "ASIA",
+            "dapi",
+            "gsk_",
+            "SG.",
+            "keyboard",
+            "https://host/key/list",
+            "https://host/x?token=",
+            "https://host/x&key=abc123def456",
+            "xai-provider",
+        )
+        self.add(
+            {
+                "mcpServers": {
+                    f"plain-{i}": {
+                        "command": "sh",
+                        "args": ["-c", "true"],
+                        "env": {"ENDPOINT": value},
+                    }
+                    for i, value in enumerate(plain_values)
+                }
+            }
+        )
+        entries = self.entries()
+        for i, value in enumerate(plain_values):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    entries[f"plain-{i}"]["environment"]["ENDPOINT"], {"value": value}
+                )
+
+        placeholder = "https://host/x?api_key=<your-key>"
+        self.add(
+            {
+                "mcpServers": {
+                    "placeholder": {
+                        "command": "sh",
+                        "args": ["-c", "true"],
+                        "env": {"ENDPOINT": placeholder},
+                    }
+                }
+            }
+        )
+        entry = self.entries()["placeholder"]
+        self.assertEqual(
+            entry["environment"]["ENDPOINT"], {"secret": "MCP_PLACEHOLDER__ENDPOINT"}
+        )
+        self.assertIn("secret:MCP_PLACEHOLDER__ENDPOINT", entry["requires"])
+        self.assertNotIn("MCP_PLACEHOLDER__ENDPOINT", (self.config / "secrets.env").read_text())
+        self.assertNotIn("<your-key>", (self.config / "secrets.env").read_text())
+        self.assertNotIn(placeholder, (self.config / "mcp.user.json").read_text())
+
+    def test_secret_reference_in_command_is_not_stored_again(self) -> None:
+        key = "sk-live-abc123def456"
+        self.add(
+            {
+                "mcpServers": {
+                    "foo": {
+                        "command": "npx",
+                        "args": ["foo-mcp", "--api-key", key],
+                    }
+                }
+            }
+        )
+        secrets = (self.config / "secrets.env").read_text()
+        self.assertIn("MCP_FOO__ARG_API_KEY", secrets)
+        self.assertIn(key, secrets)
+
+        reference = "{secret:MCP_FOO__ARG_API_KEY}"
+        self.tool(
+            "config",
+            "foo",
+            "--set",
+            "command",
+            "--value",
+            f"npx foo-mcp --endpoint https://h.io/mcp?api_key={reference}",
+        )
+        entry = self.entries()["foo"]
+        self.assertEqual(
+            entry["command"],
+            ["npx", "foo-mcp", "--endpoint", f"https://h.io/mcp?api_key={reference}"],
+        )
+        self.assertEqual(entry["secrets"], ["MCP_FOO__ARG_API_KEY"])
+        secrets = (self.config / "secrets.env").read_text()
+        self.assertIn("MCP_FOO__ARG_API_KEY", secrets)
+        self.assertIn(key, secrets)
+        self.assertNotIn("{secret:", secrets)
+        self.assertNotIn("MCP_FOO__ARG_ENDPOINT", secrets)
+
+        # A plain credential URL as a command argument is still a secret.
+        url = "https://h.io/mcp?api_key=abc123def456"
+        self.add(
+            {
+                "mcpServers": {
+                    "bar": {
+                        "command": "npx",
+                        "args": ["bar-mcp", "--endpoint", url],
+                    }
+                }
+            }
+        )
+        entry = self.entries()["bar"]
+        self.assertIn("{secret:MCP_BAR__ARG_ENDPOINT}", entry["command"])
+        self.assertIn("MCP_BAR__ARG_ENDPOINT", entry["secrets"])
+        self.assertIn(url, (self.config / "secrets.env").read_text())
+
     def test_the_server_gets_only_its_secrets(self) -> None:
         out = self.home / "out.json"
         tool = self.bin / "acme-tool"
