@@ -84,6 +84,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Chat: **Stop** ends the running state, and failed runs and tools show their error.
 - Chat: queued messages show their text instead of `(message)`.
 - Chat: secrets containing `$`, quotes, or spaces reach the server unchanged.
+- `ocdoctor --prune-backups` also counts and removes old snippet backups.
 
 ## [0.4.0] - 2026-12-22
 
