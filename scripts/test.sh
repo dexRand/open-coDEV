@@ -39,6 +39,184 @@ else
   echo "    fish not installed, skipping"
 fi
 
+echo "==> fish secrets loader"
+if command -v fish >/dev/null 2>&1; then
+  FISH_HOME="$TMP_HOME/fish-secrets"
+  mkdir -p "$FISH_HOME/.config/opencode" "$FISH_HOME/.config/fish/conf.d"
+  cp dotfiles/shell/fish.conf "$FISH_HOME/.config/fish/conf.d/open-coDEV.fish"
+  HOME="$FISH_HOME" python3 - "$FISH_HOME" <<'PY'
+import os
+import subprocess
+import sys
+
+home = sys.argv[1]
+env = dict(os.environ, HOME=home)
+long_value = "0123456789abcdef" * 64 + "'\"\\$HOME ~ end" + "tail" * 300
+quotes_value = ("it's " * 100).rstrip()
+values = {
+    "FISH_APOSTROPHE": "it's",
+    "FISH_DOLLAR": "a$b",
+    "FISH_DQUOTE": 'x"y',
+    "FISH_BACKSLASH": "back\\slash",
+    "FISH_HOME_TEXT": "c$HOME",
+    "FISH_TILDE": "~start",
+    "FISH_SPACE": "sp ace",
+    "FISH_LONG": long_value,
+    "FISH_QUOTES": quotes_value,
+}
+for name, value in values.items():
+    subprocess.run(
+        ["python3", "scripts/secrets.py", "set", name, "--stdin"],
+        input=value, text=True, env=env, check=True, stdout=subprocess.DEVNULL,
+    )
+PY
+  # shellcheck disable=SC2016
+  HOME="$FISH_HOME" XDG_CONFIG_HOME="$FISH_HOME/.config" \
+    fish --interactive --command='printf "%s\t%s\n" FISH_APOSTROPHE "$FISH_APOSTROPHE" FISH_DOLLAR "$FISH_DOLLAR" FISH_DQUOTE "$FISH_DQUOTE" FISH_BACKSLASH "$FISH_BACKSLASH" FISH_HOME_TEXT "$FISH_HOME_TEXT" FISH_TILDE "$FISH_TILDE" FISH_SPACE "$FISH_SPACE" FISH_LONG "$FISH_LONG" FISH_QUOTES "$FISH_QUOTES"' \
+    > "$FISH_HOME/values.txt"
+  python3 - "$FISH_HOME/values.txt" <<'PY'
+import sys
+
+long_value = "0123456789abcdef" * 64 + "'\"\\$HOME ~ end" + "tail" * 300
+quotes_value = ("it's " * 100).rstrip()
+expected = {
+    "FISH_APOSTROPHE": "it's",
+    "FISH_DOLLAR": "a$b",
+    "FISH_DQUOTE": 'x"y',
+    "FISH_BACKSLASH": "back\\slash",
+    "FISH_HOME_TEXT": "c$HOME",
+    "FISH_TILDE": "~start",
+    "FISH_SPACE": "sp ace",
+    "FISH_LONG": long_value,
+    "FISH_QUOTES": quotes_value,
+}
+with open(sys.argv[1], encoding="utf-8") as handle:
+    lines = handle.read().splitlines()
+actual = {}
+for line in lines:
+    name, value = line.split("\t", 1)
+    actual[name] = value
+assert actual == expected, actual
+assert len(actual["FISH_LONG"]) >= 2000, len(actual["FISH_LONG"])
+PY
+  FISH_HAND="$TMP_HOME/fish-hand-written"
+  mkdir -p "$FISH_HAND/.config/opencode" "$FISH_HAND/.config/fish/conf.d"
+  cp dotfiles/shell/fish.conf "$FISH_HAND/.config/fish/conf.d/open-coDEV.fish"
+  # shellcheck disable=SC2016,SC2088
+  for form in '"$HOME/x"' '$HOME/x' '~/x'; do
+    printf 'K=%s\n' "$form" > "$FISH_HAND/.config/opencode/secrets.env"
+    # shellcheck disable=SC2016
+    HOME="$FISH_HAND" XDG_CONFIG_HOME="$FISH_HAND/.config" \
+      fish --interactive --command='printf "%s" "$K"' > "$FISH_HAND/value.txt"
+    if [[ "$(cat "$FISH_HAND/value.txt")" != "$FISH_HAND/x" ]]; then
+      echo "    fish did not expand: K=$form"
+      exit 1
+    fi
+  done
+  cat > "$FISH_HAND/.config/opencode/secrets.env" <<EOF
+K_SINGLE='\$HOME/x'
+K_NOEXEC=\$(touch $FISH_HAND/pwned)
+K_BACKTICK=\`touch $FISH_HAND/pwned-backtick\`
+K_PAREN=(touch $FISH_HAND/pwned-paren)
+export K_EXPORT="ex port"
+K_JOIN='a'"'"'b'" c"
+K_EMPTY=
+K_EMPTY_SQ=''
+K_EMPTY_DQ=""
+K_DASH=-foo
+K_TILDE_ALONE=~
+K_UNSET=\$OPEN_CODEV_FISH_UNSET_57
+K_UNSET_BRACED=\${OPEN_CODEV_FISH_UNSET_57}/x
+K_BRACED=\${HOME}/x
+K_BRACED_DQ="\${HOME}/x"
+K_BRACED_ALONE=\${HOME}
+K_BRACED_TWICE=\${HOME}\${HOME}
+K_ESCAPE="a\"b"
+K_ADJ1='a''b'
+K_ADJ2=''a
+K_ADJ3='it'"'"'s it'"'"'s'
+
+# comment
+not an assignment
+1BAD=x
+INVALID-KEY=y
+EOF
+  cat >> "$FISH_HAND/.config/opencode/secrets.env" <<'EOF'
+K_UNQ_BS1=a\b
+K_UNQ_BS2=a\tb
+K_UNQ_BS3=a\nb
+K_UNQ_PATH=C:\Users\name
+K_UNQ_BSBS=a\\b
+K_UNQ_SPACE=a\ b
+K_UNQ_DOLLAR=a\$b
+K_UNQ_DQ=a\"b
+K_UNQ_SQ=a\'b
+K_UNQ_BT=a\`b
+EOF
+  printf 'K_UNQ_ENDSPACE=a\\ \n' >> "$FISH_HAND/.config/opencode/secrets.env"
+  # shellcheck disable=SC2016
+  # TERM: without it (CI containers) fish prints warnings on stderr.
+  env -u OPEN_CODEV_FISH_UNSET_57 -u XDG_CONFIG_HOME TERM=dumb HOME="$FISH_HAND" \
+    fish --interactive --command='printf "%s\t%s\n" K_SINGLE "$K_SINGLE" K_NOEXEC "$K_NOEXEC" K_BACKTICK "$K_BACKTICK" K_PAREN "$K_PAREN" K_EXPORT "$K_EXPORT" K_JOIN "$K_JOIN" K_EMPTY "$K_EMPTY" K_EMPTY_SQ "$K_EMPTY_SQ" K_EMPTY_DQ "$K_EMPTY_DQ" K_DASH "$K_DASH" K_TILDE_ALONE "$K_TILDE_ALONE" K_UNSET "$K_UNSET" K_UNSET_BRACED "$K_UNSET_BRACED" K_BRACED "$K_BRACED" K_BRACED_DQ "$K_BRACED_DQ" K_BRACED_ALONE "$K_BRACED_ALONE" K_BRACED_TWICE "$K_BRACED_TWICE" K_ESCAPE "$K_ESCAPE" K_ADJ1 "$K_ADJ1" K_ADJ2 "$K_ADJ2" K_ADJ3 "$K_ADJ3" K_UNQ_BS1 "$K_UNQ_BS1" K_UNQ_BS2 "$K_UNQ_BS2" K_UNQ_BS3 "$K_UNQ_BS3" K_UNQ_PATH "$K_UNQ_PATH" K_UNQ_BSBS "$K_UNQ_BSBS" K_UNQ_SPACE "$K_UNQ_SPACE" K_UNQ_DOLLAR "$K_UNQ_DOLLAR" K_UNQ_DQ "$K_UNQ_DQ" K_UNQ_SQ "$K_UNQ_SQ" K_UNQ_BT "$K_UNQ_BT" K_UNQ_ENDSPACE "$K_UNQ_ENDSPACE"; if set -q 1BAD; echo INVALID_1BAD; end; if set -q INVALID-KEY; echo INVALID_KEY; end; true' \
+    > "$FISH_HAND/literals.txt" 2> "$FISH_HAND/stderr.txt"
+  if [[ -s "$FISH_HAND/stderr.txt" ]]; then
+    echo "    fish reported errors loading secrets.env"
+    cat "$FISH_HAND/stderr.txt"
+    exit 1
+  fi
+  python3 - "$FISH_HAND/literals.txt" "$FISH_HAND" <<'PY'
+import pathlib
+import sys
+
+home = sys.argv[2]
+lines = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+expected = {
+    "K_SINGLE": "$HOME/x",
+    "K_NOEXEC": f"$(touch {home}/pwned)",
+    "K_BACKTICK": f"`touch {home}/pwned-backtick`",
+    "K_PAREN": f"(touch {home}/pwned-paren)",
+    "K_EXPORT": "ex port",
+    "K_JOIN": "a'b c",
+    "K_EMPTY": "",
+    "K_EMPTY_SQ": "",
+    "K_EMPTY_DQ": "",
+    "K_DASH": "-foo",
+    "K_TILDE_ALONE": home,
+    "K_UNSET": "",
+    "K_UNSET_BRACED": "/x",
+    "K_BRACED": f"{home}/x",
+    "K_BRACED_DQ": f"{home}/x",
+    "K_BRACED_ALONE": home,
+    "K_BRACED_TWICE": f"{home}{home}",
+    "K_ESCAPE": 'a"b',
+    "K_ADJ1": "ab",
+    "K_ADJ2": "a",
+    "K_ADJ3": "it's it's",
+    "K_UNQ_BS1": "ab",
+    "K_UNQ_BS2": "atb",
+    "K_UNQ_BS3": "anb",
+    "K_UNQ_PATH": "C:Usersname",
+    "K_UNQ_BSBS": "a\\b",
+    "K_UNQ_SPACE": "a b",
+    "K_UNQ_ENDSPACE": "a ",
+    "K_UNQ_DOLLAR": "a$b",
+    "K_UNQ_DQ": 'a"b',
+    "K_UNQ_SQ": "a'b",
+    "K_UNQ_BT": "a`b",
+}
+actual = {}
+for line in lines:
+    assert not line.startswith("INVALID_"), line
+    name, value = line.split("\t", 1)
+    actual[name] = value
+assert actual == expected, actual
+for name in ("pwned", "pwned-backtick", "pwned-paren"):
+    assert not pathlib.Path(home, name).exists(), f"command substitution ran: {name}"
+PY
+else
+  echo "    fish not installed, skipping"
+fi
+
 echo "==> executable bits"
 # ruff checks this too (EXE001), but not on WSL.
 for file in install.sh scripts/* mcp/bin/*; do
