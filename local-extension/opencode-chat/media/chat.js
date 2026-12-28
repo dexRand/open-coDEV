@@ -23,6 +23,9 @@ let running = false;
 let autoScroll = true;
 let deliveryTouched = false;
 let serverStopped = false;
+let restoredEntries = [];
+let restoredText = "";
+let restoredOrdinal = 0;
 
 const nodes = new Map();
 const tools = new Map();
@@ -67,6 +70,18 @@ function makeMessageNode(id, role) {
   root.appendChild(metaEl);
   messagesEl.appendChild(root);
   return { root, roleEl, textEl, toolsEl, metaEl };
+}
+
+function removeMessage(id) {
+  const key = String(id || "");
+  if (!key) return;
+  const node = nodes.get(key);
+  if (node && node.root) {
+    if (typeof node.root.remove === "function") node.root.remove();
+    else if (node.root.parentNode) node.root.parentNode.removeChild(node.root);
+  }
+  nodes.delete(key);
+  messages = messages.filter((item) => item.id !== key);
 }
 
 function ensureMessage(id, role) {
@@ -321,6 +336,64 @@ function resizeInput() {
   input.style.height = Math.min(input.scrollHeight, 160) + "px";
 }
 
+function join(a, b) {
+  return String(a).replace(/\n+$/, "") + "\n\n" + String(b);
+}
+
+function focusInputAtEnd() {
+  if (typeof input.setSelectionRange === "function") {
+    const end = input.value.length;
+    input.setSelectionRange(end, end);
+  }
+  resizeInput();
+  input.focus();
+}
+
+function sortRestored(a, b) {
+  if (a.seq !== null && b.seq !== null) {
+    return a.seq - b.seq || a.order - b.order;
+  }
+  if (a.seq !== null) return -1;
+  if (b.seq !== null) return 1;
+  return a.order - b.order;
+}
+
+function rebuildRestoredText() {
+  let text = "";
+  for (const entry of restoredEntries) {
+    text = text ? join(text, entry.text) : entry.text;
+  }
+  return text;
+}
+
+function restoreDraft(seq, text) {
+  const current = input.value;
+  let userText;
+  if (restoredText && current === restoredText) {
+    userText = "";
+  } else if (restoredText && current.startsWith(restoredText + "\n\n")) {
+    userText = current.slice(restoredText.length + 2);
+  } else {
+    if (restoredText) {
+      restoredEntries = [];
+      restoredText = "";
+    }
+    userText = current;
+  }
+  if (userText.trim() === "") userText = "";
+  const hasSeq = typeof seq === "number" && Number.isFinite(seq);
+  restoredOrdinal += 1;
+  restoredEntries.push({
+    seq: hasSeq ? seq : null,
+    order: restoredOrdinal,
+    text: String(text),
+  });
+  restoredEntries.sort(sortRestored);
+  restoredText = rebuildRestoredText();
+  input.value = userText ? join(restoredText, userText) : restoredText;
+  focusInputAtEnd();
+}
+
 function send() {
   const text = input.value.trim();
   if (!text) return;
@@ -330,6 +403,9 @@ function send() {
     delivery: deliveryEl.value === "steer" ? "steer" : "queue",
   });
   input.value = "";
+  restoredEntries = [];
+  restoredText = "";
+  restoredOrdinal = 0;
   resizeInput();
   scroll(true);
 }
@@ -422,10 +498,15 @@ window.addEventListener("message", (event) => {
     case "appearance":
       applyAppearance(data);
       break;
-    case "prefill":
-      input.value = String(data.text || "");
-      resizeInput();
-      input.focus();
+    case "prefill": {
+      const block = String(data.text || "");
+      input.value = input.value.trim() === "" ? block : join(input.value, block);
+      focusInputAtEnd();
+      break;
+    }
+    case "sendFailed":
+      removeMessage(data.id);
+      restoreDraft(data.seq, String(data.text || ""));
       break;
     case "permission":
       permissions = Array.isArray(data.items) ? data.items : [];

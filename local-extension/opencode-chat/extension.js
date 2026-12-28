@@ -14,6 +14,7 @@ const MCP_OFF_KEY = "opencodeChat.mcpOff";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const enc = (value) => encodeURIComponent(value);
+let localMessageSeq = 0;
 
 function errorText(error) {
   if (error && typeof error === "object") {
@@ -488,6 +489,7 @@ class ChatProvider {
     this.serverStopped = false;
     this.mcpGeneration = -1;
     this.forcedNative = false;
+    this.lifecycleEpoch = 0;
   }
 
   mode() {
@@ -1007,17 +1009,36 @@ class ChatProvider {
   async send(text, delivery) {
     const trimmed = text.trim();
     if (!trimmed) return;
-    await this.ensureReady();
-    this.post("userMessage", {
-      message: { id: "local-" + Date.now(), role: "user", text: trimmed },
-    });
-    const normalized = delivery === "steer" ? "steer" : "queue";
-    await this.server.json(`/api/session/${enc(this.sessionID)}/prompt`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: trimmed, delivery: normalized }),
-    });
-    await this.refreshInbox();
+    const seq = ++localMessageSeq;
+    const localId = `local-${Date.now()}-${seq}`;
+    const epoch = this.lifecycleEpoch;
+    try {
+      await this.ensureReady();
+      if (this.lifecycleEpoch !== epoch || this.serverStopped) {
+        this.post("sendFailed", { id: localId, seq, text: trimmed });
+        return;
+      }
+      this.post("userMessage", {
+        message: { id: localId, role: "user", text: trimmed },
+      });
+      const normalized = delivery === "steer" ? "steer" : "queue";
+      await this.server.json(`/api/session/${enc(this.sessionID)}/prompt`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: trimmed, delivery: normalized }),
+      });
+    } catch (error) {
+      const stoppedOrRestarted =
+        this.lifecycleEpoch !== epoch || this.serverStopped;
+      this.post("sendFailed", { id: localId, seq, text: trimmed });
+      if (stoppedOrRestarted) return;
+      throw error;
+    }
+    try {
+      await this.refreshInbox();
+    } catch (error) {
+      this.output.appendLine(`[inbox] ${error.message}`);
+    }
   }
 
   async stop() {
@@ -1073,6 +1094,7 @@ class ChatProvider {
   }
 
   async restart() {
+    this.lifecycleEpoch += 1;
     this.postStatus("starting");
     this.events?.stop();
     this.events = null;
@@ -1468,6 +1490,7 @@ class ChatProvider {
       ...buttons
     );
     if (choice !== stopChat && choice !== stopBoth) return;
+    this.lifecycleEpoch += 1;
     this.output.appendLine("[server] stop requested");
     this.events?.stop();
     this.events = null;

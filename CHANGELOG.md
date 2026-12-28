@@ -91,6 +91,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - MCP import: more API key formats, and keys inside a URL, are stored as secrets.
 - New command **Open Path (Windows or Linux)…**: in a WSL window it opens a folder or file
   from a Windows path such as `C:\Users\me\project`.
+- Chat: **Add Selection** keeps the text you are typing, and a message that fails to send
+  goes back to the input box.
 
 ## [0.4.0] - 2026-12-22
 
