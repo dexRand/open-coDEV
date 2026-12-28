@@ -454,7 +454,7 @@ rm -f "$COLD_CALLS"
 PATH="$COLD/bin:$PATH" bash scripts/mcp-toggle.sh status > "$COLD/ocmcp.txt"
 grep -Eq 'context7 +connected' "$COLD/ocmcp.txt"
 rm -f "$COLD_CALLS"
-COLD_EMPTY=1 PATH="$COLD/bin:$PATH" bash scripts/mcp-toggle.sh status | grep -q 'no MCP configured'
+grep -q 'no MCP configured' < <(COLD_EMPTY=1 PATH="$COLD/bin:$PATH" bash scripts/mcp-toggle.sh status)
 echo '{}' > "$COLD/home/.config/opencode/opencode.jsonc"
 cold_doctor > "$COLD/none.json"
 [[ "$(wc -l < "$COLD_CALLS")" -eq 1 ]]
