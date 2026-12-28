@@ -29,6 +29,23 @@ const sleepWithSignal = (ms, signal) =>
     }, ms);
     signal.addEventListener("abort", fail, { once: true });
   });
+function waitForStreamEnd(stream, timeoutMs) {
+  if (!stream || stream.readableEnded || stream.destroyed) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let timer = null;
+    const done = () => {
+      clearTimeout(timer);
+      stream.removeListener("end", done);
+      stream.removeListener("close", done);
+      resolve();
+    };
+    timer = setTimeout(done, timeoutMs);
+    stream.once("end", done);
+    stream.once("close", done);
+  });
+}
 const enc = (value) => encodeURIComponent(value);
 let localMessageSeq = 0;
 
@@ -347,7 +364,7 @@ class ServerManager {
         );
       }
 
-      const configuredPort = Number(config().get("server.port") || 0);
+      const configuredPort = Number(config().get("server.port") || 0) || 0;
       const port = configuredPort || (await freePort());
       if (!isCurrent()) throw cancelled();
       if (configuredPort) {
@@ -377,13 +394,16 @@ class ServerManager {
       this.proc = proc;
       this.url = `http://127.0.0.1:${port}`;
       this.password = password;
+      let ready = false;
+      const stderr = { text: "" };
 
       proc.stdout.on("data", (chunk) =>
         this.log("stdout: " + String(chunk).trim())
       );
-      proc.stderr.on("data", (chunk) =>
-        this.log("stderr: " + String(chunk).trim())
-      );
+      proc.stderr.on("data", (chunk) => {
+        stderr.text += String(chunk);
+        this.log("stderr: " + String(chunk).trim());
+      });
       proc.on("error", (error) => {
         this.log("spawn error: " + error.message);
         if (this.proc === proc) {
@@ -402,18 +422,25 @@ class ServerManager {
           this.password = "";
           this.version = "";
         }
-        if (wasCurrent && this.onExit && !this.stopping) {
+        if (wasCurrent && ready && this.onExit && !this.stopping) {
           this.onExit(code, signal);
         }
       });
 
       try {
-        await this.waitForHealth(45000, { signal: abort.signal, proc });
+        await this.waitForHealth(45000, {
+          signal: abort.signal,
+          proc,
+          command,
+          port: configuredPort,
+          stderr,
+        });
       } catch (error) {
         if (this.proc === proc) this.stopProcess();
         throw error;
       }
       if (!isCurrent()) throw cancelled();
+      ready = true;
       this.generation += 1;
       this.log(`pronto: ${this.url} (OpenCode ${this.version || "?"})`);
       return this;
@@ -425,27 +452,59 @@ class ServerManager {
   async waitForHealth(timeoutMs, options = {}) {
     const outer = options.signal || null;
     const proc = options.proc || null;
+    const command = options.command === undefined ? "" : String(options.command);
+    const fixedPort = Number(options.port || 0) || 0;
+    const stderr = options.stderr || null;
     const controller = new AbortController();
     let reason = null;
-    const cancel = (error) => {
+    let exitAbort = false;
+    let exitInfo = null;
+    let timedOut = false;
+    const abortWith = (error) => {
       if (controller.signal.aborted) return;
       reason = error instanceof Error ? error : new Error(String(error));
       controller.abort(reason);
     };
-    const onOuterAbort = () =>
-      cancel(outer.reason || new Error("Avvio del server annullato."));
+    const onOuterAbort = () => {
+      if (exitAbort) return;
+      abortWith(outer.reason || new Error("Avvio del server annullato."));
+    };
     if (outer) {
       if (outer.aborted) onOuterAbort();
       else outer.addEventListener("abort", onOuterAbort, { once: true });
     }
-    const onExit = (code, signal) =>
-      cancel(
+    const exitError = async () => {
+      await waitForStreamEnd(proc && proc.stderr, 250);
+      const code = exitInfo ? exitInfo.code : null;
+      const signal = exitInfo ? exitInfo.signal : null;
+      const detail =
+        code !== null && code !== undefined
+          ? `code ${code}`
+          : signal
+          ? `signal ${signal}`
+          : "unknown";
+      let stderrText = stderr ? String(stderr.text || "").trim() : "";
+      if (stderrText.length > 300) stderrText = stderrText.slice(-300);
+      let text = `The OpenCode server exited during start (${detail})`;
+      if (stderrText) text += `: ${stderrText}`;
+      text += `. Details in Output → OpenCode Chat.`;
+      if (fixedPort) {
+        text += ` Port ${fixedPort} may already be in use (opencodeChat.server.port).`;
+      }
+      return new Error(text);
+    };
+    const onExit = (code, signal) => {
+      if (controller.signal.aborted) return;
+      exitAbort = true;
+      exitInfo = { code, signal };
+      controller.abort(new Error("OpenCode exited."));
+    };
+    const onError = (error) =>
+      abortWith(
         new Error(
-          `OpenCode terminato prima di essere pronto (code=${code} signal=${signal}).`
+          `Could not run "${command}": ${error.message}. Check opencodeChat.server.command.`
         )
       );
-    const onError = (error) =>
-      cancel(new Error(`OpenCode non avviato: ${error.message}`));
     if (proc) {
       if (proc.exitCode !== null || proc.signalCode !== null) {
         onExit(proc.exitCode, proc.signalCode);
@@ -454,13 +513,20 @@ class ServerManager {
         proc.once("error", onError);
       }
     }
-    const failure = () =>
-      reason || controller.signal.reason || new Error("Avvio del server annullato.");
+    const started = Date.now();
+    const deadline = setTimeout(() => {
+      if (controller.signal.aborted) return;
+      timedOut = true;
+      abortWith(new Error("timeout"));
+    }, Math.max(0, timeoutMs));
+    let lastError = "";
+    const timeoutError = () =>
+      new Error(
+        `OpenCode non risponde (${lastError || "timeout"}). Controlla il comando opencodeChat.server.command.`
+      );
     try {
-      const started = Date.now();
-      let lastError = "";
       while (Date.now() - started < timeoutMs) {
-        if (controller.signal.aborted) throw failure();
+        if (controller.signal.aborted) break;
         try {
           const response = await fetch(this.url + "/api/info", {
             headers: this.headers(),
@@ -475,16 +541,25 @@ class ServerManager {
           }
           lastError = `HTTP ${response.status}`;
         } catch (error) {
-          if (controller.signal.aborted) throw failure();
+          if (controller.signal.aborted) break;
           lastError = error.message;
         }
-        if (controller.signal.aborted) throw failure();
-        await sleepWithSignal(300, controller.signal);
+        if (controller.signal.aborted) break;
+        try {
+          await sleepWithSignal(300, controller.signal);
+        } catch {
+          break;
+        }
       }
-      throw new Error(
-        `OpenCode non risponde (${lastError}). Controlla il comando opencodeChat.server.command.`
-      );
+      if (exitAbort) throw await exitError();
+      if (timedOut) throw timeoutError();
+      if (reason) throw reason;
+      if (controller.signal.aborted) {
+        throw controller.signal.reason || new Error("Avvio del server annullato.");
+      }
+      throw timeoutError();
     } finally {
+      clearTimeout(deadline);
       if (outer) outer.removeEventListener("abort", onOuterAbort);
       if (proc) {
         proc.removeListener("exit", onExit);
@@ -908,8 +983,11 @@ class ChatProvider {
      sure the server is up when this session is already loaded in the current
      webview on the same server generation with an open event stream. */
   async ensureConnected() {
+    const entryEpoch = this.lifecycleEpoch;
     while (this.ready && this.readyView === this.viewEpoch) {
       await this.ready;
+      // Stopped or restarted meanwhile: do not start a server on our own.
+      if (this.lifecycleEpoch !== entryEpoch) return;
     }
     const synced = this.synced;
     const generation = this.server.generation;
@@ -929,8 +1007,10 @@ class ChatProvider {
       try {
         await this.server.ensure();
       } catch (error) {
-        this.output.appendLine(`[chat] ${error.stack || error.message}`);
-        this.postStatus("error", error.message);
+        if (this.lifecycleEpoch === epoch && !this.serverStopped) {
+          this.output.appendLine(`[chat] ${error.stack || error.message}`);
+          this.postStatus("error", error.message);
+        }
         throw error;
       }
       while (this.ready && this.readyView === this.viewEpoch) {
@@ -1544,7 +1624,9 @@ class ChatProvider {
 
   async stop() {
     if (!this.sessionID) return;
+    const epoch = this.lifecycleEpoch;
     await this.ensureConnected();
+    if (this.lifecycleEpoch !== epoch || this.serverStopped) return;
     await this.server.json(`/api/session/${enc(this.sessionID)}/interrupt`, {
       method: "POST",
     });
