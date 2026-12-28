@@ -29,6 +29,15 @@ let sessionCounter = 0;
 let mcpReads = 0;
 let infoVersion = "2.5.1";
 let inboxRows = [];
+let promptBodies = [];
+let heldPrompts = [];
+let heldPromptResolvers = [];
+let eventResponses = [];
+
+function nextHeldPrompt() {
+  if (heldPrompts.length) return Promise.resolve(heldPrompts.shift());
+  return new Promise((resolve) => heldPromptResolvers.push(resolve));
+}
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
@@ -37,6 +46,12 @@ const server = http.createServer((req, res) => {
     res.end(body === undefined ? "" : JSON.stringify(body));
   };
   if (url.pathname === "/api/info") return send(200, { version: infoVersion });
+  if (url.pathname === "/api/event") {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(": connected\n\n");
+    eventResponses.push(res);
+    return;
+  }
   if (url.pathname === "/api/session" && req.method === "POST") {
     let raw = "";
     req.on("data", (chunk) => {
@@ -53,6 +68,40 @@ const server = http.createServer((req, res) => {
       }
       sessionCounter += 1;
       return send(200, { data: { id: `ses_${sessionCounter}`, location: body.location } });
+    });
+    return;
+  }
+  if (/^\/api\/session\/[^/]+$/.test(url.pathname) && req.method === "GET") {
+    const id = decodeURIComponent(url.pathname.split("/").pop());
+    return send(200, { data: { id, location: { directory: tmp } } });
+  }
+  if (/^\/api\/session\/[^/]+\/message$/.test(url.pathname) && req.method === "GET") {
+    return send(200, { data: [] });
+  }
+  if (/^\/api\/session\/[^/]+\/permission$/.test(url.pathname) && req.method === "GET") {
+    return send(200, { data: [] });
+  }
+  if (/^\/api\/session\/[^/]+\/prompt$/.test(url.pathname) && req.method === "POST") {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+    });
+    req.on("end", () => {
+      let body = {};
+      try {
+        body = raw ? JSON.parse(raw) : {};
+      } catch {}
+      promptBodies.push(body);
+      const text = String(body.text || "");
+      if (text.includes("SLOW_HTTP_FAIL")) {
+        const held = { res, body };
+        const resolver = heldPromptResolvers.shift();
+        if (resolver) resolver(held);
+        else heldPrompts.push(held);
+        return;
+      }
+      if (text.includes("HTTP_FAIL")) return send(500, { error: "prompt refused" });
+      return send(200, { data: {} });
     });
     return;
   }
@@ -99,6 +148,7 @@ let quickPick = null;
 let warningAnswer = null;
 const messages = [];
 const posted = [];
+const outputLines = [];
 let settings = {};
 const configListeners = [];
 const opened = [];
@@ -118,7 +168,10 @@ const vscode = {
     },
   },
   window: {
-    createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
+    createOutputChannel: () => ({
+      appendLine: (text) => outputLines.push(text),
+      dispose() {},
+    }),
     registerWebviewViewProvider: (_id, value) => {
       provider = value;
       return { dispose() {} };
@@ -160,6 +213,149 @@ Module._load = function (request, ...rest) {
   if (request === "vscode") return vscode;
   return originalLoad.call(this, request, ...rest);
 };
+
+// Minimal DOM for rendering the real native chat webview script.
+function loadChat() {
+  class Node {
+    constructor(tag) {
+      this.tag = tag;
+      this.children = [];
+      this.parentNode = null;
+      this.listeners = {};
+      this.dataset = {};
+      this.style = {
+        height: "",
+        setProperty(name, value) {
+          this[name] = value;
+        },
+        removeProperty(name) {
+          delete this[name];
+        },
+      };
+      this.className = "";
+      this.hidden = false;
+      this.disabled = false;
+      this.value = "";
+      this.scrollHeight = 20;
+      this.scrollTop = 0;
+      this.clientHeight = 100;
+      this.attributes = {};
+      this.focusCalls = 0;
+      this.selectionStart = 0;
+      this.selectionEnd = 0;
+      let text = "";
+      Object.defineProperty(this, "textContent", {
+        get: () => text,
+        set: (value) => {
+          text = String(value == null ? "" : value);
+          for (const child of this.children) child.parentNode = null;
+          this.children = [];
+        },
+      });
+    }
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    }
+    removeChild(child) {
+      const index = this.children.indexOf(child);
+      if (index >= 0) this.children.splice(index, 1);
+      child.parentNode = null;
+      return child;
+    }
+    remove() {
+      if (this.parentNode) this.parentNode.removeChild(this);
+    }
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+    }
+    addEventListener(type, handler) {
+      (this.listeners[type] = this.listeners[type] || []).push(handler);
+    }
+    dispatch(type, event = {}) {
+      for (const handler of this.listeners[type] || []) handler(event);
+    }
+    focus() {
+      this.focusCalls += 1;
+    }
+    setSelectionRange(start, end) {
+      this.selectionStart = start;
+      this.selectionEnd = end;
+    }
+    getBoundingClientRect() {
+      return { bottom: 0, right: 0 };
+    }
+  }
+
+  const elements = {};
+  const messageListeners = [];
+  const posted = [];
+  let onPost = null;
+  const body = new Node("body");
+  const documentElement = new Node("html");
+  const document = {
+    body,
+    documentElement,
+    getElementById: (id) => (elements[id] = elements[id] || new Node(id)),
+    createElement: (tag) => new Node(tag),
+  };
+  const window = {
+    innerWidth: 1024,
+    addEventListener: (type, handler) => {
+      if (type === "message") messageListeners.push(handler);
+    },
+    OcMcp: {
+      create: () => ({
+        render() {},
+        setDisabled() {},
+      }),
+    },
+  };
+  const vscode = {
+    postMessage(message) {
+      posted.push(message);
+      return onPost ? onPost(message) : undefined;
+    },
+  };
+  const code = fs.readFileSync(
+    path.join(root, "local-extension/opencode-chat/media/chat.js"),
+    "utf8"
+  );
+  new Function("document", "window", "acquireVsCodeApi", code)(
+    document,
+    window,
+    () => vscode
+  );
+  return {
+    document,
+    window,
+    posted,
+    elements,
+    input: elements.input,
+    messagesEl: elements.messages,
+    sendBtn: elements.send,
+    setOnPost(fn) {
+      onPost = fn;
+    },
+    receive(data) {
+      for (const handler of messageListeners) handler({ data });
+    },
+  };
+}
+
+function userBubbles(chat) {
+  return chat.messagesEl.children.filter(
+    (child) => typeof child.className === "string" && child.className.includes("msg user")
+  );
+}
+
+function systemLines(chat) {
+  return chat.messagesEl.children
+    .filter((child) => child.className === "system")
+    .map((child) => child.textContent);
+}
 
 async function main() {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -762,6 +958,494 @@ server.listen(port, "127.0.0.1");
   assert.deepStrictEqual(log, ["service status", "service stop"]);
   assert.ok(posted.some((item) => item.type === "serverStopped"));
 
+  // 8. Native send recovery: sendFailed carries the unique local bubble id
+  //    when ensureReady or POST /prompt fails, and stop/restart during start
+  //    posts sendFailed without an error line.
+  const sendSavedUi = settings.ui;
+  const sendSavedForcedNative = provider.forcedNative;
+  const sendSavedSessionID = provider.sessionID;
+  const sendSavedServerStopped = provider.serverStopped;
+  const sendSavedEpoch = provider.lifecycleEpoch;
+  const sendSavedServer = {
+    url: provider.server.url,
+    version: provider.server.version,
+    password: provider.server.password,
+    generation: provider.server.generation,
+  };
+  const sendOriginalEnsureReady = provider.ensureReady;
+  const sendOriginalRefreshInbox = provider.refreshInbox;
+  settings.ui = "native";
+  provider.forcedNative = true;
+  provider.sessionID = "ses_send";
+  provider.serverStopped = false;
+  warningAnswer = null;
+
+  posted.length = 0;
+  promptBodies.length = 0;
+  await provider.onMessage({ type: "send", text: "  hello server  ", delivery: "queue" });
+  const okUser = posted.find((item) => item.type === "userMessage");
+  assert.ok(okUser, "successful send posts the user bubble");
+  assert.match(okUser.message.id, /^local-\d+-\d+$/);
+  assert.strictEqual(okUser.message.text, "hello server");
+  assert.ok(
+    promptBodies.some((body) => body.text === "hello server" && body.delivery === "queue")
+  );
+  assert.ok(!posted.some((item) => item.type === "sendFailed"), "accepted prompt has no sendFailed");
+  assert.ok(!posted.some((item) => item.type === "error"), "accepted prompt has no error line");
+
+  posted.length = 0;
+  promptBodies.length = 0;
+  await provider.onMessage({ type: "send", text: "HTTP_FAIL please", delivery: "steer" });
+  const httpFailUser = posted.find((item) => item.type === "userMessage");
+  const httpFailed = posted.find((item) => item.type === "sendFailed");
+  assert.ok(httpFailed, "POST /prompt failure posts sendFailed");
+  assert.strictEqual(httpFailed.id, httpFailUser.message.id, "sendFailed carries the bubble id");
+  assert.strictEqual(httpFailed.text, "HTTP_FAIL please");
+  assert.ok(
+    posted.some((item) => item.type === "error" && /HTTP 500/.test(item.message)),
+    "POST /prompt failure keeps the error line"
+  );
+
+  provider.ensureReady = async () => {
+    throw new Error("OpenCode non risponde");
+  };
+  posted.length = 0;
+  promptBodies.length = 0;
+  await provider.onMessage({ type: "send", text: "offline text", delivery: "queue" });
+  const offlineFailed = posted.find((item) => item.type === "sendFailed");
+  assert.ok(offlineFailed, "ensureReady failure posts sendFailed");
+  assert.match(offlineFailed.id, /^local-\d+-\d+$/);
+  assert.strictEqual(offlineFailed.text, "offline text");
+  assert.ok(!posted.some((item) => item.type === "userMessage"), "no bubble for failed ensureReady");
+  assert.ok(
+    posted.some((item) => item.type === "error" && /non risponde/.test(item.message)),
+    "ensureReady failure posts the error line"
+  );
+  provider.ensureReady = sendOriginalEnsureReady;
+
+  let releaseSendGate = null;
+  const sendGate = new Promise((resolve) => {
+    releaseSendGate = resolve;
+  });
+  let gateCalls = 0;
+  provider.ensureReady = () => {
+    gateCalls += 1;
+    return sendGate;
+  };
+  posted.length = 0;
+  promptBodies.length = 0;
+  const sendA = provider.onMessage({ type: "send", text: "AA", delivery: "queue" });
+  const sendB = provider.onMessage({ type: "send", text: "BB", delivery: "queue" });
+  releaseSendGate();
+  await Promise.all([sendA, sendB]);
+  assert.strictEqual(gateCalls, 2);
+  const twoUsers = posted.filter((item) => item.type === "userMessage");
+  assert.strictEqual(twoUsers.length, 2);
+  assert.notStrictEqual(twoUsers[0].message.id, twoUsers[1].message.id, "local ids are unique");
+  assert.deepStrictEqual(
+    twoUsers.map((item) => item.message.text).sort(),
+    ["AA", "BB"]
+  );
+  assert.ok(!posted.some((item) => item.type === "sendFailed"));
+  provider.ensureReady = sendOriginalEnsureReady;
+
+  let inboxCalls = 0;
+  provider.refreshInbox = async () => {
+    inboxCalls += 1;
+    if (inboxCalls > 1) throw new Error("inbox boom");
+  };
+  posted.length = 0;
+  promptBodies.length = 0;
+  const outputBeforeInbox = outputLines.length;
+  await provider.onMessage({ type: "send", text: "accepted prompt", delivery: "queue" });
+  assert.strictEqual(inboxCalls, 2, "ensureReady refreshed the inbox once, send refreshed it again");
+  assert.ok(promptBodies.some((body) => body.text === "accepted prompt"));
+  assert.ok(
+    !posted.some((item) => item.type === "sendFailed"),
+    "refreshInbox error is not a send failure"
+  );
+  assert.ok(
+    !posted.some((item) => item.type === "error"),
+    "refreshInbox error does not post an error line"
+  );
+  assert.ok(
+    outputLines.slice(outputBeforeInbox).some((line) => line.includes("[inbox]")),
+    "refreshInbox error is logged"
+  );
+  provider.refreshInbox = sendOriginalRefreshInbox;
+
+  provider.ensureReady = async () => {};
+  provider.server.stopping = true;
+  posted.length = 0;
+  promptBodies.length = 0;
+  await provider.onMessage({
+    type: "send",
+    text: "recovered while stopping flag stuck",
+    delivery: "queue",
+  });
+  assert.ok(
+    posted.some(
+      (item) =>
+        item.type === "userMessage" &&
+        item.message.text === "recovered while stopping flag stuck"
+    ),
+    "stuck server.stopping flag does not suppress a healthy send"
+  );
+  assert.ok(
+    promptBodies.some((body) => body.text === "recovered while stopping flag stuck"),
+    "stuck server.stopping flag still posts the prompt"
+  );
+  assert.ok(!posted.some((item) => item.type === "sendFailed"));
+  assert.ok(!posted.some((item) => item.type === "error"));
+  provider.server.stopping = false;
+  provider.ensureReady = sendOriginalEnsureReady;
+
+  let rejectRestartReady = null;
+  let restartReadyCalls = 0;
+  provider.ensureReady = () => {
+    restartReadyCalls += 1;
+    if (restartReadyCalls === 1) {
+      return new Promise((_, reject) => {
+        rejectRestartReady = reject;
+      });
+    }
+    provider.serverStopped = false;
+    provider.server.stopping = false;
+    return Promise.resolve();
+  };
+  posted.length = 0;
+  promptBodies.length = 0;
+  const restartingSend = provider.onMessage({
+    type: "send",
+    text: "restarted during start",
+    delivery: "queue",
+  });
+  await provider.restart();
+  assert.strictEqual(provider.serverStopped, false, "new ensureReady reset serverStopped");
+  assert.strictEqual(provider.server.stopping, false, "new ensureReady reset stopping");
+  rejectRestartReady(new Error("restart interrupted"));
+  await restartingSend;
+  const restartFailed = posted.find((item) => item.type === "sendFailed");
+  assert.ok(restartFailed, "restart during start posts sendFailed");
+  assert.strictEqual(restartFailed.text, "restarted during start");
+  assert.ok(!posted.some((item) => item.type === "userMessage"), "no bubble on restart failure");
+  assert.ok(
+    !posted.some((item) => item.type === "error"),
+    "restart during start posts no error line"
+  );
+  provider.ensureReady = sendOriginalEnsureReady;
+
+  let rejectStopReady = null;
+  provider.ensureReady = () =>
+    new Promise((_, reject) => {
+      rejectStopReady = reject;
+    });
+  posted.length = 0;
+  promptBodies.length = 0;
+  const stoppedSend = provider.onMessage({
+    type: "send",
+    text: "stopped during start",
+    delivery: "queue",
+  });
+  const previousWarning = warningAnswer;
+  warningAnswer = (rest) => (rest.includes("Stop chat server") ? "Stop chat server" : undefined);
+  await provider.stopServer();
+  warningAnswer = previousWarning;
+  rejectStopReady(new Error("server stopped"));
+  await stoppedSend;
+  const stopFailed = posted.find((item) => item.type === "sendFailed");
+  assert.ok(stopFailed, "stop during start posts sendFailed");
+  assert.strictEqual(stopFailed.text, "stopped during start");
+  assert.ok(!posted.some((item) => item.type === "userMessage"), "no bubble on stop failure");
+  assert.ok(!posted.some((item) => item.type === "error"), "stop during start posts no error line");
+  provider.ensureReady = sendOriginalEnsureReady;
+
+  // 9. Real media/chat.js: prefill keeps the draft, sendFailed restores the
+  //    text in order and removes the local user bubble.
+  const joinBlocks = (a, b) => String(a).replace(/\n+$/, "") + "\n\n" + String(b);
+  const firstBlock = "File: `a.txt` (lines 1-1)\n\n```txt\nhello\n```\n";
+  const secondBlock = "File: `b.txt` (lines 2-2)\n\n```js\nconst x = 1;\n```\n";
+  const fallbackChat = loadChat();
+  const draft = "Why does this function return null for empty input?";
+  fallbackChat.input.value = draft;
+  const focusBefore = fallbackChat.input.focusCalls;
+  fallbackChat.receive({ type: "prefill", text: firstBlock });
+  assert.strictEqual(fallbackChat.input.value, joinBlocks(draft, firstBlock));
+  assert.strictEqual(fallbackChat.input.selectionStart, fallbackChat.input.value.length);
+  assert.strictEqual(fallbackChat.input.selectionEnd, fallbackChat.input.value.length);
+  assert.ok(fallbackChat.input.focusCalls > focusBefore, "prefill focuses the box");
+  assert.strictEqual(fallbackChat.input.style.height, "20px", "prefill resizes the box");
+
+  fallbackChat.receive({ type: "prefill", text: secondBlock });
+  assert.strictEqual(
+    fallbackChat.input.value,
+    joinBlocks(joinBlocks(draft, firstBlock), secondBlock)
+  );
+  assert.ok(
+    fallbackChat.input.value.indexOf("hello") < fallbackChat.input.value.indexOf("const x"),
+    "both blocks stay in order"
+  );
+  assert.ok(
+    !fallbackChat.input.value.includes("\n\n\n"),
+    "no double blank lines from trailing newlines"
+  );
+
+  const emptyChat = loadChat();
+  emptyChat.input.value = "   \n";
+  emptyChat.receive({ type: "prefill", text: firstBlock });
+  assert.strictEqual(emptyChat.input.value, firstBlock, "empty box gets exactly the code block");
+
+  const failedChat = loadChat();
+  failedChat.input.value = "sent then failed";
+  failedChat.sendBtn.dispatch("click");
+  assert.strictEqual(failedChat.input.value, "", "send clears the box immediately");
+  assert.strictEqual(
+    failedChat.posted.filter((item) => item.type === "send").pop().text,
+    "sent then failed"
+  );
+  failedChat.receive({
+    type: "userMessage",
+    message: { id: "local-fail-1", role: "user", text: "sent then failed" },
+  });
+  failedChat.receive({
+    type: "userMessage",
+    message: { id: "local-keep", role: "user", text: "keep" },
+  });
+  assert.strictEqual(userBubbles(failedChat).length, 2);
+  failedChat.receive({ type: "sendFailed", id: "local-fail-1", text: "sent then failed" });
+  assert.strictEqual(failedChat.input.value, "sent then failed");
+  assert.deepStrictEqual(
+    userBubbles(failedChat).map((node) => node.dataset.id),
+    ["local-keep"]
+  );
+  failedChat.receive({
+    type: "userMessage",
+    message: { id: "local-fail-1", role: "user", text: "again" },
+  });
+  assert.strictEqual(
+    userBubbles(failedChat).filter((node) => node.dataset.id === "local-fail-1").length,
+    1,
+    "removed id is not kept in the node cache"
+  );
+
+  const mergeChat = loadChat();
+  mergeChat.input.value = "new typed";
+  mergeChat.receive({ type: "sendFailed", id: "local-a", text: "failed old" });
+  assert.strictEqual(mergeChat.input.value, "failed old\n\nnew typed");
+
+  const orderChat = loadChat();
+  orderChat.input.value = "user followed up";
+  orderChat.receive({ type: "sendFailed", id: "local-a", text: "A" });
+  orderChat.receive({ type: "sendFailed", id: "local-b", text: "B" });
+  assert.strictEqual(orderChat.input.value, "A\n\nB\n\nuser followed up");
+
+  const emptyOrderChat = loadChat();
+  emptyOrderChat.receive({ type: "sendFailed", id: "local-a", text: "A" });
+  emptyOrderChat.receive({ type: "sendFailed", id: "local-b", text: "B" });
+  assert.strictEqual(emptyOrderChat.input.value, "A\n\nB");
+
+  const prefillAfterFail = loadChat();
+  prefillAfterFail.receive({ type: "sendFailed", id: "local-a", text: "A" });
+  prefillAfterFail.receive({ type: "prefill", text: firstBlock });
+  assert.strictEqual(prefillAfterFail.input.value, joinBlocks("A", firstBlock));
+  prefillAfterFail.receive({ type: "sendFailed", id: "local-b", text: "B" });
+  assert.strictEqual(
+    prefillAfterFail.input.value,
+    joinBlocks(joinBlocks("A", "B"), firstBlock),
+    "earlier failure stays before later failure and the prefilled block"
+  );
+
+  const rewriteChat = loadChat();
+  rewriteChat.receive({ type: "sendFailed", id: "local-a", text: "A" });
+  rewriteChat.input.value = "ABC";
+  rewriteChat.receive({ type: "sendFailed", id: "local-b", text: "X" });
+  assert.strictEqual(
+    rewriteChat.input.value,
+    "X\n\nABC",
+    "edited box is treated as user text, not as restored text"
+  );
+
+  const leadingLinesChat = loadChat();
+  leadingLinesChat.receive({ type: "sendFailed", id: "local-a", seq: 1, text: "A" });
+  leadingLinesChat.input.value = "A\n\n\nhello";
+  leadingLinesChat.receive({ type: "sendFailed", id: "local-b", seq: 2, text: "X" });
+  assert.strictEqual(
+    leadingLinesChat.input.value,
+    "A\n\nX\n\n\nhello",
+    "user-typed leading blank lines are preserved"
+  );
+
+  const seqOrderChat = loadChat();
+  seqOrderChat.receive({ type: "sendFailed", id: "local-b", seq: 2, text: "second" });
+  seqOrderChat.receive({ type: "sendFailed", id: "local-a", seq: 1, text: "first" });
+  assert.strictEqual(
+    seqOrderChat.input.value,
+    "first\n\nsecond",
+    "failed texts are restored in send order"
+  );
+
+  // 10. Real chat.js wired to the extension provider: a successful send keeps
+  //     the box empty, an HTTP failure restores before text typed meanwhile,
+  //     and an unreachable server shows the error without leaving a bubble.
+  const bridge = (chat) => {
+    const pending = [];
+    provider.post = (type, payload = {}) => {
+      posted.push({ type, ...payload });
+      chat.receive({ type, ...payload });
+    };
+    chat.setOnPost((message) => {
+      if (message.type === "ready") return undefined;
+      const promise = provider.onMessage(message);
+      pending.push(promise);
+      return promise;
+    });
+    return pending;
+  };
+
+  provider.serverStopped = false;
+  provider.ensureReady = sendOriginalEnsureReady;
+  provider.refreshInbox = sendOriginalRefreshInbox;
+
+  posted.length = 0;
+  promptBodies.length = 0;
+  const successChat = loadChat();
+  const successPending = bridge(successChat);
+  successChat.input.value = "hello from the box";
+  successChat.sendBtn.dispatch("click");
+  assert.strictEqual(successChat.input.value, "", "box stays empty after send starts");
+  await Promise.all(successPending.splice(0));
+  assert.ok(promptBodies.some((body) => body.text === "hello from the box"));
+  assert.strictEqual(successChat.input.value, "", "accepted send leaves the box empty");
+  const successBubbles = userBubbles(successChat);
+  assert.strictEqual(successBubbles.length, 1, "accepted send shows one user bubble");
+  assert.strictEqual(successBubbles[0].children[1].textContent, "hello from the box");
+  assert.ok(!systemLines(successChat).some((line) => line.startsWith("Error:")));
+
+  provider.ensureReady = async () => {
+    throw new Error(
+      "OpenCode non risponde (fetch failed). Controlla il comando opencodeChat.server.command."
+    );
+  };
+  posted.length = 0;
+  promptBodies.length = 0;
+  const downChat = loadChat();
+  const downPending = bridge(downChat);
+  downChat.input.value = "typed while down";
+  downChat.sendBtn.dispatch("click");
+  assert.strictEqual(downChat.input.value, "");
+  await Promise.all(downPending.splice(0));
+  assert.ok(
+    posted.some(
+      (item) => item.type === "sendFailed" && item.text === "typed while down" && item.id
+    )
+  );
+  assert.ok(
+    posted.some(
+      (item) =>
+        item.type === "error" &&
+        /non risponde/.test(item.message) &&
+        /fetch failed/.test(item.message)
+    )
+  );
+  assert.strictEqual(downChat.input.value, "typed while down", "failed text is back in the box");
+  assert.strictEqual(
+    userBubbles(downChat).length,
+    0,
+    "no user bubble remains for the failed send"
+  );
+  assert.ok(
+    systemLines(downChat).some((line) => line.includes("Error:") && line.includes("fetch failed")),
+    "the error line is shown"
+  );
+
+  provider.ensureReady = sendOriginalEnsureReady;
+  posted.length = 0;
+  promptBodies.length = 0;
+  const pendingChat = loadChat();
+  const pendingHttp = bridge(pendingChat);
+  pendingChat.input.value = "SLOW_HTTP_FAIL one";
+  pendingChat.sendBtn.dispatch("click");
+  assert.strictEqual(pendingChat.input.value, "");
+  const held = await nextHeldPrompt();
+  assert.strictEqual(held.body.text, "SLOW_HTTP_FAIL one");
+  assert.strictEqual(
+    userBubbles(pendingChat).length,
+    1,
+    "local bubble shown while the prompt is pending"
+  );
+  pendingChat.input.value = "new text typed meanwhile";
+  held.res.writeHead(500, { "Content-Type": "application/json" });
+  held.res.end(JSON.stringify({ error: "prompt refused" }));
+  await Promise.all(pendingHttp.splice(0));
+  assert.strictEqual(
+    pendingChat.input.value,
+    "SLOW_HTTP_FAIL one\n\nnew text typed meanwhile",
+    "failed text goes before text typed meanwhile"
+  );
+  assert.strictEqual(userBubbles(pendingChat).length, 0, "failed user bubble is removed");
+  assert.ok(
+    posted.some((item) => item.type === "sendFailed" && item.text === "SLOW_HTTP_FAIL one")
+  );
+  assert.ok(posted.some((item) => item.type === "error" && /HTTP 500/.test(item.message)));
+  assert.ok(
+    systemLines(pendingChat).some((line) => line.includes("Error:") && line.includes("HTTP 500"))
+  );
+
+  posted.length = 0;
+  promptBodies.length = 0;
+  const outOfOrderChat = loadChat();
+  const outOfOrderPending = bridge(outOfOrderChat);
+  outOfOrderChat.input.value = "SLOW_HTTP_FAIL first_sent";
+  outOfOrderChat.sendBtn.dispatch("click");
+  const firstHeld = await nextHeldPrompt();
+  outOfOrderChat.input.value = "SLOW_HTTP_FAIL second_sent";
+  outOfOrderChat.sendBtn.dispatch("click");
+  const secondHeld = await nextHeldPrompt();
+  const firstSendPromise = outOfOrderPending[0];
+  const secondSendPromise = outOfOrderPending[1];
+  secondHeld.res.writeHead(500, { "Content-Type": "application/json" });
+  secondHeld.res.end(JSON.stringify({ error: "prompt refused" }));
+  await secondSendPromise;
+  assert.strictEqual(
+    outOfOrderChat.input.value,
+    "SLOW_HTTP_FAIL second_sent",
+    "later send failing first restores its text first"
+  );
+  firstHeld.res.writeHead(500, { "Content-Type": "application/json" });
+  firstHeld.res.end(JSON.stringify({ error: "prompt refused" }));
+  await firstSendPromise;
+  assert.strictEqual(
+    outOfOrderChat.input.value,
+    "SLOW_HTTP_FAIL first_sent\n\nSLOW_HTTP_FAIL second_sent",
+    "out-of-order failures are restored in send order"
+  );
+  assert.strictEqual(userBubbles(outOfOrderChat).length, 0, "both failed bubbles are removed");
+
+  // Leave provider/server state as found.
+  provider.post = (type, payload = {}) => posted.push({ type, ...payload });
+  provider.ensureReady = sendOriginalEnsureReady;
+  provider.refreshInbox = sendOriginalRefreshInbox;
+  settings.ui = sendSavedUi;
+  provider.forcedNative = sendSavedForcedNative;
+  provider.sessionID = sendSavedSessionID;
+  provider.serverStopped = sendSavedServerStopped;
+  provider.lifecycleEpoch = sendSavedEpoch;
+  provider.server.url = sendSavedServer.url;
+  provider.server.version = sendSavedServer.version;
+  provider.server.password = sendSavedServer.password;
+  provider.server.generation = sendSavedServer.generation;
+  provider.events?.stop();
+  provider.events = null;
+  if (provider.permissionTimer) {
+    clearInterval(provider.permissionTimer);
+    provider.permissionTimer = null;
+  }
+  for (const response of eventResponses) {
+    if (!response.writableEnded) response.end();
+  }
+  eventResponses = [];
+
+  console.log("    chat extension draft / sendFailed OK");
   console.log("    chat extension MCP picker / stop server OK");
 }
 
@@ -771,6 +1455,14 @@ main()
     process.exitCode = 1;
   })
   .finally(() => {
+    if (provider) {
+      provider.events?.stop();
+      if (provider.permissionTimer) clearInterval(provider.permissionTimer);
+    }
+    for (const response of eventResponses) {
+      if (!response.writableEnded) response.end();
+    }
     server.close();
+    if (typeof server.closeAllConnections === "function") server.closeAllConnections();
     fs.rmSync(tmp, { recursive: true, force: true });
   });
