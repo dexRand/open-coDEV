@@ -3329,11 +3329,151 @@ print("    Windows editor doctor without python-debug OK")
 PY
 env "${VW_ENV[@]}" ./install.sh --uninstall >"$VW/uninstall.log" 2>&1
 [[ ! -e "$VW_HOME/.config/opencode/bin/open-codev-wsl-editor.py" ]]
-if compgen -G "$VW_HOME/.vscodium-server/extensions/local.opencode-chat-*" >/dev/null; then
-  echo "    uninstall left the local extensions in the WSL server"
+[[ ! -e "$VW_HOME/.config/opencode/wsl-editor.json" ]]
+grep -q "removed: $VW_HOME/.config/opencode/wsl-editor.json" "$VW/uninstall.log"
+for ext in local.opencode-chat local.opencode-add-to-chat local.opencode-python-debug \
+  local.open-codev-shop; do
+  if compgen -G "$VW_HOME/.vscodium-server/extensions/$ext-*" >/dev/null; then
+    echo "    uninstall left the local extensions in the WSL server"
+    exit 1
+  fi
+done
+echo "    Windows editor open/doctor/uninstall OK"
+
+# A second Windows-mode install writes wsl-editor.json again, and doctor sees it.
+env "${VW_ENV[@]}" ./install.sh --non-interactive --skip-skills --skip-shell \
+  >"$VW/win2.log" 2>&1 || { cat "$VW/win2.log"; exit 1; }
+[[ -f "$VW_HOME/.config/opencode/wsl-editor.json" ]]
+env "${VW_ENV[@]}" python3 scripts/doctor.py --no-network --json >"$VW/doctor-win2.json" || true
+python3 - "$VW/doctor-win2.json" <<'PY'
+import json
+import sys
+
+checks = {item["name"]: item for item in json.load(open(sys.argv[1], encoding="utf-8"))["checks"]}
+assert checks["extensions"]["status"] == "ok", checks["extensions"]
+assert "VSCodium for Windows" in checks["wsl"]["message"], checks["wsl"]
+print("    Windows editor reinstalled OK")
+PY
+
+# Deterministic Linux editor PATH: system tools without any host code CLI,
+# plus a stub codium that lists/installs extensions in ~/.vscode-oss/extensions.
+VW_LIN_BIN="$VW/linbin"
+VW_SYSBIN="$VW/sysbin"
+mkdir -p "$VW_LIN_BIN" "$VW_SYSBIN" "$VW_HOME/.vscode-oss/extensions"
+for dir in /usr/local/bin /usr/bin /bin; do
+  for file in "$dir"/*; do
+    [[ -e "$file" && ! -d "$file" && -x "$file" ]] || continue
+    name="$(basename "$file")"
+    case "$name" in
+      code|code-oss|codium|code-insiders) continue ;;
+    esac
+    [[ -e "$VW_SYSBIN/$name" ]] || ln -s "$file" "$VW_SYSBIN/$name" 2>/dev/null || true
+  done
+done
+ln -sf "$(command -v python3)" "$VW_SYSBIN/python3"
+cat > "$VW_LIN_BIN/codium" <<'SH'
+#!/usr/bin/env bash
+ext="$HOME/.vscode-oss/extensions"
+case "$1" in
+  --install-extension) mkdir -p "$ext/$2-9.9.9" ;;
+  --uninstall-extension) rm -rf "$ext/$2"-* ;;
+  --list-extensions)
+    for dir in "$ext"/*/; do
+      [[ -d "$dir" ]] && basename "${dir%-*}"
+    done ;;
+esac
+SH
+chmod +x "$VW_LIN_BIN/codium"
+VW_L_ENV=(PATH="$VW_LIN_BIN:$VW_BIN:$VW_SYSBIN" HOME="$VW_HOME" OPEN_CODEV_WSL=1
+  OPEN_CODEV_WSL_INTEROP=1 WSL_DISTRO_NAME=TestDistro)
+linux_doctor_ok() { # doctor-json label
+  python3 - "$1" <<'PY'
+import json
+import sys
+
+checks = {item["name"]: item for item in json.load(open(sys.argv[1], encoding="utf-8"))["checks"]}
+assert checks["extensions"]["status"] == "ok", checks["extensions"]
+assert "4 local extensions" in checks["extensions"]["message"], checks["extensions"]
+assert "editor Linux (WSLg)" in checks["wsl"]["message"], checks["wsl"]
+PY
+}
+# Dry-run, invalid selections, and MCP-only/list commands keep the file.
+env "${VW_L_ENV[@]}" ./install.sh --wsl-editor linux --dry-run --non-interactive \
+  --skip-skills --skip-shell >"$VW/linux-dry.log" 2>&1 || { cat "$VW/linux-dry.log"; exit 1; }
+[[ -f "$VW_HOME/.config/opencode/wsl-editor.json" ]]
+if grep -q 'removed stale Windows editor state' "$VW/linux-dry.log"; then
+  echo "    Linux dry-run removed wsl-editor.json"
   exit 1
 fi
-echo "    Windows editor open/doctor/uninstall OK"
+if env "${VW_L_ENV[@]}" ./install.sh --wsl-editor linux --with-lang nosuchlang \
+  --non-interactive --skip-skills --skip-shell >"$VW/linux-badlang.log" 2>&1; then
+  echo "    expected an invalid language selection to fail"
+  exit 1
+fi
+[[ -f "$VW_HOME/.config/opencode/wsl-editor.json" ]]
+if env "${VW_L_ENV[@]}" ./install.sh --wsl-editor linux --with-skill nosuchskill \
+  --non-interactive --skip-shell >"$VW/linux-badskill.log" 2>&1; then
+  echo "    expected an invalid skill selection to fail"
+  exit 1
+fi
+[[ -f "$VW_HOME/.config/opencode/wsl-editor.json" ]]
+env "${VW_L_ENV[@]}" ./install.sh --wsl-editor linux --mcp-only --non-interactive \
+  >"$VW/linux-mcp-only.log" 2>&1 || { cat "$VW/linux-mcp-only.log"; exit 1; }
+[[ -f "$VW_HOME/.config/opencode/wsl-editor.json" ]]
+for flag in --list-langs --list-skills --list-mcp; do
+  env "${VW_L_ENV[@]}" ./install.sh --wsl-editor linux "$flag" \
+    >"$VW/linux$flag.log" 2>&1 || { cat "$VW/linux$flag.log"; exit 1; }
+  [[ -f "$VW_HOME/.config/opencode/wsl-editor.json" ]]
+done
+# Switching to the Linux editor removes the stale file and doctor checks Linux.
+env "${VW_L_ENV[@]}" ./install.sh --wsl-editor linux --non-interactive \
+  --skip-skills --skip-shell >"$VW/linux-switch.log" 2>&1 || { cat "$VW/linux-switch.log"; exit 1; }
+[[ ! -e "$VW_HOME/.config/opencode/wsl-editor.json" ]]
+grep -q 'removed stale Windows editor state' "$VW/linux-switch.log"
+for ext in local.opencode-chat local.opencode-add-to-chat local.opencode-python-debug \
+  local.open-codev-shop; do
+  compgen -G "$VW_HOME/.vscode-oss/extensions/$ext-*" >/dev/null || {
+    echo "    Linux install did not copy $ext"
+    exit 1
+  }
+done
+env "${VW_L_ENV[@]}" python3 scripts/doctor.py --no-network --json >"$VW/doctor-linux.json" || true
+linux_doctor_ok "$VW/doctor-linux.json"
+# No stale file: no removal line.
+env "${VW_L_ENV[@]}" ./install.sh --wsl-editor linux --non-interactive \
+  --skip-skills --skip-shell >"$VW/linux-again.log" 2>&1 || { cat "$VW/linux-again.log"; exit 1; }
+if grep -q 'removed stale Windows editor state' "$VW/linux-again.log"; then
+  echo "    Linux install removed a missing wsl-editor.json"
+  exit 1
+fi
+# EDITOR_CLI=codium inside WSL also switches away from the Windows editor.
+env "${VW_ENV[@]}" ./install.sh --non-interactive --skip-skills --skip-shell \
+  >"$VW/win3.log" 2>&1 || { cat "$VW/win3.log"; exit 1; }
+[[ -f "$VW_HOME/.config/opencode/wsl-editor.json" ]]
+env "${VW_L_ENV[@]}" EDITOR_CLI=codium ./install.sh --non-interactive \
+  --skip-skills --skip-shell >"$VW/linux-editor-cli.log" 2>&1 || {
+  cat "$VW/linux-editor-cli.log"
+  exit 1
+}
+[[ ! -e "$VW_HOME/.config/opencode/wsl-editor.json" ]]
+grep -q 'removed stale Windows editor state' "$VW/linux-editor-cli.log"
+env "${VW_L_ENV[@]}" python3 scripts/doctor.py --no-network --json >"$VW/doctor-editor-cli.json" || true
+linux_doctor_ok "$VW/doctor-editor-cli.json"
+# Non-WSL uninstall leaves the file alone and prints no wsl-editor line.
+NU="$TMP_HOME/uninstall-nowsl-wsl-editor"
+mkdir -p "$NU/.config/opencode"
+printf '{}\n' > "$NU/.config/opencode/wsl-editor.json"
+HOME="$NU" OPEN_CODEV_WSL=0 EDITOR_CLI=none ./install.sh --uninstall --dry-run \
+  >"$VW/uninstall-nowsl-dry.log" 2>&1
+if grep -q 'wsl-editor.json' "$VW/uninstall-nowsl-dry.log"; then
+  echo "    non-WSL uninstall dry-run mentioned wsl-editor.json"
+  exit 1
+fi
+[[ -f "$NU/.config/opencode/wsl-editor.json" ]]
+HOME="$NU" OPEN_CODEV_WSL=0 EDITOR_CLI=none ./install.sh --uninstall \
+  >"$VW/uninstall-nowsl.log" 2>&1
+[[ -f "$NU/.config/opencode/wsl-editor.json" ]]
+echo "    Linux editor switch OK"
 
 echo "==> editor detection"
 EDIT_BIN="$TMP_HOME/editbin"
