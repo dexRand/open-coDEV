@@ -100,6 +100,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Shop: after **Set token**, **Repair** uses the new GitHub token without asking again.
 - Variables added with **Configure** to an imported Docker MCP server reach the container.
 - Symlinked `settings.json` and `opencode.jsonc` stay symlinks: the linked file is updated.
+- `ocdoctor` checks the extensions in the right editor and does not require the Python
+  debug one.
 
 ## [0.4.0] - 2026-12-22
 

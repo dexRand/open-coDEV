@@ -2897,6 +2897,19 @@ assert off["wsl"]["status"] == "warn", off["wsl"]
 assert "WSLInterop" in off["wsl"]["message"] or "wsl --shutdown" in off["wsl"]["message"], off["wsl"]
 print("    Windows editor doctor OK")
 PY
+# python-debug comes only with the Python pack, so it is optional.
+rm -rf "$VW_HOME"/.vscodium-server/extensions/local.opencode-python-debug-*
+env "${VW_ENV[@]}" python3 scripts/doctor.py --no-network --json >"$VW/doctor-optional.json" || true
+python3 - "$VW/doctor-optional.json" <<'PY'
+import json
+import sys
+
+checks = {item["name"]: item for item in json.load(open(sys.argv[1], encoding="utf-8"))["checks"]}
+ext = checks["extensions"]
+assert ext["status"] == "ok", ext
+assert "python-debug not installed" in ext["message"], ext
+print("    Windows editor doctor without python-debug OK")
+PY
 env "${VW_ENV[@]}" ./install.sh --uninstall >"$VW/uninstall.log" 2>&1
 [[ ! -e "$VW_HOME/.config/opencode/bin/open-codev-wsl-editor.py" ]]
 if compgen -G "$VW_HOME/.vscodium-server/extensions/local.opencode-chat-*" >/dev/null; then
@@ -2966,6 +2979,145 @@ else
 fi
 OPEN_CODEV_WSL=0 python3 scripts/doctor.py --no-network --json >"$TMP_HOME/nowsl.json" || true
 python3 -c 'import json,sys; assert "wsl" not in {c["name"] for c in json.load(open(sys.argv[1]))["checks"]}' "$TMP_HOME/nowsl.json"
+
+echo "==> doctor extensions"
+DX="$TMP_HOME/doctor-ext"
+mkdir -p "$DX"
+ALL_EXT=(local.opencode-chat local.opencode-add-to-chat local.opencode-python-debug local.open-codev-shop)
+REQ_EXT=(local.opencode-chat local.opencode-add-to-chat local.open-codev-shop)
+dx_bin_reset() {
+  rm -rf "${DX:?}/bin"
+  mkdir -p "$DX/bin"
+  ln -sf "$(command -v python3)" "$DX/bin/python3"
+}
+# Stub CLI: --list-extensions lists extension dirs in its config folder.
+dx_stub() { # name folder
+  cat > "$DX/bin/$1" <<SH
+#!/bin/sh
+case "\$1" in
+  --list-extensions)
+    for dir in "\$HOME/$2"/*/; do
+      if [ -d "\$dir" ]; then basename "\${dir%-*}"; fi
+    done ;;
+esac
+SH
+  chmod +x "$DX/bin/$1"
+}
+dx_fail_stub() { # name
+  cat > "$DX/bin/$1" <<'SH'
+#!/bin/sh
+echo "cannot list extensions" >&2
+exit 1
+SH
+  chmod +x "$DX/bin/$1"
+}
+dx_ext() { # home folder ext-id...
+  local home="$1" folder="$2"
+  shift 2
+  local id
+  for id in "$@"; do
+    mkdir -p "$home/$folder/$id-1.0.0"
+  done
+}
+dx_doctor() { # home out-file
+  HOME="$1" PATH="$DX/bin:/usr/bin:/bin" OPEN_CODEV_WSL=0 \
+    python3 scripts/doctor.py --no-network --json >"$2" || true
+}
+dx_assert() { # file status [=exact | substring | !absent]...
+  python3 - "$@" <<'PY'
+import json
+import sys
+
+path, status, *checks = sys.argv[1:]
+ext = next(
+    item
+    for item in json.load(open(path, encoding="utf-8"))["checks"]
+    if item["name"] == "extensions"
+)
+assert ext["status"] == status, ext
+for check in checks:
+    if check.startswith("!"):
+        assert check[1:] not in ext["message"], ext
+    elif check.startswith("="):
+        assert ext["message"] == check[1:], ext
+    else:
+        assert check in ext["message"], ext
+print(f"    extensions {status}: {ext['message']}")
+PY
+}
+# Both code and codium: the install went into codium's extension folder.
+dx_bin_reset
+dx_stub codium ".vscode-oss/extensions"
+dx_stub code ".vscode/extensions"
+dx_ext "$DX/a" ".vscode-oss/extensions" "${ALL_EXT[@]}"
+dx_doctor "$DX/a" "$DX/a.json"
+dx_assert "$DX/a.json" ok "=4 local extensions"
+# Both, but only code has the extensions (install with EDITOR_CLI=code).
+dx_bin_reset
+dx_stub codium ".vscode-oss/extensions"
+dx_stub code ".vscode/extensions"
+dx_ext "$DX/b" ".vscode/extensions" "${ALL_EXT[@]}"
+dx_doctor "$DX/b" "$DX/b.json"
+dx_assert "$DX/b.json" ok "=4 local extensions"
+# python-debug is optional (--only-lang c or --without-lang python).
+dx_bin_reset
+dx_stub codium ".vscode-oss/extensions"
+dx_ext "$DX/c" ".vscode-oss/extensions" "${REQ_EXT[@]}"
+dx_doctor "$DX/c" "$DX/c.json"
+dx_assert "$DX/c.json" ok \
+  "=3 local extensions (python-debug not installed: it comes with the Python pack)"
+# A required extension is still reported, and python-debug is not named.
+dx_bin_reset
+dx_stub codium ".vscode-oss/extensions"
+dx_ext "$DX/d" ".vscode-oss/extensions" \
+  local.opencode-add-to-chat local.opencode-python-debug local.open-codev-shop
+dx_doctor "$DX/d" "$DX/d.json"
+dx_assert "$DX/d.json" warn "=missing: local.opencode-chat" "!python-debug"
+# No local extensions anywhere: only the three required ones are named.
+dx_bin_reset
+dx_stub codium ".vscode-oss/extensions"
+dx_stub code ".vscode/extensions"
+mkdir -p "$DX/e"
+dx_doctor "$DX/e" "$DX/e.json"
+dx_assert "$DX/e.json" warn \
+  "=missing: local.opencode-chat, local.opencode-add-to-chat, local.open-codev-shop" \
+  "!python-debug"
+# A failing CLI is skipped; list failed only when all of them fail.
+dx_bin_reset
+dx_fail_stub code-oss
+dx_stub codium ".vscode-oss/extensions"
+dx_ext "$DX/f" ".vscode-oss/extensions" "${ALL_EXT[@]}"
+dx_doctor "$DX/f" "$DX/f.json"
+dx_assert "$DX/f.json" ok "=4 local extensions" "!list failed"
+dx_bin_reset
+dx_fail_stub code-oss
+dx_fail_stub codium
+dx_fail_stub code
+dx_fail_stub code-insiders
+dx_doctor "$DX/f" "$DX/f2.json"
+dx_assert "$DX/f2.json" warn "list failed" "cannot list extensions"
+# code-insiders (supported as EDITOR_CLI by install.sh) is a candidate too.
+dx_bin_reset
+dx_stub code-insiders ".vscode-insiders/extensions"
+dx_ext "$DX/g" ".vscode-insiders/extensions" "${ALL_EXT[@]}"
+dx_doctor "$DX/g" "$DX/g.json"
+dx_assert "$DX/g.json" ok "=4 local extensions"
+# Extension ids are matched case-insensitively.
+dx_bin_reset
+dx_stub codium ".vscode-oss/extensions"
+for id in "${ALL_EXT[@]}"; do
+  mkdir -p "$DX/h/.vscode-oss/extensions/${id^^}-1.0.0"
+done
+dx_doctor "$DX/h" "$DX/h.json"
+dx_assert "$DX/h.json" ok "=4 local extensions"
+# A listing without local extensions is skipped in favour of a later one.
+dx_bin_reset
+dx_stub codium ".vscode-oss/extensions"
+dx_stub code ".vscode/extensions"
+dx_ext "$DX/i" ".vscode-oss/extensions" publisher.unrelated
+dx_ext "$DX/i" ".vscode/extensions" "${ALL_EXT[@]}"
+dx_doctor "$DX/i" "$DX/i.json"
+dx_assert "$DX/i.json" ok "=4 local extensions"
 
 echo "==> chat extension"
 if [[ -n "$NODE_BIN" ]]; then
