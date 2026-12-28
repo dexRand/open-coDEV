@@ -344,6 +344,63 @@ if [[ -e "$TMP_HOME/.config/opencode/opencode.jsonc" ]]; then
   exit 1
 fi
 
+# Readers undo shlex.quote and accept the existing quoting forms (issue #70).
+APOS_HOME="$TMP_HOME/apos-home"
+mkdir -p "$APOS_HOME/.config/opencode" "$APOS_HOME/Ann's docs" "$APOS_HOME/b"
+printf '%s\n' "$APOS_HOME/Ann's docs:$APOS_HOME/b" | \
+  HOME="$APOS_HOME" python3 scripts/secrets.py set OPENCODE_MCP_FS_DIRS --stdin >/dev/null
+echo x > "$APOS_HOME/Ann's docs/kc"
+printf '%s\n' "$APOS_HOME/Ann's docs/kc" | \
+  HOME="$APOS_HOME" python3 scripts/secrets.py set KUBECONFIG --stdin >/dev/null
+HOME="$APOS_HOME" python3 scripts/install_mcp.py list --json >"$APOS_HOME/list.json"
+HOME="$APOS_HOME" python3 scripts/install_mcp.py list >"$APOS_HOME/list.txt"
+cat > "$APOS_HOME/quoted.env" <<'ENV'
+PLAIN=value
+DOUBLE="value"
+SINGLE='value'
+PATHS="$HOME/a:$HOME/b"
+ENV
+python3 - "$APOS_HOME" <<'PY'
+import json
+import os
+import sys
+
+home = sys.argv[1]
+entries = json.load(open(os.path.join(home, "list.json"), encoding="utf-8"))
+filesystem = next(item for item in entries if item["id"] == "filesystem")
+folders = os.path.join(home, "Ann's docs") + os.pathsep + os.path.join(home, "b")
+assert filesystem["settings"]["folders"] == folders, filesystem
+kubernetes = next(item for item in entries if item["id"] == "kubernetes")
+assert "kubeconfig" not in kubernetes["missing"], kubernetes
+text = open(os.path.join(home, "list.txt"), encoding="utf-8").read()
+line = next(line for line in text.splitlines() if "kubernetes" in line)
+assert "kubeconfig" not in line, line
+sys.path.insert(0, "scripts")
+import doctor
+import install_mcp
+import mcp_smoke
+import secrets
+
+path = os.path.join(home, "quoted.env")
+want = {"PLAIN": "value", "DOUBLE": "value", "SINGLE": "value", "PATHS": "$HOME/a:$HOME/b"}
+secrets.SECRETS = path
+assert secrets.read_values() == want, secrets.read_values()
+assert install_mcp.read_secrets(path) == want, install_mcp.read_secrets(path)
+assert doctor.read_env(path) == want, doctor.read_env(path)
+assert mcp_smoke.read_env_file(path) == want, mcp_smoke.read_env_file(path)
+print("    secrets readers OK")
+PY
+# ocsecrets and ocdoctor start from the bin copies without oc_lib.py.
+BIN_HOME="$TMP_HOME/bin-home"
+mkdir -p "$BIN_HOME/.config/opencode/bin"
+install -m 755 scripts/secrets.py "$BIN_HOME/.config/opencode/bin/open-codev-secrets.py"
+install -m 755 scripts/doctor.py "$BIN_HOME/.config/opencode/bin/open-codev-doctor.py"
+install -m 755 scripts/ocsecrets "$BIN_HOME/.config/opencode/bin/ocsecrets"
+install -m 755 scripts/ocdoctor "$BIN_HOME/.config/opencode/bin/ocdoctor"
+HOME="$BIN_HOME" "$BIN_HOME/.config/opencode/bin/ocsecrets" list >/dev/null
+HOME="$BIN_HOME" "$BIN_HOME/.config/opencode/bin/ocdoctor" --help >/dev/null
+echo "    bin commands OK"
+
 echo "==> doctor"
 if HOME="$TMP_HOME" python3 scripts/doctor.py --no-network --json >"$TMP_HOME/doctor.json"; then
   echo "    expected doctor to report the missing config"
