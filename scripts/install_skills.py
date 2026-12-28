@@ -313,6 +313,7 @@ def install_plugin(
     installed_agents = {}
     tracked = set()
     previous_record_agents = {}
+    previous_record_installed_agents = {}
     previous_record_default = None
     previous_agents_dir = agent_dest
     if isinstance(previous_record, dict):
@@ -320,6 +321,8 @@ def install_plugin(
             tracked = set(previous_record["agents"])
         if isinstance(previous_record.get("previous_agents"), dict):
             previous_record_agents = previous_record["previous_agents"]
+        if isinstance(previous_record.get("installed_agents"), dict):
+            previous_record_installed_agents = previous_record["installed_agents"]
         previous_record_default = previous_record.get("default_agent")
         if previous_record.get("agents_dir"):
             previous_agents_dir = str(previous_record["agents_dir"])
@@ -355,11 +358,25 @@ def install_plugin(
             previous_agents[name] = healed_previous_agents.get(name)
         else:
             previous_agents[name] = current_agents.get(name)
+        current_entry = current_agents.get(name)
         merged = dict(value)
         if "system" in merged:
             merged["system"] = rewrite_system(merged["system"], agent_dest)
+        installed_agents[name] = dict(merged)
+        if name in tracked:
+            recorded_agent = previous_record_installed_agents.get(name)
+            current_model = (
+                current_entry.get("model") if isinstance(current_entry, dict) else None
+            )
+            if (
+                isinstance(recorded_agent, dict)
+                and isinstance(current_model, str)
+                and current_model
+                and current_model != recorded_agent.get("model")
+            ):
+                merged["model"] = current_model
+                print(f"    ~ {name}: kept your model {current_model}")
         current_agents[name] = merged
-        installed_agents[name] = merged
     config["agents"] = current_agents
     current_default = config.get("default_agent")
     if previous_record_default and current_default == previous_record_default:
