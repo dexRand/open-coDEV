@@ -369,6 +369,8 @@ Default removal:
   each plugin it would remove
 - the `/permissions*` commands, installed skills, and the
   `ocmcp`/`ocdeps`/`ocsecrets`/`ocdoctor`/`ocsmoke`/`ocupdate`/`ocode` commands
+- the saved Windows editor state `~/.config/opencode/wsl-editor.json` (inside
+  WSL only, and only after looking up the Windows editor)
 - default guardrails, only when they still match the shipped template
 
 Kept by default:
@@ -484,11 +486,19 @@ sudo apt update && sudo apt install codium
 The `.sources` file is for Ubuntu 24.04+ / Debian 13+; older releases use the
 one-line `vscodium.list` shown on <https://vscodium.com/#install>.
 
-In this mode the installer picks the Linux editor (`code-oss`, `codium`, or
-`code`) and ignores the Windows VS Code that WSL puts in `PATH`
-(`/mnt/c/.../code`), which cannot read the Linux settings and extensions; with
-`EDITOR_CLI=code` it stops with an error. Before each start the launcher shrinks
-a saved window that WSLg cannot maximize (`open-codev-wsl-window.py`).
+In this mode the installer runs the editor through WSLg and picks the Linux
+editor (`code-oss`, `codium`, or `code`), ignoring the Windows VS Code that WSL
+puts in `PATH` (`/mnt/c/.../code`), which cannot read the Linux settings and
+extensions; with `EDITOR_CLI=code` it stops with an error. Before each start the
+launcher shrinks a saved window that WSLg cannot maximize
+(`open-codev-wsl-window.py`).
+
+Switching from the Windows editor removes the stale
+`~/.config/opencode/wsl-editor.json` (a dry-run keeps it), so `ocdoctor` checks
+the Linux editor and its extensions. If you still open the Windows editor, the
+Shop extension in that window can no longer find the Windows profile and writes
+its settings to the WSL server folder instead; run `./install.sh` again in
+Windows mode to restore the file.
 
 ### Windows shortcut
 

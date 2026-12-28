@@ -648,6 +648,7 @@ PY
     ((DRY_RUN)) && wsl_args+=(--dry-run)
     python3 "$SCRIPT_DIR/scripts/wsl_launcher.py" uninstall-windows "${wsl_args[@]}" || \
       warn "could not remove the Windows launcher; delete %LOCALAPPDATA%\\open-coDEV and the open-coDEV shortcuts by hand"
+    uninstall_remove_file "$OPENCODE_DIR/wsl-editor.json"
   fi
   uninstall_remove_file "$OPENCODE_DIR/mcp-managed.json"
   uninstall_remove_file "$OPENCODE_DIR/open-codev.repo"
@@ -1558,6 +1559,13 @@ if ((DRY_RUN == 0)); then
   # Where this checkout lives, for the Shop and ocupdate (the repo is not
   # always ~/open-coDEV, and the editor often opens another folder).
   printf '%s\n' "$SCRIPT_DIR" > "$OPENCODE_DIR/open-codev.repo"
+fi
+
+# Moving from VSCodium for Windows to the Linux editor: the file would make
+# ocdoctor check the Windows editor and the Shop write to the Windows profile.
+if ((DRY_RUN == 0)) && ((IN_WSL)) && [[ "$WSL_EDITOR_MODE" == linux && -e "$OPENCODE_DIR/wsl-editor.json" ]]; then
+  rm -f "$OPENCODE_DIR/wsl-editor.json"
+  info "    removed stale Windows editor state: $OPENCODE_DIR/wsl-editor.json"
 fi
 
 # ---------- done ----------
