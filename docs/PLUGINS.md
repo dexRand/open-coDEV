@@ -15,7 +15,7 @@ It is a skill plus four agents:
 - `ARBITER` — reviewer subagent (editing denied)
 - `RECON` — visual reconnaissance subagent (editing denied)
 
-The bundle is pinned to commit `eefbf55a...` and licensed **AGPL-3.0**.
+The bundle is pinned to commit `e4ad30e0...` and licensed **AGPL-3.0**.
 
 ### Install
 
@@ -45,7 +45,7 @@ The install copies:
 3. Ask for the method, for example: *"usa mechanus per lavorare l'issue #42"*.
    The skill can also be invoked explicitly as `@mechanus` / `mechanus`.
 4. All four agents default to `deepseek/deepseek-flash` (MONOLITH-00 with `#high`
-   reasoning effort, ARBITER with `#low`). In Shop → Skills → mechanus use
+   reasoning effort, ASU-001 and ARBITER with `#low`). In Shop → Skills → mechanus use
    **Setup models** to pick a model per agent from `opencode models`; the current
    model, including any effort suffix such as `#high` / `#low`, is preselected,
    and the plain models are still available to choose. Entries containing `free`
