@@ -110,7 +110,7 @@ def apply(root: Path, manifest: dict, user_dir: Path, dry_run: bool) -> dict:
     base = load_jsonc(root / "settings.template.json")
     user = load_jsonc(settings_path)
     pack = load_jsonc(pack_path) if pack_path.is_file() else {}
-    merged = deep_merge(user, base)
+    merged = deep_merge(base, user)
     merged = deep_merge(merged, pack)
     actions = []
     if dry_run:

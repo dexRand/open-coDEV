@@ -94,6 +94,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Chat: **Add Selection** keeps the text you are typing, and a message that fails to send
   goes back to the input box.
 - Repairing or updating `mechanus` keeps the models chosen with **Setup models**.
+- Installing a language pack no longer replaces your own settings (default terminal, chat
+  agent, theme, Code Runner).
 
 ## [0.4.0] - 2026-12-22
 

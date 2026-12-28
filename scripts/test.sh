@@ -1287,6 +1287,108 @@ if [[ -e "$DRY_USER/settings.json" ]]; then
   echo "    language dry-run wrote settings"
   exit 1
 fi
+# Installing a language pack must keep user settings outside the pack.
+SETTINGS_USER="$TMP_HOME/lang-user-settings"
+mkdir -p "$SETTINGS_USER"
+cat > "$SETTINGS_USER/settings.json" <<'JSON'
+{
+  "terminal.integrated.defaultProfile.linux": "fish",
+  "opencodeChat.agent": "plan",
+  "opencodeChat.theme": "dark",
+  "opencodeChat.delivery": "immediate",
+  "opencodeChat.startInSession": false,
+  "code-runner.runInTerminal": false,
+  "code-runner.clearPreviousOutput": false,
+  "code-runner.preserveFocus": true,
+  "telemetry.telemetryLevel": "all",
+  "chat.disableAIFeatures": false,
+  "terminal.integrated.commandsToSkipShell": ["workbench.action.terminal.clear"],
+  "[go]": {"editor.tabSize": 2}
+}
+JSON
+python3 scripts/apply_lang.py --lang go --user-dir "$SETTINGS_USER" --json \
+  >"$TMP_HOME/lang-user-settings.json"
+python3 - "$SETTINGS_USER" <<'PY'
+import json
+import os
+import sys
+
+root = sys.argv[1]
+settings = json.load(open(os.path.join(root, "settings.json"), encoding="utf-8"))
+assert settings["terminal.integrated.defaultProfile.linux"] == "fish"
+assert settings["opencodeChat.agent"] == "plan"
+assert settings["opencodeChat.theme"] == "dark"
+assert settings["opencodeChat.delivery"] == "immediate"
+assert settings["opencodeChat.startInSession"] is False
+assert settings["code-runner.runInTerminal"] is False
+assert settings["code-runner.clearPreviousOutput"] is False
+assert settings["code-runner.preserveFocus"] is True
+assert settings["telemetry.telemetryLevel"] == "all"
+assert settings["chat.disableAIFeatures"] is False
+assert settings["terminal.integrated.commandsToSkipShell"] == [
+    "workbench.action.terminal.clear"
+]
+assert settings["go.survey.prompt"] is False
+assert settings["go.toolsManagement.checkForUpdates"] == "off"
+assert settings["[go]"] == {
+    "editor.defaultFormatter": "golang.go",
+    "editor.formatOnSave": True,
+    "editor.tabSize": 2,
+}
+PY
+# Repair restores the pack's own settings and keeps the rest.
+python3 - "$SETTINGS_USER" <<'PY'
+import json
+import os
+import sys
+
+path = os.path.join(sys.argv[1], "settings.json")
+settings = json.load(open(path, encoding="utf-8"))
+settings["go.survey.prompt"] = True
+settings["[go]"]["editor.formatOnSave"] = False
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(settings, handle, indent=4)
+PY
+python3 scripts/apply_lang.py --lang go --user-dir "$SETTINGS_USER" --json >/dev/null
+python3 scripts/apply_lang.py --lang go --user-dir "$SETTINGS_USER" --check --json \
+  >"$TMP_HOME/lang-user-settings-check.json"
+python3 - "$SETTINGS_USER" "$TMP_HOME" <<'PY'
+import json
+import os
+import sys
+
+user, tmp = sys.argv[1:3]
+settings = json.load(open(os.path.join(user, "settings.json"), encoding="utf-8"))
+assert settings["go.survey.prompt"] is False
+assert settings["[go]"]["editor.formatOnSave"] is True
+assert settings["[go]"]["editor.tabSize"] == 2
+assert settings["terminal.integrated.defaultProfile.linux"] == "fish"
+assert settings["opencodeChat.agent"] == "plan"
+assert settings["terminal.integrated.commandsToSkipShell"] == [
+    "workbench.action.terminal.clear"
+]
+status = json.load(open(os.path.join(tmp, "lang-user-settings-check.json"), encoding="utf-8"))
+assert status["settingsMissing"] == [], status
+PY
+# An empty user folder still gets every key of the template and of the pack.
+EMPTY_USER="$TMP_HOME/lang-empty"
+python3 scripts/apply_lang.py --lang go --user-dir "$EMPTY_USER" --json >/dev/null
+python3 - "$EMPTY_USER" <<'PY'
+import json
+import os
+import sys
+
+settings = json.load(open(os.path.join(sys.argv[1], "settings.json"), encoding="utf-8"))
+template = json.load(open("settings.template.json", encoding="utf-8"))
+pack = json.load(open("languages/go/settings.json", encoding="utf-8"))
+expected = dict(template)
+for key, value in pack.items():
+    if isinstance(value, dict) and isinstance(expected.get(key), dict):
+        expected[key] = {**expected[key], **value}
+    else:
+        expected[key] = value
+assert settings == expected, settings
+PY
 
 echo "==> optional language packs (rust, go, bash, markdown)"
 [[ "$(python3 scripts/lang.py resolve)" == "c python" ]]
