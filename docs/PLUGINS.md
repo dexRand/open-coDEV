@@ -15,7 +15,7 @@ It is a skill plus four agents:
 - `ARBITER` — reviewer subagent (editing denied)
 - `RECON` — visual reconnaissance subagent (editing denied)
 
-The bundle is pinned to commit `e4ad30e0...` and licensed **AGPL-3.0**.
+The bundle is pinned to commit `caa0742b...` and licensed **AGPL-3.0**.
 
 After a `git pull` moves the pin in `skills/catalog.json`, the Shop card shows
 **Update**: use **Shop → Skills → mechanus → Update** to install the new bundle
@@ -34,9 +34,10 @@ Or with the installer:
 The install copies:
 
 - `skills/mechanus/` to `~/.config/opencode/skills/mechanus/`
-- `agents/*.md` to `~/.config/opencode/agents/mechanus/`
+- the prompts of `agents/*.md` to `~/.config/opencode/agents/mechanus/`
 - merges `MONOLITH-00`, `ASU-001`, `ARBITER`, and `RECON` into
-  `~/.config/opencode/opencode.jsonc` (config backup created)
+  `~/.config/opencode/opencode.jsonc` (config backup created), with the model, limits,
+  and permissions written at the top of each agent file
 - sets `default_agent: "MONOLITH-00"` if no default agent was configured
 
 ### Enable and use
@@ -46,7 +47,7 @@ The install copies:
    `MONOLITH-00` in the TUI/web agent picker). The chat setting currently
    defaults to `build`, which overrides `default_agent` for new sessions.
    `install.sh` and `ocupdate` set it back to `build`: choose it again after them.
-3. Ask for the method, for example: *"usa mechanus per lavorare l'issue #42"*.
+3. Ask for the method, for example: *"work issue #42 with mechanus"*.
    The skill can also be invoked explicitly as `@mechanus` / `mechanus`.
 4. All four agents default to `deepseek/deepseek-flash` (MONOLITH-00 with `#high`
    reasoning effort, ASU-001 and ARBITER with `#low`). In Shop → Skills → mechanus use

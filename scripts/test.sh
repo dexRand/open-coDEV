@@ -2704,6 +2704,120 @@ sys.argv = [
 assert install_skills.main() == 0
 PY
 }
+# One file per agent, with its settings at the top (mechanus since 2026-12-28).
+python3 - "$UN_PLUGIN_SRC" "$TMP_HOME/agent-files" <<'PY'
+import json
+import os
+import shutil
+import sys
+
+sys.path.insert(0, "scripts")
+import install_skills
+
+old, base = sys.argv[1:3]
+new = os.path.join(base, "src")
+shutil.copytree(old, new)
+config = os.path.join(base, "opencode.jsonc")
+agents = os.path.join(base, "agents")
+entry = {"id": "mechanus", "plugin": {"default_agent": "MONOLITH-00"}}
+with open(os.path.join(new, "opencode.json"), "w", encoding="utf-8") as handle:
+    handle.write('{"default_agent": "MONOLITH-00"}')
+HEAD = {
+    "MONOLITH-00": '---\ndescription: "Talks: plans"\nmode: primary\nmodel: c/d#high\n---\n# monolith\n\n---\nend\n',
+    "ARBITER": '---\ndescription: "reviewer"\nmode: subagent\nmodel: c/d#low\nsteps: 80\n'
+    'permissions:\n  - action: edit\n    resource: "*"\n    effect: deny\n---\n\n# arbiter\n',
+}
+
+
+def write(name, text):
+    with open(os.path.join(new, "agents", name + ".md"), "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def read(path=config):
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+for name, text in HEAD.items():
+    write(name, text)
+mine = {"agents": {"ARBITER": {"model": "my/model", "system": "my own"}}}
+with open(config, "w", encoding="utf-8") as handle:
+    json.dump(mine, handle)
+
+# Older form first, a model chosen by the user, then the new form.
+record = install_skills.install_plugin(entry, old, config, agents)
+changed = read()
+changed["agents"]["MONOLITH-00"]["model"] = "chosen/one"
+with open(config, "w", encoding="utf-8") as handle:
+    json.dump(changed, handle)
+record = install_skills.install_plugin(entry, new, config, agents, previous_record=record)
+got = read()["agents"]
+prompt = os.path.join(agents, "mechanus", "ARBITER.md")
+assert got["ARBITER"] == {
+    "description": "reviewer",
+    "mode": "subagent",
+    "model": "c/d#low",
+    "steps": 80,
+    "permissions": [{"action": "edit", "resource": "*", "effect": "deny"}],
+    "system": "{file:" + prompt + "}",
+}, got
+assert got["MONOLITH-00"]["model"] == "chosen/one", got
+assert got["MONOLITH-00"]["description"] == "Talks: plans", got
+with open(prompt, encoding="utf-8") as handle:
+    assert handle.read() == "# arbiter\n"
+with open(os.path.join(agents, "mechanus", "MONOLITH-00.md"), encoding="utf-8") as handle:
+    assert handle.read() == "# monolith\n\n---\nend\n"
+
+# Settings that cannot be read stop the install before anything changes.
+before = read()
+for bad in (
+    "# no header\n",
+    "---\nmode: subagent\n---\n",
+    "---\nmodel: a/b\n---\n# x\n",
+    "---\nmode: subagent\npermissions:\n---\n# x\n",
+    "---\nmode: subagent\npermissions: {edit: deny}\n---\n# x\n",
+    "---\nmode: subagent\npermissions:\n- action: edit\n---\n# x\n",
+    "---\nmode: subagent\nmode: primary\n---\n# x\n",
+    '---\nmode: subagent\ndescription: "open\n---\n# x\n',
+    "---\nmode: subagent\n    effect: deny\n---\n# x\n",
+    "---\nmode: subagent\nhidden: False\n---\n# x\n",
+    "---\nmode: subagent\nsteps: 0x10\n---\n# x\n",
+    "---\nmode: subagent\npermissions:\n  - action: edit\n    effect: deny\t# no\n---\n# x\n",
+):
+    write("ARBITER", bad)
+    try:
+        install_skills.install_plugin(entry, new, config, agents, previous_record=record)
+    except RuntimeError as error:
+        assert "ARBITER.md" in str(error), error
+    else:
+        raise AssertionError(f"accepted: {bad!r}")
+    assert read() == before
+    assert os.path.isfile(prompt)
+
+# Settings in both places, or a broken user config: the same.
+write("ARBITER", HEAD["ARBITER"])
+both = os.path.join(base, "both")
+shutil.copytree(new, both)
+shutil.copy2(os.path.join(old, "opencode.json"), both)
+broken = os.path.join(base, "broken.jsonc")
+with open(broken, "w", encoding="utf-8") as handle:
+    handle.write('{"agents": ')
+os.utime(prompt, (1, 1))
+for source, path in ((both, config), (new, broken)):
+    try:
+        install_skills.install_plugin(entry, source, path, agents, previous_record=record)
+    except (RuntimeError, ValueError, SystemExit):
+        pass
+    else:
+        raise AssertionError(f"accepted: {source} {path}")
+    assert read() == before
+    assert os.stat(prompt).st_mtime == 1, "agent files replaced"
+
+install_skills.remove_plugin(entry, record, config, agents)
+assert read() == mine, read()
+assert not os.path.exists(os.path.join(agents, "mechanus"))
+PY
 UN_P1="$TMP_HOME/uninstall-plugin"
 mkdir -p "$UN_P1/.config/opencode/agents"
 printf 'user agent file\n' > "$UN_P1/.config/opencode/agents/user-agent.md"
