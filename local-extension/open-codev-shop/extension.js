@@ -519,6 +519,7 @@ class ShopProvider {
     this.extensionUri = context.extensionUri;
     this.view = undefined;
     this.catalogs = undefined;
+    this.savedSecrets = new Set();
     this.output = vscode.window.createOutputChannel('open-coDEV Shop');
   }
 
@@ -2007,9 +2008,11 @@ class ShopProvider {
     }
     const status = (await this.mcpStatus()).find((entry) => entry.id === id) || item;
     for (const secret of status.requiredSecrets || []) {
-      const rejected = (status.disabledReason || []).some((reason) =>
-        String(reason).startsWith(`${secret} (`)
-      );
+      const rejected =
+        !this.savedSecrets.has(secret) &&
+        (status.disabledReason || []).some((reason) =>
+          String(reason).startsWith(`${secret} (`)
+        );
       const missing = (status.missing || []).includes(secret);
       if (missing || rejected) {
         const value = await this.promptSecret(secret);
@@ -2018,6 +2021,9 @@ class ShopProvider {
         }
         await this.writeSecret(root, secret, value);
       }
+    }
+    for (const secret of status.requiredSecrets || []) {
+      this.savedSecrets.delete(secret);
     }
     // Repair keeps the browser chosen in Configure.
     await this.applyMcp(item, (status.settings && status.settings.browser) || '');
@@ -2104,6 +2110,7 @@ class ShopProvider {
       return;
     }
     await this.writeSecret(root, secret, value);
+    this.savedSecrets.add(secret);
     this.post({
       type: 'notice',
       message: `${secret} saved through the secrets helper. Click Enable/Repair to apply it.`,
