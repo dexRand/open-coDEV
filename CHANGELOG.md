@@ -108,6 +108,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   agent.
 - `ocdoctor` checks the Linux editor again after a switch to `--wsl-editor linux`.
 - Shop: a skill card shows **Update** when the repository has a newer version.
+- Shop: **Update open-coDEV** downloads and installs the new version; `ocupdate` no longer
+  stops because of untracked files.
 
 ## [0.4.0] - 2026-12-22
 

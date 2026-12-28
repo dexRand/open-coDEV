@@ -334,8 +334,9 @@ ocupdate -- --with-mcp context7   # override saved install flags
 `ocupdate` refuses a dirty working tree unless `--force`, never pushes or
 force-resets, and reruns `install.sh` with the flags saved in
 `~/.config/opencode/install.args`. After updating, `ocdeps check` is still
-available for user-space dependencies. `EDITOR_CLI` is not saved: if you installed
-with it, repeat it (`EDITOR_CLI=code ocupdate`).
+available for user-space dependencies. If you installed with `EDITOR_CLI`, the update
+keeps that editor; `EDITOR_CLI=codium ocupdate` changes it. If an install fails after
+the download, `ocupdate --check` keeps reporting the update until it succeeds.
 
 Manual fallback:
 

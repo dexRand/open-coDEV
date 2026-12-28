@@ -243,6 +243,45 @@ async function runExec(command, args, options = {}) {
   return { stdout, stderr };
 }
 
+// Runs update.py without a shell, returning stdout/stderr for any exit code.
+function runUpdateScript(root, args, timeout) {
+  const script = path.join(root, 'scripts', 'update.py');
+  return new Promise((resolve) => {
+    execFile(
+      'python3',
+      [script, '--repo', root, ...args],
+      {
+        cwd: root,
+        env: childEnv(),
+        timeout,
+        maxBuffer: 4 * 1024 * 1024,
+      },
+      (error, stdout, stderr) => {
+        let code = 0;
+        if (error) {
+          code = typeof error.code === 'number' ? error.code : -1;
+        }
+        resolve({ code, stdout: stdout || '', stderr: stderr || '', error });
+      }
+    );
+  });
+}
+
+function updateFailureReason(result) {
+  const lines = [
+    ...String((result && result.stdout) || '').split('\n'),
+    ...String((result && result.stderr) || '').split('\n'),
+  ]
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const errors = lines.filter((line) => /^error:/i.test(line));
+  if (errors.length) {
+    return errors[errors.length - 1];
+  }
+  const code = result && typeof result.code === 'number' ? result.code : -1;
+  return `update failed (exit ${code})`;
+}
+
 function runWithInput(command, args, input, options = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
@@ -542,6 +581,7 @@ class ShopProvider {
     this.view = undefined;
     this.catalogs = undefined;
     this.savedSecrets = new Set();
+    this.updatingSelf = false;
     this.output = vscode.window.createOutputChannel('open-coDEV Shop');
   }
 
@@ -596,6 +636,8 @@ class ShopProvider {
           await this.setupProxmox(message.id);
         } else if (message.type === 'setupKubernetes') {
           await this.setupKubernetes(message.id);
+        } else if (message.type === 'updateSelf') {
+          await this.updateSelf();
         }
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error);
@@ -634,7 +676,10 @@ class ShopProvider {
       <h1>open-coDEV</h1>
       <p class="subtitle">Languages, MCP servers, and skills available in this repo.</p>
     </div>
-    <button id="refresh" class="icon-button" title="Refresh catalog" aria-label="Refresh catalog">&#x21bb;</button>
+    <div class="header-actions">
+      <button id="update-self" class="text-button" type="button" aria-label="Update open-coDEV">Update open-coDEV</button>
+      <button id="refresh" class="icon-button" title="Refresh catalog" aria-label="Refresh catalog">&#x21bb;</button>
+    </div>
   </header>
   <div class="toolbar">
     <nav id="tabs" class="tabs" role="tablist" aria-label="Shop sections">
@@ -2163,6 +2208,156 @@ class ShopProvider {
       message: `${secret} saved through the secrets helper. Click Enable/Repair to apply it.`,
     });
     await this.postData();
+  }
+
+  appendUpdateOutput(result) {
+    const stdout = (result && result.stdout) || '';
+    const stderr = (result && result.stderr) || '';
+    if (stdout.trim()) {
+      this.output.appendLine(stripFinalNewline(stdout));
+    }
+    if (stderr.trim()) {
+      this.output.appendLine(stripFinalNewline(stderr));
+    }
+    if (
+      !stdout.trim() &&
+      !stderr.trim() &&
+      result &&
+      result.error &&
+      result.error.message
+    ) {
+      this.output.appendLine(String(result.error.message));
+    }
+  }
+
+  selfUpdateFailed(result, retry) {
+    this.appendUpdateOutput(result);
+    const reason = updateFailureReason(result);
+    this.post({ type: 'notice', kind: 'error', message: reason, self: true });
+    Promise.resolve(vscode.window.showErrorMessage(reason, 'Retry', 'Show output'))
+      .then((choice) => {
+        if (choice === 'Show output') {
+          this.output.show(true);
+        } else if (choice === 'Retry') {
+          setTimeout(retry, 0);
+        }
+      })
+      .catch(() => {});
+  }
+
+  retrySelfUpdate(root) {
+    if (this.updatingSelf) {
+      return;
+    }
+    this.updatingSelf = true;
+    this.post({ type: 'selfUpdateBusy', busy: true });
+    Promise.resolve()
+      .then(() => this.runSelfInstall(root))
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        this.output.appendLine(`error: ${message}`);
+        this.post({ type: 'actionError', message, self: true });
+      })
+      .finally(() => {
+        this.updatingSelf = false;
+      });
+  }
+
+  async runSelfInstall(root) {
+    const result = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: 'Updating open-coDEV',
+        cancellable: false,
+      },
+      () => runUpdateScript(root, ['--non-interactive'], 30 * 60 * 1000)
+    );
+    if (result.code !== 0) {
+      this.selfUpdateFailed(result, () => this.retrySelfUpdate(root));
+      return;
+    }
+    this.appendUpdateOutput(result);
+    const message =
+      'open-coDEV updated. Close and reopen all editor windows: reloading is not enough.';
+    this.post({ type: 'notice', kind: 'info', message, self: true });
+    Promise.resolve(vscode.window.showInformationMessage(message)).catch(() => {});
+  }
+
+  async updateSelf() {
+    if (this.updatingSelf) {
+      return;
+    }
+    this.updatingSelf = true;
+    try {
+      const root = findRepo();
+      if (!root) {
+        const message = 'open-coDEV repository not found; set openCodev.repoPath';
+        this.output.appendLine(`error: ${message}`);
+        this.post({ type: 'actionError', message, self: true });
+        return;
+      }
+      const check = await runUpdateScript(root, ['--check'], 2 * 60 * 1000);
+      const stdout = check.stdout || '';
+      if (
+        (check.code === 0 || check.code === 1) &&
+        stdout.split(/\r?\n/).includes('working tree: dirty')
+      ) {
+        this.appendUpdateOutput(check);
+        this.post({
+          type: 'notice',
+          kind: 'error',
+          message:
+            'Local changes in tracked files: commit or stash them before updating open-coDEV.',
+          self: true,
+        });
+        return;
+      }
+      if (check.code === 0) {
+        this.appendUpdateOutput(check);
+        this.post({
+          type: 'notice',
+          kind: 'info',
+          message: 'open-coDEV is up to date.',
+          self: true,
+        });
+        return;
+      }
+      if (check.code !== 1 || !stdout.split(/\r?\n/).includes('update available')) {
+        // Nothing was confirmed yet: start again from the check.
+        this.selfUpdateFailed(check, () => {
+          this.post({ type: 'selfUpdateBusy', busy: true });
+          this.updateSelf();
+        });
+        return;
+      }
+      this.appendUpdateOutput(check);
+      const behindMatch = stdout.match(/^behind:\s*(\d+)/m);
+      const count = behindMatch ? Number(behindMatch[1]) : 0;
+      const titles = stdout
+        .split('\n')
+        .filter((line) => line.startsWith('  * '))
+        .map((line) => line.slice(4));
+      const summary = count
+        ? `${count} new ${count === 1 ? 'commit' : 'commits'}`
+        : 'Already downloaded, but not installed yet.';
+      const detail = [summary, ...titles].join('\n');
+      const answer = await vscode.window.showWarningMessage(
+        'Update open-coDEV?',
+        { modal: true, detail },
+        'Update'
+      );
+      if (answer !== 'Update') {
+        this.post({ type: 'actionCancelled', self: true });
+        return;
+      }
+      await this.runSelfInstall(root);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.output.appendLine(`error: ${message}`);
+      this.post({ type: 'actionError', message, self: true });
+    } finally {
+      this.updatingSelf = false;
+    }
   }
 
   refresh() {

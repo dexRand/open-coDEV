@@ -1234,6 +1234,14 @@ with open("local-extension/open-codev-shop/extension.js", encoding="utf-8") as h
 assert "default-src 'none'" in source
 assert "nonce-" in source
 assert "https://" not in source
+assert "http://" not in source
+assert "updateSelf" in source
+assert "update.py" in source
+assert "update-self" in source
+assert "Update open-coDEV" in source
+assert "Show output" in source
+assert "selfUpdateBusy" in source
+assert "Retry" in source
 assert "apply_lang.py" in source
 assert "installLanguage" in source
 assert "createProject" in source
@@ -1277,6 +1285,9 @@ assert "setupSearchSkills" in webview
 assert "setupMechanusModels" in webview
 assert "setupProxmox" in webview
 assert "setupKubernetes" in webview
+assert "updateSelf" in webview
+assert "update-self" in webview
+assert "selfUpdateBusy" in webview
 print("    webview contract OK")
 PY
 
@@ -3154,12 +3165,19 @@ grep -qx 'C:\\Users\\Test\\AppData\\Local\\open-coDEV\\install-shortcut.ps1' "$W
 grep -q 'Created shortcut' "$TMP_HOME/wsl-win.log"
 # The Shop and ocupdate find the checkout through this file.
 [[ "$(cat "$WIN_HOME/.config/opencode/open-codev.repo")" == "$ROOT" ]]
+[[ "$(cat "$WIN_HOME/.config/opencode/install.editor")" == codium ]]
+if git rev-parse HEAD >/dev/null 2>&1; then
+  [[ "$(cat "$WIN_HOME/.config/opencode/install.commit")" == "$(git rev-parse HEAD)" ]]
+fi
+grep -qx -- --non-interactive "$WIN_HOME/.config/opencode/install.args"
 touch "$WIN_ROOT/LocalAppData/open-coDEV/user-file.txt"
 PATH="$WIN_BIN:$PATH" HOME="$WIN_HOME" OPEN_CODEV_WSL=1 EDITOR_CLI=codium \
   ./install.sh --uninstall >"$TMP_HOME/wsl-un.log" 2>&1
 grep -qx 'C:\\Users\\Test\\AppData\\Local\\open-coDEV\\uninstall-shortcut.ps1' "$WIN_ROOT/ps.log"
 [[ ! -e "$WIN_ROOT/LocalAppData/open-coDEV/open-coDEV.cmd" ]]
 [[ ! -e "$WIN_HOME/.config/opencode/open-codev.repo" ]]
+[[ ! -e "$WIN_HOME/.config/opencode/install.commit" ]]
+[[ ! -e "$WIN_HOME/.config/opencode/install.editor" ]]
 [[ -f "$WIN_ROOT/LocalAppData/open-coDEV/user-file.txt" ]]
 rm "$WIN_ROOT/LocalAppData/open-coDEV/user-file.txt"
 PATH="$WIN_BIN:$PATH" HOME="$WIN_HOME" OPEN_CODEV_WSL=1 EDITOR_CLI=codium \
@@ -4440,6 +4458,106 @@ dry="$(HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" \
 HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" \
   --non-interactive -- --with-mcp context7 >/dev/null
 [[ "$(cat "$UPD/work/install-ran.txt")" == "--with-mcp context7 --non-interactive" ]]
+# An untracked folder is not dirty: update pulls and installs.
+mkdir -p "$UPD/work/.claude"
+echo keep > "$UPD/work/.claude/keep.txt"
+echo two > "$UPD/up/two.txt"
+git -C "$UPD/up" add two.txt
+git -C "$UPD/up" commit -m "second update" >/dev/null
+git -C "$UPD/up" push >/dev/null 2>&1
+rm -f "$UPD/work/install-ran.txt"
+HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --non-interactive >/dev/null
+[[ -f "$UPD/work/two.txt" ]]
+[[ "$(cat "$UPD/work/.claude/keep.txt")" == "keep" ]]
+grep -q -- '--non-interactive' "$UPD/work/install-ran.txt"
+# A local change to a tracked file still stops the update.
+echo dirty >> "$UPD/work/install.sh"
+if HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --non-interactive >/dev/null 2>&1; then
+  echo "    expected ocupdate to refuse tracked local changes"
+  exit 1
+fi
+[[ "$(git -C "$UPD/work" diff --name-only)" == "install.sh" ]]
+git -C "$UPD/work" checkout -- install.sh
+# An untracked file that upstream adds stops the update and is kept.
+echo local > "$UPD/work/conflict.txt"
+echo upstream > "$UPD/up/conflict.txt"
+git -C "$UPD/up" add conflict.txt
+git -C "$UPD/up" commit -m "add conflict" >/dev/null
+git -C "$UPD/up" push >/dev/null 2>&1
+if HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" \
+  --non-interactive >"$UPD/out" 2>"$UPD/err"; then
+  echo "    expected ocupdate to stop on a conflicting untracked file"
+  exit 1
+fi
+[[ "$(cat "$UPD/work/conflict.txt")" == "local" ]]
+grep -q conflict.txt "$UPD/err"
+rm "$UPD/work/conflict.txt"
+HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --non-interactive >/dev/null
+[[ "$(cat "$UPD/work/conflict.txt")" == "upstream" ]]
+# --check lists new commit titles, newest first, at most 10.
+for n in 01 02 03 04 05 06 07 08 09 10 11 12; do
+  echo "$n" > "$UPD/up/change-$n.txt"
+  git -C "$UPD/up" add "change-$n.txt"
+  git -C "$UPD/up" commit -m "change $n" >/dev/null
+done
+git -C "$UPD/up" push >/dev/null 2>&1
+set +e
+check_out="$(HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --check)"
+check_rc=$?
+set -e
+[[ "$check_rc" -eq 1 ]]
+grep -qx "update available" <<< "$check_out"
+[[ "$(grep -c '^  \* ' <<< "$check_out")" -eq 10 ]]
+[[ "$(grep '^  \* ' <<< "$check_out" | sed -n '1p')" == "  * change 12" ]]
+[[ "$(grep '^  \* ' <<< "$check_out" | sed -n '10p')" == "  * change 03" ]]
+# Pulled but not installed (the last install.sh failed): still an update.
+HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" >/dev/null
+git -C "$UPD/work" rev-parse HEAD > "$UPD/home/.config/opencode/install.commit"
+check_out="$(HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --check)"
+grep -qx "up to date" <<< "$check_out"
+git -C "$UPD/work" rev-parse HEAD~1 > "$UPD/home/.config/opencode/install.commit"
+set +e
+check_out="$(HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" --check)"
+check_rc=$?
+set -e
+[[ "$check_rc" -eq 1 ]]
+grep -qx "update available" <<< "$check_out"
+grep -qx "the downloaded version is not installed yet" <<< "$check_out"
+rm "$UPD/home/.config/opencode/install.commit"
+# The editor chosen with EDITOR_CLI is kept; another choice for this run wins.
+echo code > "$UPD/home/.config/opencode/install.editor"
+upd_editor() { # <EDITOR_CLI of this run> [flags]
+  local cli="$1"
+  shift
+  HOME="$UPD/home" EDITOR_CLI="$cli" python3 scripts/update.py --repo "$UPD/work" --dry-run "$@" | \
+    sed -n 's/^editor: //p'
+}
+[[ "$(upd_editor "")" == code ]]
+[[ "$(upd_editor codium)" == codium ]]
+[[ -z "$(upd_editor "" -- --wsl-editor windows)" ]]
+rm "$UPD/home/.config/opencode/install.editor"
+# Local commits and new upstream commits: one clear error, nothing changes.
+git -C "$UPD/work" commit --allow-empty -m local >/dev/null
+echo diverged > "$UPD/up/diverged.txt"
+git -C "$UPD/up" add diverged.txt
+git -C "$UPD/up" commit -m diverged >/dev/null
+git -C "$UPD/up" push >/dev/null 2>&1
+if HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" >/dev/null 2>"$UPD/err"; then
+  echo "    expected ocupdate to stop on diverged branches"
+  exit 1
+fi
+grep -qx 'error: main has local commits that are not in origin/main; rebase or merge them, then update again' "$UPD/err"
+[[ ! -e "$UPD/work/diverged.txt" ]]
+# Not a repository: --check exits 2 (error), not 1 (update available).
+mkdir -p "$UPD/notrepo/scripts"
+cp scripts/update.py "$UPD/notrepo/scripts/update.py"
+set +e
+(cd / && HOME="$UPD/home" python3 "$UPD/notrepo/scripts/update.py" \
+  --repo "$UPD/notrepo" --check >/dev/null 2>"$UPD/notrepo.err")
+notrepo_rc=$?
+set -e
+[[ "$notrepo_rc" -eq 2 ]]
+grep -q 'repository not found' "$UPD/notrepo.err"
 
 echo "==> snippet backup"
 SNIP_HOME="$TMP_HOME/snippet-backup"
