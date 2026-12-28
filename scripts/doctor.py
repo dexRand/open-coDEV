@@ -500,7 +500,7 @@ def windows_editor_cli(report: Report, editor: dict) -> str | None:
 
 
 def check_extensions(report: Report, context: dict) -> None:
-    binary = None
+    binaries: list[str] = []
     shims: list[str] = []
     wsl = in_wsl()
     editor = windows_editor() if wsl else None
@@ -508,15 +508,18 @@ def check_extensions(report: Report, context: dict) -> None:
         binary = windows_editor_cli(report, editor)
         if not binary:
             return
-    for candidate in () if binary else ("code-oss", "code", "codium"):
-        found = shutil.which(candidate)
-        if found and wsl and windows_shim(found):
-            shims.append(found)
-            continue
-        if found:
-            binary = found
-            break
-    if not binary:
+        binaries.append(binary)
+    else:
+        # Same order as install.sh (plus EDITOR_CLI=code-insiders); other
+        # custom EDITOR_CLI paths outside PATH stay uncovered.
+        for candidate in ("code-oss", "codium", "code", "code-insiders"):
+            found = shutil.which(candidate)
+            if found and wsl and windows_shim(found):
+                shims.append(found)
+                continue
+            if found:
+                binaries.append(found)
+    if not binaries:
         if shims:
             report.add(
                 "extensions",
@@ -529,14 +532,41 @@ def check_extensions(report: Report, context: dict) -> None:
     if wsl:
         # Otherwise the Linux code/codium CLI waits on a "[y/N]" WSL prompt.
         os.environ["DONT_PROMPT_WSL_INSTALL"] = "1"
-    code, output = run([binary, "--list-extensions"], timeout=30)
-    if code != 0:
-        report.add("extensions", "warn", f"list failed: {output.strip()[:100]}")
+    listings: list[set[str]] = []
+    failures: list[str] = []
+    for binary in binaries:
+        code, output = run([binary, "--list-extensions"], timeout=30)
+        if code != 0:
+            failures.append(output)
+            continue
+        listings.append(
+            {line.strip().lower() for line in output.splitlines() if line.strip()}
+        )
+    if not listings:
+        report.add("extensions", "warn", f"list failed: {failures[0].strip()[-100:]}")
         return
-    installed = {line.strip().lower() for line in output.splitlines() if line.strip()}
+    installed = next(
+        (
+            listing
+            for listing in listings
+            if any(ext in listing for ext in LOCAL_EXTENSIONS)
+        ),
+        listings[0],
+    )
     missing = [item for item in LOCAL_EXTENSIONS if item not in installed]
-    if missing:
-        report.add("extensions", "warn", f"missing: {', '.join(missing)}")
+    required = [
+        item for item in LOCAL_EXTENSIONS if item != "local.opencode-python-debug"
+    ]
+    missing_required = [item for item in missing if item in required]
+    if missing_required:
+        report.add("extensions", "warn", f"missing: {', '.join(missing_required)}")
+    elif "local.opencode-python-debug" in missing:
+        report.add(
+            "extensions",
+            "ok",
+            "3 local extensions (python-debug not installed: "
+            "it comes with the Python pack)",
+        )
     else:
         report.add("extensions", "ok", f"{len(LOCAL_EXTENSIONS)} local extensions")
 
