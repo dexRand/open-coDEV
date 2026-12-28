@@ -85,6 +85,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Chat: queued messages show their text instead of `(message)`.
 - Chat: secrets containing `$`, quotes, or spaces reach the server unchanged.
 - `ocdoctor --prune-backups` also counts and removes old snippet backups.
+- `install.sh` no longer makes a new `keybindings.json` backup at every run when `cmp` is
+  missing.
 
 ## [0.4.0] - 2026-12-22
 

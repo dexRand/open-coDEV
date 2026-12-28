@@ -2975,6 +2975,132 @@ fi
 snip_same "$SNIP_HOME/original.json" "${snip_backups[0]}"
 snip_same "$SNIP_PACK" "$SNIP_NOCMP_HOME/.config/Code - OSS/User/snippets/python.json"
 
+echo "==> keybindings backup"
+if grep -qw cmp install.sh; then
+  echo "    install.sh still invokes cmp"
+  exit 1
+fi
+KB_BIN="$TMP_HOME/keybindings-bin"
+KB_NOCMP_BIN="$TMP_HOME/keybindings-nocmp-bin"
+mkdir -p "$KB_BIN" "$KB_NOCMP_BIN"
+printf '#!/bin/sh\nexit 0\n' > "$KB_BIN/code-oss"
+chmod +x "$KB_BIN/code-oss"
+cp "$KB_BIN/code-oss" "$KB_NOCMP_BIN/code-oss"
+kb_install() {
+  local kb_home="$1"
+  shift
+  PATH="$KB_BIN:$PATH" HOME="$kb_home" env -u WSL_DISTRO_NAME \
+    OPEN_CODEV_WSL=0 OPEN_CODEV_SKIP_OPENCODE_CHECK=1 EDITOR_CLI=code-oss \
+    ./install.sh --skip-extensions --skip-skills --skip-shell \
+    --non-interactive --no-deps "$@"
+}
+KB_HOME="$TMP_HOME/keybindings-backup"
+KB_DIR="$KB_HOME/.config/Code - OSS/User"
+mkdir -p "$KB_DIR"
+printf '{"old":true}\n' > "$KB_HOME/original.json"
+cp "$KB_HOME/original.json" "$KB_DIR/keybindings.json"
+IFS=: read -ra kb_path_dirs <<< "$PATH"
+for kb_path_dir in "${kb_path_dirs[@]}"; do
+  # Windows folders on the WSL PATH hold thousands of files and are not needed.
+  [[ -d "$kb_path_dir" && "$kb_path_dir" != /mnt/* ]] || continue
+  for entry in "$kb_path_dir"/*; do
+    [[ -e "$entry" ]] || continue
+    kb_name="${entry##*/}"
+    case "$kb_name" in
+      cmp|diff|code-oss) continue ;;
+    esac
+    [[ -e "$KB_NOCMP_BIN/$kb_name" ]] || ln -s "$entry" "$KB_NOCMP_BIN/$kb_name"
+  done
+done
+if env PATH="$KB_NOCMP_BIN" sh -c 'command -v cmp' >/dev/null 2>&1; then
+  echo "    filtered keybindings PATH still finds cmp"
+  exit 1
+fi
+PATH="$KB_NOCMP_BIN" HOME="$KB_HOME" env -u WSL_DISTRO_NAME \
+  OPEN_CODEV_WSL=0 OPEN_CODEV_SKIP_OPENCODE_CHECK=1 EDITOR_CLI=code-oss \
+  ./install.sh --skip-extensions --skip-skills --skip-shell \
+  --non-interactive --no-deps >"$TMP_HOME/keybindings-nocmp-first.log" 2>&1
+if grep -q "command not found" "$TMP_HOME/keybindings-nocmp-first.log"; then
+  echo "    keybindings install needs a command missing from the minimal PATH"
+  exit 1
+fi
+shopt -s nullglob
+kb_backups=("$KB_DIR"/keybindings.json.bak.*)
+shopt -u nullglob
+if (( ${#kb_backups[@]} != 1 )); then
+  echo "    no-cmp install expected one keybindings backup, found ${#kb_backups[@]}"
+  exit 1
+fi
+snip_same "$KB_HOME/original.json" "${kb_backups[0]}"
+snip_same keybindings.json "$KB_DIR/keybindings.json"
+PATH="$KB_NOCMP_BIN" HOME="$KB_HOME" env -u WSL_DISTRO_NAME \
+  OPEN_CODEV_WSL=0 OPEN_CODEV_SKIP_OPENCODE_CHECK=1 EDITOR_CLI=code-oss \
+  ./install.sh --skip-extensions --skip-skills --skip-shell \
+  --non-interactive --no-deps >"$TMP_HOME/keybindings-nocmp-second.log" 2>&1
+grep -q "already up to date: $KB_DIR/keybindings.json" "$TMP_HOME/keybindings-nocmp-second.log"
+shopt -s nullglob
+kb_backups=("$KB_DIR"/keybindings.json.bak.*)
+shopt -u nullglob
+if (( ${#kb_backups[@]} != 1 )); then
+  echo "    no-cmp second install created another keybindings backup"
+  exit 1
+fi
+snip_same "$KB_HOME/original.json" "${kb_backups[0]}"
+snip_same keybindings.json "$KB_DIR/keybindings.json"
+KB_MISSING_HOME="$TMP_HOME/keybindings-missing"
+mkdir -p "$KB_MISSING_HOME"
+kb_install "$KB_MISSING_HOME" >/dev/null
+snip_same keybindings.json "$KB_MISSING_HOME/.config/Code - OSS/User/keybindings.json"
+shopt -s nullglob
+kb_backups=("$KB_MISSING_HOME/.config/Code - OSS/User"/keybindings.json.bak.*)
+shopt -u nullglob
+if (( ${#kb_backups[@]} != 0 )); then
+  echo "    installing a missing keybindings.json created a backup"
+  exit 1
+fi
+KB_MISSING_NOCMP_HOME="$TMP_HOME/keybindings-missing-nocmp"
+mkdir -p "$KB_MISSING_NOCMP_HOME"
+PATH="$KB_NOCMP_BIN" HOME="$KB_MISSING_NOCMP_HOME" env -u WSL_DISTRO_NAME \
+  OPEN_CODEV_WSL=0 OPEN_CODEV_SKIP_OPENCODE_CHECK=1 EDITOR_CLI=code-oss \
+  ./install.sh --skip-extensions --skip-skills --skip-shell \
+  --non-interactive --no-deps >/dev/null
+snip_same keybindings.json \
+  "$KB_MISSING_NOCMP_HOME/.config/Code - OSS/User/keybindings.json"
+shopt -s nullglob
+kb_backups=("$KB_MISSING_NOCMP_HOME/.config/Code - OSS/User"/keybindings.json.bak.*)
+shopt -u nullglob
+if (( ${#kb_backups[@]} != 0 )); then
+  echo "    no-cmp install of a missing keybindings.json created a backup"
+  exit 1
+fi
+KB_DRY_HOME="$TMP_HOME/keybindings-dry"
+mkdir -p "$KB_DRY_HOME"
+kb_install "$KB_DRY_HOME" --dry-run >/dev/null
+if [[ -e "$KB_DRY_HOME/.config/Code - OSS/User/keybindings.json" ]]; then
+  echo "    keybindings dry-run wrote keybindings.json"
+  exit 1
+fi
+shopt -s nullglob
+kb_backups=("$KB_DRY_HOME/.config/Code - OSS/User"/keybindings.json.bak.*)
+shopt -u nullglob
+if (( ${#kb_backups[@]} != 0 )); then
+  echo "    keybindings dry-run created a backup"
+  exit 1
+fi
+KB_DRY_DIFF_HOME="$TMP_HOME/keybindings-dry-diff"
+mkdir -p "$KB_DRY_DIFF_HOME/.config/Code - OSS/User"
+cp "$KB_HOME/original.json" "$KB_DRY_DIFF_HOME/.config/Code - OSS/User/keybindings.json"
+kb_install "$KB_DRY_DIFF_HOME" --dry-run >/dev/null
+snip_same "$KB_HOME/original.json" \
+  "$KB_DRY_DIFF_HOME/.config/Code - OSS/User/keybindings.json"
+shopt -s nullglob
+kb_backups=("$KB_DRY_DIFF_HOME/.config/Code - OSS/User"/keybindings.json.bak.*)
+shopt -u nullglob
+if (( ${#kb_backups[@]} != 0 )); then
+  echo "    keybindings dry-run with a differing file created a backup"
+  exit 1
+fi
+
 echo "==> ocdeps update"
 DEPS_HOME="$TMP_HOME/ocdeps-update"
 mkdir -p "$DEPS_HOME"
