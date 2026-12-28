@@ -13,6 +13,22 @@ const SESSION_KEY = "opencodeChat.sessionID";
 const MCP_OFF_KEY = "opencodeChat.mcpOff";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleepWithSignal = (ms, signal) =>
+  new Promise((resolve, reject) => {
+    const fail = () => {
+      clearTimeout(timer);
+      reject(signal.reason || new Error("Aborted"));
+    };
+    if (signal.aborted) {
+      reject(signal.reason || new Error("Aborted"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", fail);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", fail, { once: true });
+  });
 const enc = (value) => encodeURIComponent(value);
 let localMessageSeq = 0;
 
@@ -221,6 +237,9 @@ class ServerManager {
     this.onExit = null;
     this.stopping = false;
     this.generation = 0;
+    this.startEpoch = 0;
+    this.activeAbort = null;
+    this.stoppedProc = null;
   }
 
   log(message) {
@@ -229,132 +248,249 @@ class ServerManager {
 
   async ensure() {
     if (this.starting) return this.starting;
-    this.starting = this.startInternal().finally(() => {
-      this.starting = null;
+    const promise = this.startInternal().finally(() => {
+      if (this.starting === promise) this.starting = null;
     });
-    return this.starting;
+    this.starting = promise;
+    return promise;
   }
 
   async startInternal() {
-    this.stopping = false;
-    const configuredUrl = String(config().get("server.url") || "").trim();
-    if (configuredUrl) {
-      // ensure() passes here on every request: count a new "start" only when
-      // the server changed (or after stop() cleared the URL).
-      const url = configuredUrl.replace(/\/+$/, "");
-      const changed = this.url !== url;
-      this.url = url;
-      this.password = String(config().get("server.password") || "");
+    const epoch = this.startEpoch;
+    const abort = new AbortController();
+    this.activeAbort = abort;
+    const isCurrent = () => epoch === this.startEpoch && !abort.signal.aborted;
+    const cancelled = () =>
+      abort.signal.reason instanceof Error
+        ? abort.signal.reason
+        : new Error("Avvio del server annullato.");
+    try {
+      this.stopping = false;
+      const configuredUrl = String(config().get("server.url") || "").trim();
+      if (configuredUrl) {
+        // ensure() passes here on every request: count a new "start" only when
+        // the server changed (or after stop() cleared the URL).
+        const url = configuredUrl.replace(/\/+$/, "");
+        const changed = this.url !== url;
+        this.url = url;
+        this.password = String(config().get("server.password") || "");
+        try {
+          await this.waitForHealth(8000, { signal: abort.signal });
+        } catch (error) {
+          if (isCurrent()) this.url = "";
+          throw error;
+        }
+        if (!isCurrent()) throw cancelled();
+        if (changed) this.generation += 1;
+        return this;
+      }
+
+      if (this.url) {
+        const probingUrl = this.url;
+        const probingProc = this.proc;
+        let probeError = null;
+        try {
+          const response = await fetch(probingUrl + "/api/info", {
+            headers: this.headers(),
+            signal: abort.signal,
+          });
+          if (!isCurrent()) throw cancelled();
+          if (response.ok) {
+            try {
+              const info = await response.json();
+              if (!isCurrent()) throw cancelled();
+              this.version = String(info?.version || this.version || "");
+            } catch (error) {
+              if (!isCurrent()) throw error;
+              // keep the previous version
+            }
+            return this;
+          }
+        } catch (error) {
+          if (!isCurrent()) throw cancelled();
+          probeError = error;
+        }
+        if (probeError) {
+          if (this.url !== probingUrl || this.proc !== probingProc) {
+            throw probeError;
+          }
+          if (
+            probingProc &&
+            probingProc.exitCode === null &&
+            probingProc.signalCode === null
+          ) {
+            await new Promise((resolve) => {
+              let timer = null;
+              const done = () => {
+                clearTimeout(timer);
+                probingProc.removeListener("exit", done);
+                abort.signal.removeEventListener("abort", done);
+                resolve();
+              };
+              timer = setTimeout(done, 150);
+              probingProc.once("exit", done);
+              abort.signal.addEventListener("abort", done, { once: true });
+            });
+            if (!isCurrent()) throw cancelled();
+            if (this.url !== probingUrl || this.proc !== probingProc) {
+              throw probeError;
+            }
+          }
+          this.stopProcess();
+          if (!isCurrent()) throw cancelled();
+        }
+      }
+
+      if (!config().get("server.autoStart")) {
+        throw new Error(
+          "Server OpenCode non avviato. Abilita opencodeChat.server.autoStart o imposta opencodeChat.server.url."
+        );
+      }
+
+      const configuredPort = Number(config().get("server.port") || 0);
+      const port = configuredPort || (await freePort());
+      if (!isCurrent()) throw cancelled();
+      if (configuredPort) {
+        await this.waitForStoppedProcess(abort.signal);
+        if (!isCurrent()) throw cancelled();
+      }
+      const password = crypto.randomBytes(24).toString("hex");
+      const command = String(config().get("server.command") || "opencode");
+      const cwd =
+        vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || process.cwd();
+      const secrets = loadSecrets();
+      const secretCount = Object.keys(secrets).length;
+
+      this.log(
+        `starting: ${command} serve --port ${port} (cwd ${cwd}, secrets: ${secretCount})`
+      );
+      const proc = spawn(
+        command,
+        ["serve", "--port", String(port), "--hostname", "127.0.0.1"],
+        {
+          cwd,
+          env: { ...process.env, ...secrets, OPENCODE_SERVER_PASSWORD: password },
+          detached: process.platform !== "win32",
+          stdio: ["ignore", "pipe", "pipe"],
+        }
+      );
+      this.proc = proc;
+      this.url = `http://127.0.0.1:${port}`;
+      this.password = password;
+
+      proc.stdout.on("data", (chunk) =>
+        this.log("stdout: " + String(chunk).trim())
+      );
+      proc.stderr.on("data", (chunk) =>
+        this.log("stderr: " + String(chunk).trim())
+      );
+      proc.on("error", (error) => {
+        this.log("spawn error: " + error.message);
+        if (this.proc === proc) {
+          this.proc = null;
+          this.url = "";
+          this.password = "";
+          this.version = "";
+        }
+      });
+      proc.on("exit", (code, signal) => {
+        this.log(`exit code=${code} signal=${signal}`);
+        const wasCurrent = this.proc === proc;
+        if (wasCurrent) {
+          this.proc = null;
+          this.url = "";
+          this.password = "";
+          this.version = "";
+        }
+        if (wasCurrent && this.onExit && !this.stopping) {
+          this.onExit(code, signal);
+        }
+      });
+
       try {
-        await this.waitForHealth(8000);
+        await this.waitForHealth(45000, { signal: abort.signal, proc });
       } catch (error) {
-        this.url = "";
+        if (this.proc === proc) this.stopProcess();
         throw error;
       }
-      if (changed) this.generation += 1;
+      if (!isCurrent()) throw cancelled();
+      this.generation += 1;
+      this.log(`pronto: ${this.url} (OpenCode ${this.version || "?"})`);
       return this;
+    } finally {
+      if (this.activeAbort === abort) this.activeAbort = null;
     }
-
-    if (this.url) {
-      try {
-        const response = await fetch(this.url + "/api/info", {
-          headers: this.headers(),
-        });
-        if (response.ok) {
-          try {
-            const info = await response.json();
-            this.version = String(info?.version || this.version || "");
-          } catch {
-            // keep the previous version
-          }
-          return this;
-        }
-      } catch {
-        this.stop();
-      }
-    }
-
-    if (!config().get("server.autoStart")) {
-      throw new Error(
-        "Server OpenCode non avviato. Abilita opencodeChat.server.autoStart o imposta opencodeChat.server.url."
-      );
-    }
-
-    const port = Number(config().get("server.port") || 0) || (await freePort());
-    const password = crypto.randomBytes(24).toString("hex");
-    const command = String(config().get("server.command") || "opencode");
-    const cwd =
-      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || process.cwd();
-    const secrets = loadSecrets();
-    const secretCount = Object.keys(secrets).length;
-
-    this.log(
-      `starting: ${command} serve --port ${port} (cwd ${cwd}, secrets: ${secretCount})`
-    );
-    const proc = spawn(
-      command,
-      ["serve", "--port", String(port), "--hostname", "127.0.0.1"],
-      {
-        cwd,
-        env: { ...process.env, ...secrets, OPENCODE_SERVER_PASSWORD: password },
-        detached: process.platform !== "win32",
-        stdio: ["ignore", "pipe", "pipe"],
-      }
-    );
-
-    this.proc = proc;
-    this.url = `http://127.0.0.1:${port}`;
-    this.password = password;
-
-    proc.stdout.on("data", (chunk) =>
-      this.log("stdout: " + String(chunk).trim())
-    );
-    proc.stderr.on("data", (chunk) =>
-      this.log("stderr: " + String(chunk).trim())
-    );
-    proc.on("error", (error) => this.log("spawn error: " + error.message));
-    proc.on("exit", (code, signal) => {
-      this.log(`exit code=${code} signal=${signal}`);
-      const wasCurrent = this.proc === proc;
-      if (wasCurrent) {
-        this.proc = null;
-        this.url = "";
-        this.password = "";
-        this.version = "";
-      }
-      if (wasCurrent && this.onExit && !this.stopping) {
-        this.onExit(code, signal);
-      }
-    });
-
-    await this.waitForHealth(45000);
-    this.generation += 1;
-    this.log(`pronto: ${this.url} (OpenCode ${this.version || "?"})`);
-    return this;
   }
 
-  async waitForHealth(timeoutMs) {
-    const started = Date.now();
-    let lastError = "";
-    while (Date.now() - started < timeoutMs) {
-      try {
-        const response = await fetch(this.url + "/api/info", {
-          headers: this.headers(),
-        });
-        if (response.ok) {
-          const info = await response.json();
-          this.version = String(info?.version || "");
-          return;
-        }
-        lastError = `HTTP ${response.status}`;
-      } catch (error) {
-        lastError = error.message;
-      }
-      await sleep(300);
+  async waitForHealth(timeoutMs, options = {}) {
+    const outer = options.signal || null;
+    const proc = options.proc || null;
+    const controller = new AbortController();
+    let reason = null;
+    const cancel = (error) => {
+      if (controller.signal.aborted) return;
+      reason = error instanceof Error ? error : new Error(String(error));
+      controller.abort(reason);
+    };
+    const onOuterAbort = () =>
+      cancel(outer.reason || new Error("Avvio del server annullato."));
+    if (outer) {
+      if (outer.aborted) onOuterAbort();
+      else outer.addEventListener("abort", onOuterAbort, { once: true });
     }
-    throw new Error(
-      `OpenCode non risponde (${lastError}). Controlla il comando opencodeChat.server.command.`
-    );
+    const onExit = (code, signal) =>
+      cancel(
+        new Error(
+          `OpenCode terminato prima di essere pronto (code=${code} signal=${signal}).`
+        )
+      );
+    const onError = (error) =>
+      cancel(new Error(`OpenCode non avviato: ${error.message}`));
+    if (proc) {
+      if (proc.exitCode !== null || proc.signalCode !== null) {
+        onExit(proc.exitCode, proc.signalCode);
+      } else {
+        proc.once("exit", onExit);
+        proc.once("error", onError);
+      }
+    }
+    const failure = () =>
+      reason || controller.signal.reason || new Error("Avvio del server annullato.");
+    try {
+      const started = Date.now();
+      let lastError = "";
+      while (Date.now() - started < timeoutMs) {
+        if (controller.signal.aborted) throw failure();
+        try {
+          const response = await fetch(this.url + "/api/info", {
+            headers: this.headers(),
+            signal: controller.signal,
+          });
+          if (response.ok) {
+            const info = await response.json();
+            if (!controller.signal.aborted) {
+              this.version = String(info?.version || "");
+            }
+            return;
+          }
+          lastError = `HTTP ${response.status}`;
+        } catch (error) {
+          if (controller.signal.aborted) throw failure();
+          lastError = error.message;
+        }
+        if (controller.signal.aborted) throw failure();
+        await sleepWithSignal(300, controller.signal);
+      }
+      throw new Error(
+        `OpenCode non risponde (${lastError}). Controlla il comando opencodeChat.server.command.`
+      );
+    } finally {
+      if (outer) outer.removeEventListener("abort", onOuterAbort);
+      if (proc) {
+        proc.removeListener("exit", onExit);
+        proc.removeListener("error", onError);
+      }
+    }
   }
 
   headers(extra) {
@@ -376,21 +512,25 @@ class ServerManager {
       try {
         detail = (await response.text()).slice(0, 500);
       } catch {}
-      throw new Error(`HTTP ${response.status}${detail ? ": " + detail : ""}`);
+      const error = new Error(
+        `HTTP ${response.status}${detail ? ": " + detail : ""}`
+      );
+      error.status = response.status;
+      throw error;
     }
     if (response.status === 204) return null;
     const text = await response.text();
     return text ? JSON.parse(text) : null;
   }
 
-  stop() {
-    this.stopping = true;
+  stopProcess() {
     const proc = this.proc;
     this.proc = null;
     this.url = "";
     this.password = "";
     this.version = "";
     if (!proc) return;
+    this.stoppedProc = proc;
     try {
       if (process.platform !== "win32") process.kill(-proc.pid, "SIGTERM");
       else proc.kill("SIGTERM");
@@ -400,36 +540,150 @@ class ServerManager {
       } catch {}
     }
   }
+
+  waitForStoppedProcess(signal) {
+    const proc = this.stoppedProc;
+    if (
+      !proc ||
+      typeof proc.once !== "function" ||
+      proc.exitCode !== null ||
+      proc.signalCode !== null
+    ) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let timer = null;
+      const done = () => {
+        clearTimeout(timer);
+        proc.removeListener("exit", done);
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      timer = setTimeout(done, 3000);
+      proc.once("exit", done);
+      signal.addEventListener("abort", done, { once: true });
+    });
+  }
+
+  stop() {
+    this.stopping = true;
+    this.startEpoch += 1;
+    const abort = this.activeAbort;
+    this.activeAbort = null;
+    if (abort && !abort.signal.aborted) {
+      abort.abort(new Error("Avvio del server annullato."));
+    }
+    this.starting = null;
+    this.stopProcess();
+  }
 }
 
 class EventStream {
-  constructor(server, onEvent, onError) {
+  constructor(server, onEvent, onError, onReconnect, onFail) {
     this.server = server;
     this.onEvent = onEvent;
     this.onError = onError;
+    this.onReconnect = onReconnect || (() => {});
+    this.onFail = onFail || (() => {});
     this.controller = null;
     this.timer = null;
     this.running = false;
+    this.open = false;
+    this.attemptCount = 0;
+    this.firstAttempt = null;
+    this.settleFirst = null;
   }
 
   start() {
     this.stop();
+    this.open = false;
+    this.attemptCount = 0;
     this.running = true;
-    this.controller = new AbortController();
-    this.connect().catch((error) => {
-      if (this.running) this.onError(error);
+    this.firstAttempt = new Promise((resolve) => {
+      this.settleFirst = resolve;
     });
+    this.attempt();
+    return this.firstAttempt;
   }
 
-  async connect() {
+  finishFirstAttempt(error) {
+    if (!error && !this.settleFirst) {
+      // A later successful open clears the error of the first attempt, so
+      // ensureReady stops skipping the session reload.
+      this.firstAttempt = Promise.resolve(null);
+      return;
+    }
+    if (error && !this.settleFirst) return;
+    const settle = this.settleFirst;
+    this.settleFirst = null;
+    this.firstAttempt = Promise.resolve(error || null);
+    settle(error || null);
+  }
+
+  attempt() {
+    if (!this.running) return;
+    if (this.controller) {
+      try {
+        this.controller.abort();
+      } catch {}
+    }
+    const controller = new AbortController();
+    this.controller = controller;
+    const attemptNumber = (this.attemptCount += 1);
+    this.connect(controller, attemptNumber)
+      .then(() => {
+        this.open = false;
+        this.finishFirstAttempt(null);
+        if (this.running) this.scheduleReconnect();
+      })
+      .catch((error) => {
+        this.open = false;
+        this.finishFirstAttempt(error);
+        if (!this.running) return;
+        this.onError(error);
+        if (this.hasConfiguredUrl()) this.scheduleReconnect();
+        else this.fail(error);
+      });
+  }
+
+  hasConfiguredUrl() {
+    return Boolean(String(config().get("server.url") || "").trim());
+  }
+
+  scheduleReconnect() {
+    if (!this.running) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (!this.running) return;
+      this.attempt();
+    }, 2500);
+  }
+
+  fail(error) {
+    this.stop();
+    this.onFail(error);
+  }
+
+  async connect(controller, attemptNumber) {
     const response = await this.server.request("/api/event", {
       headers: { Accept: "text/event-stream" },
-      signal: this.controller.signal,
+      signal: controller.signal,
     });
     if (!response.ok || !response.body) {
       throw new Error(`SSE HTTP ${response.status}`);
     }
     const reader = response.body.getReader();
+    this.open = true;
+    this.finishFirstAttempt(null);
+    const shouldReload = attemptNumber > 1;
+    if (shouldReload) {
+      try {
+        await this.onReconnect();
+      } catch (error) {
+        this.onError(error);
+      }
+    }
     const decoder = new TextDecoder();
     let buffer = "";
     try {
@@ -450,17 +704,16 @@ class EventStream {
         }
       }
     } catch (error) {
-      if (this.running && !this.controller.signal.aborted) {
+      if (this.running && !controller.signal.aborted) {
         this.onError(error);
       }
-    }
-    if (this.running) {
-      this.timer = setTimeout(() => this.start(), 2500);
     }
   }
 
   stop() {
     this.running = false;
+    this.open = false;
+    this.finishFirstAttempt(new Error("Event stream stopped."));
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -490,6 +743,7 @@ class ChatProvider {
     this.mcpGeneration = -1;
     this.forcedNative = false;
     this.lifecycleEpoch = 0;
+    this.reconcileText = null;
   }
 
   mode() {
@@ -555,13 +809,13 @@ class ChatProvider {
   }
 
   resetView() {
-    if (!this.view) return;
     this.webUrl = "";
     this.webSentUrl = "";
     if (this.mode() === "web") {
       this.events?.stop();
       this.events = null;
     }
+    if (!this.view) return;
     this.view.webview.html = this.html(this.view.webview, this.mode());
     if (this.mode() === "native") this.postAppearance();
   }
@@ -612,29 +866,42 @@ class ChatProvider {
 
   ensureReady() {
     if (!this.ready) {
-      this.ready = this.ensureReadyInternal().finally(() => {
-        this.ready = null;
+      const promise = this.ensureReadyInternal().finally(() => {
+        if (this.ready === promise) this.ready = null;
       });
+      this.ready = promise;
     }
     return this.ready;
   }
 
   async ensureReadyInternal() {
+    const epoch = this.lifecycleEpoch;
+    const current = () => this.lifecycleEpoch === epoch && !this.serverStopped;
     try {
       this.serverStopped = false;
       this.postStatus("starting");
       await this.server.ensure();
-      this.startEvents();
+      if (!current()) return;
+      if (this.mode() === "web") return;
+      const stream = this.startEvents();
+      const firstError = stream ? await stream.firstAttempt : null;
+      if (!current()) return;
+      if (firstError) throw firstError;
       await this.ensureSession();
+      if (!current()) return;
       await this.loadHistory();
+      if (!current()) return;
       await this.refreshInbox();
+      if (!current()) return;
       await this.refreshPermissions();
+      if (!current()) return;
       this.afterServerReady().catch((error) =>
         this.output.appendLine(`[mcp] ${error.message}`)
       );
       this.startPermissionPolling();
       this.postStatus("connected");
     } catch (error) {
+      if (!current()) return;
       this.output.appendLine(`[chat] ${error.stack || error.message}`);
       this.postStatus("error", error.message);
       throw error;
@@ -642,13 +909,107 @@ class ChatProvider {
   }
 
   startEvents() {
-    if (this.events) return;
-    this.events = new EventStream(
+    if (this.events) return this.events;
+    let stream = null;
+    stream = new EventStream(
       this.server,
       (event) => this.onEvent(event),
-      (error) => this.output.appendLine(`[sse] ${error.message}`)
+      (error) => this.output.appendLine(`[sse] ${error.message}`),
+      () => this.onStreamReconnect(),
+      (error) => {
+        if (this.events !== stream) return;
+        this.events.stop();
+        this.events = null;
+        this.running = false;
+        this.post("running", { value: false });
+        if (this.permissionTimer) {
+          clearInterval(this.permissionTimer);
+          this.permissionTimer = null;
+        }
+        this.postStatus(
+          "error",
+          error?.message || "Server OpenCode non risponde."
+        );
+      }
     );
-    this.events.start();
+    this.events = stream;
+    stream.start();
+    return stream;
+  }
+
+  startReconcileText(messages) {
+    const states = new Map();
+    for (const message of messages || []) {
+      if (message?.role !== "assistant") continue;
+      states.set(String(message.id), {
+        snapshot: String(message.text || ""),
+        pending: "",
+        done: false,
+      });
+    }
+    this.reconcileText = states;
+  }
+
+  reconcileDelta(id, delta) {
+    const states = this.reconcileText;
+    if (!states || !delta) return delta;
+    const key = String(id);
+    const state = states.get(key);
+    if (!state || state.done) return delta;
+    state.pending += delta;
+    const snapshot = state.snapshot;
+    const pending = state.pending;
+    let mayBeCovered = false;
+    for (
+      let offset = 0;
+      offset + pending.length <= snapshot.length;
+      offset += 1
+    ) {
+      if (snapshot.startsWith(pending, offset)) {
+        mayBeCovered = true;
+        break;
+      }
+    }
+    if (mayBeCovered) return "";
+    let covered = 0;
+    for (
+      let length = Math.min(pending.length, snapshot.length);
+      length > 0;
+      length -= 1
+    ) {
+      if (snapshot.endsWith(pending.slice(0, length))) {
+        covered = length;
+        break;
+      }
+    }
+    const remainder = pending.slice(covered);
+    state.pending = "";
+    state.done = true;
+    return remainder;
+  }
+
+  async onStreamReconnect() {
+    const epoch = this.lifecycleEpoch;
+    const current = () => this.lifecycleEpoch === epoch && !this.serverStopped;
+    try {
+      await this.ensureSession();
+      if (!current()) return;
+      const messages = await this.loadHistory();
+      if (!current()) return;
+      this.startReconcileText(messages);
+      await this.refreshInbox();
+      if (!current()) return;
+      await this.refreshPermissions();
+      if (!current()) return;
+      this.afterServerReady().catch((error) =>
+        this.output.appendLine(`[mcp] ${error.message}`)
+      );
+      this.startPermissionPolling();
+      this.postStatus("connected");
+    } catch (error) {
+      if (!current()) return;
+      this.output.appendLine(`[chat] ${error.stack || error.message}`);
+    }
   }
 
   baseUrl() {
@@ -689,10 +1050,13 @@ class ChatProvider {
 
   async ensureWeb(force) {
     if (this.mode() !== "web") return;
+    const epoch = this.lifecycleEpoch;
+    const current = () => this.lifecycleEpoch === epoch && !this.serverStopped;
     try {
       this.serverStopped = false;
       this.postStatus("starting", "starting server…");
       await this.server.ensure();
+      if (!current()) return;
       if (this.serverAtLeast(2, 6) && !config().get("webOnNewServers")) {
         await this.fallbackToNative();
         return;
@@ -710,6 +1074,7 @@ class ChatProvider {
       } else {
         target = this.buildBaseUrl();
       }
+      if (!current()) return;
       this.webUrl = target;
       if (!force && this.webSentUrl === target) {
         this.postStatus("connected", "OpenCode");
@@ -722,6 +1087,7 @@ class ChatProvider {
       this.webSentUrl = target;
       this.postStatus("connected", "OpenCode");
     } catch (error) {
+      if (!current()) return;
       this.output.appendLine(`[web] ${error.stack || error.message}`);
       this.postStatus("error", error.message);
       throw error;
@@ -756,17 +1122,23 @@ class ChatProvider {
 
   async ensureSession() {
     if (this.sessionID) {
+      let response = null;
       try {
-        const response = await this.server.json(
+        response = await this.server.json(
           `/api/session/${enc(this.sessionID)}`
         );
+      } catch (error) {
+        if (error?.status !== 404) throw error;
+        this.sessionID = "";
+      }
+      if (this.sessionID) {
         const session = response?.data;
         if (session?.id && this.sessionMatchesWorkspace(session)) {
           this.setRunningFromSession(session);
           return;
         }
-      } catch {}
-      this.sessionID = "";
+        this.sessionID = "";
+      }
     }
     await this.createSession();
   }
@@ -822,6 +1194,7 @@ class ChatProvider {
     await this.context.workspaceState.update(SESSION_KEY, id);
     this.running = false;
     this.queue = [];
+    this.reconcileText = null;
     this.post("history", { messages: [] });
     this.post("running", { value: false });
     this.post("queue", { items: [] });
@@ -829,7 +1202,7 @@ class ChatProvider {
   }
 
   async loadHistory() {
-    if (!this.sessionID) return;
+    if (!this.sessionID) return [];
     const response = await this.server.json(
       `/api/session/${enc(this.sessionID)}/message`
     );
@@ -857,6 +1230,7 @@ class ChatProvider {
       }
     }
     this.post("history", { messages });
+    return messages;
   }
 
   async refreshInbox() {
@@ -880,7 +1254,7 @@ class ChatProvider {
   startPermissionPolling() {
     if (this.permissionTimer) return;
     this.permissionTimer = setInterval(() => {
-      if (this.running) {
+      if (this.running && this.server.url) {
         this.refreshPermissions().catch((error) =>
           this.output.appendLine(`[permission] ${error.message}`)
         );
@@ -1093,8 +1467,22 @@ class ChatProvider {
     await this.refreshInbox();
   }
 
+  resetServerConnection() {
+    this.lifecycleEpoch += 1;
+    this.reconcileText = null;
+    this.events?.stop();
+    this.events = null;
+    this.server.stop();
+    this.ready = null;
+    this.webUrl = "";
+    this.webSentUrl = "";
+    this.forcedNative = false;
+    this.resetView();
+  }
+
   async restart() {
     this.lifecycleEpoch += 1;
+    this.reconcileText = null;
     this.postStatus("starting");
     this.events?.stop();
     this.events = null;
@@ -1134,18 +1522,25 @@ class ChatProvider {
           id: data.assistantMessageID || "assistant",
         });
         break;
-      case "session.text.delta":
-        this.post("delta", {
-          id: data.assistantMessageID || "assistant",
-          text: String(data.delta || ""),
-        });
+      case "session.text.delta": {
+        const deltaID = data.assistantMessageID || "assistant";
+        const delta = this.reconcileDelta(deltaID, String(data.delta || ""));
+        if (delta) this.post("delta", { id: deltaID, text: delta });
         break;
-      case "session.text.ended":
+      }
+      case "session.text.ended": {
+        const endedID = data.assistantMessageID || "assistant";
+        const state = this.reconcileText?.get(String(endedID));
+        if (state) {
+          state.pending = "";
+          state.done = true;
+        }
         this.post("assistantEnd", {
-          id: data.assistantMessageID || "assistant",
+          id: endedID,
           text: String(data.text || ""),
         });
         break;
+      }
       case "session.step.ended":
         this.post("stepInfo", {
           id: data.assistantMessageID || "assistant",
@@ -1491,6 +1886,7 @@ class ChatProvider {
     );
     if (choice !== stopChat && choice !== stopBoth) return;
     this.lifecycleEpoch += 1;
+    this.reconcileText = null;
     this.output.appendLine("[server] stop requested");
     this.events?.stop();
     this.events = null;
@@ -1596,14 +1992,31 @@ function activate(context) {
       })
     ),
     vscode.workspace.onDidChangeConfiguration((event) => {
+      const passwordChanged = event.affectsConfiguration(
+        "opencodeChat.server.password"
+      );
+      const remoteConfigured = Boolean(
+        String(config().get("server.url") || "").trim()
+      );
+      if (
+        event.affectsConfiguration("opencodeChat.server.url") ||
+        event.affectsConfiguration("opencodeChat.server.command") ||
+        (passwordChanged && remoteConfigured)
+      ) {
+        // A new server (e.g. a pinned 2.5.1) may allow the web UI again.
+        provider.resetServerConnection();
+        return;
+      }
       if (
         event.affectsConfiguration("opencodeChat.ui") ||
-        event.affectsConfiguration("opencodeChat.webOnNewServers") ||
-        event.affectsConfiguration("opencodeChat.server.command") ||
-        event.affectsConfiguration("opencodeChat.server.url")
+        event.affectsConfiguration("opencodeChat.webOnNewServers")
       ) {
         // A new server (e.g. a pinned 2.5.1) may allow the web UI again.
         provider.forcedNative = false;
+        provider.webUrl = "";
+        provider.webSentUrl = "";
+        provider.lifecycleEpoch += 1;
+        provider.ready = null;
         provider.resetView();
         return;
       }
