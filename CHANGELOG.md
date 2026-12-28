@@ -41,7 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `mechanus` bundle updated to `e4ad30e`: every agent runs on
   `deepseek/deepseek-flash`, the builder on low effort, and the arbiter has new review
-  rules. To update an existing install: Shop → Skills → mechanus → Repair. Models you
+  rules. To update an existing install: Shop → Skills → mechanus → Update. Models you
   chose yourself are kept.
 - WSL: the `open-coDEV` shortcut can be pinned to the Windows taskbar (it now points
   to `cmd.exe` instead of a `.cmd` file). Run `./install.sh --with-wsl-launcher` to
@@ -107,6 +107,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `install.sh --uninstall` also removes the `mechanus` agents and restores your default
   agent.
 - `ocdoctor` checks the Linux editor again after a switch to `--wsl-editor linux`.
+- Shop: a skill card shows **Update** when the repository has a newer version.
 
 ## [0.4.0] - 2026-12-22
 

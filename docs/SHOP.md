@@ -174,6 +174,15 @@ Skills come from `skills/catalog.json` and the installed state comes from
 
 Actions:
 
+- **Update** — shown as a primary button on an installed catalog skill when
+  its lock commit differs from the reference commit in the repository's
+  `skills/catalog.json` (falling back to the bundled catalog if that file is
+  missing or unreadable). It runs the same `scripts/install_skills.py install
+  --ids <id> --strict` command as Install and installs the newer bundle version
+  after a pin change. It is not shown when Repair is shown for missing files;
+  entries without a commit (such as `modern-web`) are never outdated, and
+  imported skills keep their own Update. The meta line shows the installed and
+  available commit in short form, and `Pinned:` shows the reference commit.
 - **Install / Repair** — runs `scripts/install_skills.py install --ids <id>
   --strict` with the pinned catalog commit. The script copies files only, skips
   `scripts/`, `bin/`, `hooks/`, and strips executable bits. CLI entries such as
@@ -201,8 +210,10 @@ Actions:
   directories listed in the lock for that catalog entry are removed. User-added
   skills are untouched. For `modern-web` the `~/.mwgrc` opt-out is left in place.
 
-Cards show the pinned commit, license, installed skill count, `Auto-invoke: off`
-when set, and catalog notes (audit/telemetry warnings for external entries).
+Cards show the pinned commit (the reference commit of the repository catalog),
+license, installed skill count, the installed and available commits in short
+form when an Update is available, `Auto-invoke: off` when set, and catalog notes
+(audit/telemetry warnings for external entries).
 Plugins also install and remove agent definitions; see [Plugins](PLUGINS.md).
 For `mechanus`, **Setup models** picks a model for each of the four agents from
 `opencode models`, with the current/default model preselected.
