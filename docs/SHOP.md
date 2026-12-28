@@ -9,6 +9,17 @@ smoke test is below.
 - activity bar → **open-coDEV** → **Shop**
 - command palette → `open-coDEV: Open Shop`
 
+### Open a path
+
+The command palette also has `open-coDEV: Open Path (Windows or Linux)…` (no need to
+open the Shop first). It accepts a Windows drive path (`C:\x` or `C:/x`), a WSL share
+(`\\wsl$\Ubuntu\home\me` or `\\wsl.localhost\Ubuntu\home\me`), a Linux absolute path,
+and `~` or `~/x`. Surrounding spaces and one pair of double quotes (as copied by
+Explorer's *Copy as path*) are ignored. Windows paths are converted with
+`wslpath -u`, so they work only inside WSL; Linux and `~` paths never call it. A
+folder opens with **Open Folder**, a file opens in an editor tab; missing paths and
+relative paths show an error and open nothing.
+
 ## What it shows
 
 Three tabs generated from the repository manifests:

@@ -48,6 +48,115 @@ function expandPath(value) {
   return value;
 }
 
+function isWindowsPath(value) {
+  return (
+    /^[A-Za-z]:[\\/]/.test(value) ||
+    /^\\\\wsl\$\\/i.test(value) ||
+    /^\\\\wsl\.localhost\\/i.test(value) ||
+    /^\/\/wsl\$\//i.test(value) ||
+    /^\/\/wsl\.localhost\//i.test(value)
+  );
+}
+
+function cleanPathInput(value) {
+  let text = String(value || '').trim();
+  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+    text = text.slice(1, -1).trim();
+  }
+  return text;
+}
+
+function stripFinalNewline(value) {
+  const text = String(value || '');
+  if (text.endsWith('\r\n')) {
+    return text.slice(0, -2);
+  }
+  if (text.endsWith('\n')) {
+    return text.slice(0, -1);
+  }
+  return text;
+}
+
+async function toWslPath(value) {
+  const { stdout } = await execFileAsync('wslpath', ['-u', value], {
+    env: childEnv(),
+    timeout: 5000,
+    maxBuffer: 1024 * 1024,
+  });
+  const converted = stripFinalNewline(stdout);
+  if (!converted) {
+    throw new Error('wslpath returned no path');
+  }
+  return converted;
+}
+
+function errorReason(error) {
+  return (error && error.message) || String(error);
+}
+
+async function openPath() {
+  const raw = await vscode.window.showInputBox({
+    prompt: 'Path to open (Windows or Linux)',
+    placeHolder: 'C:\\Users\\me\\project or /home/me/project',
+  });
+  if (raw === undefined) {
+    return;
+  }
+  const input = cleanPathInput(raw);
+  if (!input) {
+    return;
+  }
+  let resolved;
+  if (isWindowsPath(input)) {
+    try {
+      resolved = await toWslPath(input);
+    } catch {
+      const message = process.env.WSL_DISTRO_NAME
+        ? `Could not convert Windows path: ${input}`
+        : 'Windows paths work only inside WSL (wslpath is not available or failed).';
+      await vscode.window.showErrorMessage(message);
+      return;
+    }
+  } else if (input === '~' || input.startsWith('~/')) {
+    resolved = expandPath(input);
+  } else if (input.startsWith('/')) {
+    resolved = input;
+  } else {
+    await vscode.window.showErrorMessage(
+      'Enter a full path, for example C:\\Users\\me\\project or /home/me/project'
+    );
+    return;
+  }
+  let stat;
+  try {
+    stat = fs.statSync(resolved);
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
+      await vscode.window.showErrorMessage(`Path does not exist: ${resolved}`);
+    } else {
+      await vscode.window.showErrorMessage(
+        `Could not access ${resolved}: ${errorReason(error)}`
+      );
+    }
+    return;
+  }
+  try {
+    if (stat.isDirectory()) {
+      await vscode.commands.executeCommand(
+        'vscode.openFolder',
+        vscode.Uri.file(resolved),
+        true
+      );
+    } else {
+      await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(resolved));
+    }
+  } catch (error) {
+    await vscode.window.showErrorMessage(
+      `Could not open ${resolved}: ${errorReason(error)}`
+    );
+  }
+}
+
 function repoCandidates() {
   const candidates = [];
   const configured = vscode.workspace.getConfiguration('openCodev').get('repoPath');
@@ -2022,6 +2131,9 @@ function activate(context) {
   );
   context.subscriptions.push(
     vscode.commands.registerCommand('openCodev.refresh', () => provider.refresh())
+  );
+  context.subscriptions.push(
+    vscode.commands.registerCommand('openCodev.openPath', () => openPath())
   );
 }
 

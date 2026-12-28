@@ -440,7 +440,14 @@ Open a WSL folder from:
 - the **open-coDEV** shortcut (`--with-wsl-launcher`, see below);
 - `ocode [folder]` in a WSL terminal (default: the current folder). Do not use
   `codium .` from WSL: the Windows `codium` would open the folder on the
-  Windows side, without the WSL extensions.
+  Windows side, without the WSL extensions;
+- the command palette → `open-coDEV: Open Path (Windows or Linux)…` for a folder
+  or file path from either side.
+
+The editor's own *Open File* and *Open Folder* dialogs look for paths inside
+Linux, so a Windows path typed there (e.g. `C:\Users\me\project`) does not open.
+`open-coDEV: Open Path (Windows or Linux)…` converts it with `wslpath -u`
+(Windows paths work only inside WSL) and opens the folder or file.
 
 Before opening the window, `ocode` and the shortcut start the WSL server
 themselves, in its own session and with the login `PATH`, and the extension
