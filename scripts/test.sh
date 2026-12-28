@@ -2645,6 +2645,423 @@ HOME="$UN_HOME" EDITOR_CLI=code-does-not-exist ./install.sh --uninstall --purge 
 [[ ! -e "$UN_HOME/.config/opencode/mcp.user.json" ]]
 [[ ! -e "$UN_HOME/.local/share/open-codev" ]]
 
+# cmp is missing on a minimal Fedora.
+un_same() { [[ "$(cat "$1")" == "$(cat "$2")" ]]; }
+UN_PLUGIN_SRC="$TMP_HOME/uninstall-plugin-src"
+mkdir -p "$UN_PLUGIN_SRC/agents" "$UN_PLUGIN_SRC/skills/mechanus"
+printf '# monolith\n' > "$UN_PLUGIN_SRC/agents/MONOLITH-00.md"
+printf '# arbiter\n' > "$UN_PLUGIN_SRC/agents/ARBITER.md"
+printf '# mechanus\n' > "$UN_PLUGIN_SRC/skills/mechanus/SKILL.md"
+cat > "$UN_PLUGIN_SRC/opencode.json" <<'JSON'
+{"default_agent":"MONOLITH-00","agents":{"MONOLITH-00":{"description":"orchestrator","mode":"primary","model":"a/b","system":"{file:/workspace/mechanus/agents/MONOLITH-00.md}"},"ARBITER":{"description":"reviewer","mode":"subagent","model":"a/b","system":"{file:/workspace/mechanus/agents/ARBITER.md}"}}}
+JSON
+install_fake_mechanus() {
+  local home="$1"
+  HOME="$home" python3 - "$UN_PLUGIN_SRC" "$home" <<'PY'
+import os
+import shutil
+import sys
+
+sys.path.insert(0, "scripts")
+import install_skills
+
+src, home = sys.argv[1:3]
+
+
+def fake_clone(entry, dest):
+    for item in ("agents", "opencode.json", "skills"):
+        source = os.path.join(src, item)
+        target = os.path.join(dest, item)
+        if os.path.isdir(source):
+            shutil.copytree(source, target)
+        else:
+            shutil.copy2(source, target)
+    return "b" * 40
+
+
+install_skills.clone_skill_source = fake_clone
+base = os.path.join(home, ".config", "opencode")
+os.makedirs(base, exist_ok=True)
+sys.argv = [
+    "install_skills.py", "install", "--ids", "mechanus",
+    "--dest", os.path.join(base, "skills"),
+    "--lock", os.path.join(base, "skills.lock.json"),
+    "--config", os.path.join(base, "opencode.jsonc"),
+    "--agents", os.path.join(base, "agents"),
+    "--no-audit",
+]
+assert install_skills.main() == 0
+PY
+}
+UN_P1="$TMP_HOME/uninstall-plugin"
+mkdir -p "$UN_P1/.config/opencode/agents"
+printf 'user agent file\n' > "$UN_P1/.config/opencode/agents/user-agent.md"
+cat > "$UN_P1/.config/opencode/opencode.jsonc" <<'JSON'
+{"agents":{"ARBITER":{"model":"my/model","system":"my own"}}}
+JSON
+install_fake_mechanus "$UN_P1"
+python3 - "$UN_P1/.config/opencode/opencode.jsonc" <<'PY'
+import json
+import sys
+
+config = json.load(open(sys.argv[1], encoding="utf-8"))
+assert config["default_agent"] == "MONOLITH-00", config
+assert config["agents"]["ARBITER"]["model"] == "a/b", config
+assert "MONOLITH-00" in config["agents"]
+PY
+cp "$UN_P1/.config/opencode/opencode.jsonc" "$TMP_HOME/uninstall-plugin-before.jsonc"
+(cd "$UN_P1" && find . -type f -exec sha256sum {} + | sort) \
+  > "$TMP_HOME/uninstall-plugin-dry-before.txt"
+HOME="$UN_P1" EDITOR_CLI=none ./install.sh --uninstall --dry-run \
+  > "$TMP_HOME/uninstall-plugin-dry.log" 2>&1
+grep -q '~ would remove plugin mechanus' "$TMP_HOME/uninstall-plugin-dry.log"
+(cd "$UN_P1" && find . -type f -exec sha256sum {} + | sort) \
+  > "$TMP_HOME/uninstall-plugin-dry-after.txt"
+un_same "$TMP_HOME/uninstall-plugin-dry-before.txt" "$TMP_HOME/uninstall-plugin-dry-after.txt"
+[[ -d "$UN_P1/.config/opencode/agents/mechanus" ]]
+[[ -f "$UN_P1/.config/opencode/skills.lock.json" ]]
+[[ -d "$UN_P1/.config/opencode/skills/mechanus" ]]
+chmod 600 "$UN_P1/.config/opencode/"opencode.jsonc*
+HOME="$UN_P1" EDITOR_CLI=none ./install.sh --uninstall \
+  > "$TMP_HOME/uninstall-plugin.log" 2>&1
+if [[ -n "$(find "$UN_P1/.config/opencode" -name 'opencode.jsonc.bak.*' -perm /077)" ]]; then
+  echo "    uninstall left a config backup readable by others"
+  exit 1
+fi
+[[ -n "$(find "$UN_P1/.config/opencode" -name 'opencode.jsonc.bak.*')" ]]
+[[ ! -e "$UN_P1/.config/opencode/agents/mechanus" ]]
+[[ -f "$UN_P1/.config/opencode/agents/user-agent.md" ]]
+[[ ! -e "$UN_P1/.config/opencode/skills.lock.json" ]]
+[[ ! -e "$UN_P1/.config/opencode/skills/mechanus" ]]
+python3 - "$UN_P1/.config/opencode" "$TMP_HOME/uninstall-plugin-before.jsonc" <<'PY'
+import glob
+import json
+import os
+import sys
+
+root, before = sys.argv[1:3]
+config = json.load(open(os.path.join(root, "opencode.jsonc"), encoding="utf-8"))
+assert config.get("agents") == {
+    "ARBITER": {"model": "my/model", "system": "my own"}
+}, config
+assert "default_agent" not in config, config
+expected = open(before, "rb").read()
+backups = glob.glob(os.path.join(root, "opencode.jsonc.bak.*"))
+assert any(open(path, "rb").read() == expected for path in backups), backups
+PY
+UN_P2="$TMP_HOME/uninstall-plugin-default"
+mkdir -p "$UN_P2/.config/opencode"
+cat > "$UN_P2/.config/opencode/opencode.jsonc" <<'JSON'
+{"agents":{"ARBITER":{"model":"my/model","system":"my own"}}}
+JSON
+install_fake_mechanus "$UN_P2"
+python3 - "$UN_P2/.config/opencode/opencode.jsonc" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+config = json.load(open(path, encoding="utf-8"))
+config["default_agent"] = "mine"
+json.dump(config, open(path, "w", encoding="utf-8"))
+PY
+printf 'SECRET=1\n' > "$UN_P2/.config/opencode/secrets.env"
+HOME="$UN_P2" EDITOR_CLI=none ./install.sh --uninstall --purge >/dev/null
+[[ ! -e "$UN_P2/.config/opencode/agents/mechanus" ]]
+[[ ! -e "$UN_P2/.config/opencode/agents" ]]
+[[ ! -e "$UN_P2/.config/opencode/skills.lock.json" ]]
+[[ ! -e "$UN_P2/.config/opencode/secrets.env" ]]
+python3 - "$UN_P2/.config/opencode/opencode.jsonc" <<'PY'
+import json
+import sys
+
+config = json.load(open(sys.argv[1], encoding="utf-8"))
+assert config.get("default_agent") == "mine", config
+assert "MONOLITH-00" not in config.get("agents", {}), config
+assert config["agents"]["ARBITER"] == {
+    "model": "my/model",
+    "system": "my own",
+}, config
+PY
+UN_P3="$TMP_HOME/uninstall-plugin-fail"
+mkdir -p "$UN_P3/.config/opencode"
+cat > "$UN_P3/.config/opencode/opencode.jsonc" <<'JSON'
+{"agents":{"ARBITER":{"model":"my/model","system":"my own"}}}
+JSON
+install_fake_mechanus "$UN_P3"
+touch "$UN_P3/.config/opencode/mcp-managed.json"
+python3 - "$UN_P3/.config/opencode/skills.lock.json" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+lock = json.load(open(path, encoding="utf-8"))
+lock["plugins"]["mechanus"]["agents"] = 5
+json.dump(lock, open(path, "w", encoding="utf-8"))
+PY
+HOME="$UN_P3" EDITOR_CLI=none ./install.sh --uninstall \
+  > "$TMP_HOME/uninstall-plugin-fail.log" 2>&1
+grep -q 'warning: could not remove plugin mechanus' "$TMP_HOME/uninstall-plugin-fail.log"
+[[ -f "$UN_P3/.config/opencode/skills.lock.json" ]]
+[[ ! -e "$UN_P3/.config/opencode/skills/mechanus" ]]
+[[ ! -e "$UN_P3/.config/opencode/mcp-managed.json" ]]
+python3 - "$UN_P3/.config/opencode/skills.lock.json" <<'PY'
+import json
+import sys
+
+lock = json.load(open(sys.argv[1], encoding="utf-8"))
+assert lock["plugins"]["mechanus"]["previous_agents"]["ARBITER"] == {
+    "model": "my/model",
+    "system": "my own",
+}, lock
+PY
+UN_P4="$TMP_HOME/uninstall-plugin-double"
+mkdir -p "$UN_P4/.config/opencode"
+cat > "$UN_P4/.config/opencode/opencode.jsonc" <<'JSON'
+{
+  "model": "user/model",
+  "share": "disabled",
+  "update": "notify",
+  "websearch": false,
+  "mcp": {"servers": {"github": {"type": "local"}, "mine": {"type": "local"}}},
+  "agents": {"ARBITER": {"model": "my/model", "system": "my own"}}
+}
+JSON
+cat > "$UN_P4/.config/opencode/mcp-managed.json" <<'JSON'
+{"managed": {"github": {"disabled": false}}}
+JSON
+install_fake_mechanus "$UN_P4"
+cp "$UN_P4/.config/opencode/opencode.jsonc" "$TMP_HOME/uninstall-plugin-double-before.jsonc"
+NOW=$(python3 -c 'import time; print(int(time.time()))')
+for offset in 0 1 2 3 4 5; do
+  printf 'pre-existing backup\n' > "$UN_P4/.config/opencode/opencode.jsonc.bak.$((NOW + offset))"
+done
+HOME="$UN_P4" EDITOR_CLI=none ./install.sh --uninstall >/dev/null
+python3 - "$UN_P4/.config/opencode" "$TMP_HOME/uninstall-plugin-double-before.jsonc" "$NOW" <<'PY'
+import glob
+import json
+import os
+import sys
+
+root, before, now = sys.argv[1], sys.argv[2], int(sys.argv[3])
+config = json.load(open(os.path.join(root, "opencode.jsonc"), encoding="utf-8"))
+assert config.get("agents") == {
+    "ARBITER": {"model": "my/model", "system": "my own"}
+}, config
+assert "default_agent" not in config, config
+assert "share" not in config and "update" not in config and "websearch" not in config, config
+servers = config.get("mcp", {}).get("servers", {})
+assert "github" not in servers and "mine" in servers, config
+protected = {f"opencode.jsonc.bak.{now + i}" for i in range(6)}
+for name in protected:
+    path = os.path.join(root, name)
+    assert open(path, "rb").read() == b"pre-existing backup\n", path
+expected = open(before, "rb").read()
+backups = [
+    path
+    for path in glob.glob(os.path.join(root, "opencode.jsonc.bak.*"))
+    if os.path.basename(path) not in protected
+]
+assert any(open(path, "rb").read() == expected for path in backups), backups
+PY
+UN_P5="$TMP_HOME/uninstall-plugin-corrupt"
+mkdir -p "$UN_P5/.config/opencode"
+cat > "$UN_P5/.config/opencode/opencode.jsonc" <<'JSON'
+{"agents":{"ARBITER":{"model":"my/model","system":"my own"}}}
+JSON
+install_fake_mechanus "$UN_P5"
+printf 'SECRET=1\n' > "$UN_P5/.config/opencode/secrets.env"
+python3 - "$UN_P5/.config/opencode/skills.lock.json" <<'PY'
+import json
+import sys
+
+path = sys.argv[1]
+lock = json.load(open(path, encoding="utf-8"))
+old = lock["plugins"].pop("mechanus")
+lock["plugins"] = {"corrupt": "not-a-record", "mechanus": old}
+json.dump(lock, open(path, "w", encoding="utf-8"))
+PY
+HOME="$UN_P5" EDITOR_CLI=none ./install.sh --uninstall --purge \
+  > "$TMP_HOME/uninstall-plugin-corrupt.log" 2>&1
+grep -q 'warning: could not remove plugin corrupt' "$TMP_HOME/uninstall-plugin-corrupt.log"
+[[ -f "$UN_P5/.config/opencode/skills.lock.json" ]]
+[[ ! -e "$UN_P5/.config/opencode/agents/mechanus" ]]
+[[ ! -e "$UN_P5/.config/opencode/skills/mechanus" ]]
+[[ ! -e "$UN_P5/.config/opencode/secrets.env" ]]
+python3 - "$UN_P5/.config/opencode/opencode.jsonc" <<'PY'
+import json
+import sys
+
+config = json.load(open(sys.argv[1], encoding="utf-8"))
+assert config.get("agents") == {
+    "ARBITER": {"model": "my/model", "system": "my own"}
+}, config
+assert "default_agent" not in config, config
+PY
+UN_P6="$TMP_HOME/uninstall-plugin-manifest"
+mkdir -p "$UN_P6/.config/opencode"
+cat > "$UN_P6/.config/opencode/opencode.jsonc" <<'JSON'
+{"agents":{"ARBITER":{"model":"my/model","system":"my own"}}}
+JSON
+printf '{bad\n' > "$UN_P6/.config/opencode/mcp-managed.json"
+install_fake_mechanus "$UN_P6"
+cp "$UN_P6/.config/opencode/opencode.jsonc" \
+  "$TMP_HOME/uninstall-plugin-manifest-before.jsonc"
+HOME="$UN_P6" EDITOR_CLI=none ./install.sh --uninstall \
+  > "$TMP_HOME/uninstall-plugin-manifest.log" 2>&1
+python3 - "$UN_P6/.config/opencode" "$TMP_HOME/uninstall-plugin-manifest-before.jsonc" <<'PY'
+import glob
+import json
+import os
+import sys
+
+root, before = sys.argv[1:3]
+config = json.load(open(os.path.join(root, "opencode.jsonc"), encoding="utf-8"))
+assert config.get("agents") == {
+    "ARBITER": {"model": "my/model", "system": "my own"}
+}, config
+assert "default_agent" not in config, config
+expected = open(before, "rb").read()
+backups = glob.glob(os.path.join(root, "opencode.jsonc.bak.*"))
+assert any(open(path, "rb").read() == expected for path in backups), backups
+PY
+UN_P7="$TMP_HOME/uninstall-plugin-noskills"
+mkdir -p "$UN_P7/.config/opencode/agents/ghost-plugin"
+printf '# agent\n' > "$UN_P7/.config/opencode/agents/ghost-plugin/MONOLITH-00.md"
+cat > "$UN_P7/.config/opencode/opencode.jsonc" <<'JSON'
+{"agents":{"ARBITER":{"model":"my/model","system":"my own"},"MONOLITH-00":{"model":"a/b"}},"default_agent":"MONOLITH-00"}
+JSON
+python3 - "$UN_P7" <<'PY'
+import json
+import os
+import sys
+
+base = os.path.join(sys.argv[1], ".config", "opencode")
+lock = {
+    "plugins": {
+        "ghost-plugin": {
+            "agents": ["MONOLITH-00", "ARBITER"],
+            "previous_agents": {"ARBITER": {"model": "my/model", "system": "my own"}},
+            "default_agent": "MONOLITH-00",
+            "previous_default_agent": None,
+            "agents_dir": os.path.join(base, "agents", "ghost-plugin"),
+        }
+    }
+}
+json.dump(lock, open(os.path.join(base, "skills.lock.json"), "w", encoding="utf-8"))
+PY
+HOME="$UN_P7" EDITOR_CLI=none ./install.sh --uninstall >/dev/null
+[[ ! -e "$UN_P7/.config/opencode/agents/ghost-plugin" ]]
+[[ ! -e "$UN_P7/.config/opencode/skills.lock.json" ]]
+python3 - "$UN_P7/.config/opencode/opencode.jsonc" <<'PY'
+import json
+import sys
+
+config = json.load(open(sys.argv[1], encoding="utf-8"))
+assert config == {
+    "agents": {"ARBITER": {"model": "my/model", "system": "my own"}}
+}, config
+PY
+UN_P8="$TMP_HOME/uninstall-plugin-dry-empty"
+mkdir -p "$UN_P8/.config/opencode/skills/managed-skill"
+cat > "$UN_P8/.config/opencode/opencode.jsonc" <<'JSON'
+{"model":"user/model"}
+JSON
+printf '# skill\n' > "$UN_P8/.config/opencode/skills/managed-skill/SKILL.md"
+(cd "$UN_P8" && find . -type f -exec sha256sum {} + | sort) \
+  > "$TMP_HOME/uninstall-plugin-dry-empty-before1.txt"
+HOME="$UN_P8" EDITOR_CLI=none ./install.sh --uninstall --dry-run \
+  > "$TMP_HOME/uninstall-plugin-dry-empty1.log" 2>&1
+if grep -q '~ would remove plugin' "$TMP_HOME/uninstall-plugin-dry-empty1.log"; then
+  echo "    dry-run listed a plugin without a lock"
+  exit 1
+fi
+(cd "$UN_P8" && find . -type f -exec sha256sum {} + | sort) \
+  > "$TMP_HOME/uninstall-plugin-dry-empty-after1.txt"
+un_same "$TMP_HOME/uninstall-plugin-dry-empty-before1.txt" \
+  "$TMP_HOME/uninstall-plugin-dry-empty-after1.txt"
+cat > "$UN_P8/.config/opencode/skills.lock.json" <<'JSON'
+{"skills": {"managed-skill": {"commit": "abc"}}}
+JSON
+(cd "$UN_P8" && find . -type f -exec sha256sum {} + | sort) \
+  > "$TMP_HOME/uninstall-plugin-dry-empty-before2.txt"
+HOME="$UN_P8" EDITOR_CLI=none ./install.sh --uninstall --dry-run \
+  > "$TMP_HOME/uninstall-plugin-dry-empty2.log" 2>&1
+if grep -q '~ would remove plugin' "$TMP_HOME/uninstall-plugin-dry-empty2.log"; then
+  echo "    dry-run listed a plugin without a plugins map"
+  exit 1
+fi
+(cd "$UN_P8" && find . -type f -exec sha256sum {} + | sort) \
+  > "$TMP_HOME/uninstall-plugin-dry-empty-after2.txt"
+un_same "$TMP_HOME/uninstall-plugin-dry-empty-before2.txt" \
+  "$TMP_HOME/uninstall-plugin-dry-empty-after2.txt"
+UN_P9="$TMP_HOME/uninstall-plugin-badconfig"
+mkdir -p "$UN_P9/.config/opencode"
+printf '{bad\n' > "$UN_P9/.config/opencode/opencode.jsonc"
+printf '{"skills": {}}\n' > "$UN_P9/.config/opencode/skills.lock.json"
+touch "$UN_P9/.config/opencode/mcp-managed.json"
+HOME="$UN_P9" EDITOR_CLI=none ./install.sh --uninstall \
+  > "$TMP_HOME/uninstall-plugin-badconfig.log" 2>&1
+if grep -q 'Traceback' "$TMP_HOME/uninstall-plugin-badconfig.log"; then
+  echo "    malformed config raised a traceback"
+  exit 1
+fi
+grep -q 'warning: could not read' "$TMP_HOME/uninstall-plugin-badconfig.log"
+[[ -f "$UN_P9/.config/opencode/skills.lock.json" ]]
+[[ ! -e "$UN_P9/.config/opencode/mcp-managed.json" ]]
+if compgen -G "$UN_P9/.config/opencode/opencode.jsonc.bak.*" >/dev/null; then
+  echo "    backup created for an unchanged malformed config"
+  exit 1
+fi
+UN_P10="$TMP_HOME/uninstall-plugin-unchanged"
+mkdir -p "$UN_P10/.config/opencode"
+printf '{"model":"user/model"}\n' > "$UN_P10/.config/opencode/opencode.jsonc"
+printf '{"skills": {}}\n' > "$UN_P10/.config/opencode/skills.lock.json"
+HOME="$UN_P10" EDITOR_CLI=none ./install.sh --uninstall >/dev/null
+if compgen -G "$UN_P10/.config/opencode/opencode.jsonc.bak.*" >/dev/null; then
+  echo "    backup created for an unchanged config"
+  exit 1
+fi
+grep -q '"model":"user/model"' "$UN_P10/.config/opencode/opencode.jsonc"
+[[ ! -e "$UN_P10/.config/opencode/skills.lock.json" ]]
+UN_P11="$TMP_HOME/uninstall-plugin-badid"
+mkdir -p "$UN_P11/.config/opencode"
+printf '{"model":"user/model"}\n' > "$UN_P11/.config/opencode/opencode.jsonc"
+printf '{"plugins": {"": {"agents": [], "previous_agents": {}}}}\n' \
+  > "$UN_P11/.config/opencode/skills.lock.json"
+HOME="$UN_P11" EDITOR_CLI=none ./install.sh --uninstall \
+  > "$TMP_HOME/uninstall-plugin-badid.log" 2>&1
+grep -q 'invalid plugin id' "$TMP_HOME/uninstall-plugin-badid.log"
+[[ -f "$UN_P11/.config/opencode/skills.lock.json" ]]
+if compgen -G "$UN_P11/.config/opencode/opencode.jsonc.bak.*" >/dev/null; then
+  echo "    backup created for an unchanged config with bad plugin id"
+  exit 1
+fi
+UN_P12="$TMP_HOME/uninstall-plugin-badconfig-plugin"
+mkdir -p "$UN_P12/.config/opencode"
+printf '{"agents":{"ARBITER":{"model":"my/model","system":"my own"}}}\n' \
+  > "$UN_P12/.config/opencode/opencode.jsonc"
+install_fake_mechanus "$UN_P12"
+printf '{bad\n' > "$UN_P12/.config/opencode/opencode.jsonc"
+rm -f "$UN_P12/.config/opencode/opencode.jsonc.bak."*
+cp "$UN_P12/.config/opencode/opencode.jsonc" "${TMP_HOME}/uninstall-plugin-badconfig-plugin.orig"
+HOME="$UN_P12" EDITOR_CLI=none ./install.sh --uninstall \
+  > "$TMP_HOME/uninstall-plugin-badconfig-plugin.log" 2>&1
+if grep -q 'Traceback' "$TMP_HOME/uninstall-plugin-badconfig-plugin.log"; then
+  echo "    malformed config with a plugin raised a traceback"
+  exit 1
+fi
+grep -q 'warning: could not read' \
+  "$TMP_HOME/uninstall-plugin-badconfig-plugin.log"
+grep -q 'warning: could not remove plugin mechanus' \
+  "$TMP_HOME/uninstall-plugin-badconfig-plugin.log"
+[[ -f "$UN_P12/.config/opencode/skills.lock.json" ]]
+if compgen -G "$UN_P12/.config/opencode/opencode.jsonc.bak.*" >/dev/null; then
+  echo "    backup created for an unchanged malformed config with a plugin"
+  exit 1
+fi
+un_same "${TMP_HOME}/uninstall-plugin-badconfig-plugin.orig" \
+  "$UN_P12/.config/opencode/opencode.jsonc"
+
 echo "==> WSL launcher"
 WSL_HOME="$TMP_HOME/wsl"
 HOME="$WSL_HOME" ./install.sh --with-wsl-launcher --wsl-distro TestDistro \

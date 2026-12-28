@@ -473,6 +473,7 @@ uninstall_open_codev() {
   ((DRY_RUN)) && info "    mode: dry-run (no writes)"
 
   local removed_extensions=()
+  local plugin_failed=0
   local ext
   for ext in local.opencode-chat local.opencode-add-to-chat local.opencode-python-debug \
     local.open-codev-shop; do
@@ -501,51 +502,144 @@ uninstall_open_codev() {
 
   if ((DRY_RUN)); then
     info "    ~ would remove managed MCPs and default guardrails from $OPENCODE_CFG"
+    python3 - "$OPENCODE_DIR/skills.lock.json" <<'PY'
+import json, sys
+
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    raise SystemExit(0)
+plugins = data.get("plugins") if isinstance(data, dict) else None
+if not isinstance(plugins, dict):
+    raise SystemExit(0)
+for plugin_id in plugins:
+    if isinstance(plugin_id, str) and plugin_id:
+        print(f"    ~ would remove plugin {plugin_id} agents and config")
+PY
   else
     python3 - "$OPENCODE_CFG" "$OPENCODE_DIR/mcp-managed.json" \
-      "$SCRIPT_DIR/dotfiles/opencode-privacy.jsonc" "$SCRIPT_DIR/scripts" <<'PY'
-import json, os, shutil, sys, time
+      "$SCRIPT_DIR/dotfiles/opencode-privacy.jsonc" "$SCRIPT_DIR/scripts" \
+      "$OPENCODE_DIR/skills.lock.json" "$OPENCODE_DIR/agents" <<'PY' || plugin_failed=1
+import json, os, sys, time
 sys.path.insert(0, sys.argv[4])
 from oc_lib import load_jsonc, write_json
+import install_skills
 
 cfg, manifest, tpl_path = sys.argv[1:4]
-if not os.path.exists(cfg):
-    raise SystemExit(0)
-before = load_jsonc(cfg)
-cur = load_jsonc(cfg)
-managed = load_jsonc(manifest).get("managed", {}) or {}
-servers = (cur.get("mcp") or {}).get("servers", {}) or {}
-for name in managed:
-    servers.pop(name, None)
-if isinstance(cur.get("mcp"), dict):
-    if servers:
-        cur["mcp"]["servers"] = servers
-    else:
-        cur["mcp"].pop("servers", None)
-        if not cur["mcp"]:
-            cur.pop("mcp", None)
+lock_path, agents_root = sys.argv[5:7]
+plugin_failed = False
+orig_raw = None
+config_error = False
+if os.path.exists(cfg):
+    try:
+        with open(cfg, "rb") as handle:
+            orig_raw = handle.read()
+            orig_mode = os.fstat(handle.fileno()).st_mode & 0o777
+    except OSError as error:
+        config_error = True
+        plugin_failed = True
+        print(f"warning: could not read {cfg}: {error}", file=sys.stderr)
+before = None
+if orig_raw is not None and not config_error:
+    try:
+        before = load_jsonc(cfg)
+    except Exception as error:
+        config_error = True
+        plugin_failed = True
+        print(f"warning: could not read {cfg}: {error}", file=sys.stderr)
 
-tpl = load_jsonc(tpl_path)
-for key in ("share", "update", "websearch", "permissions", "policies"):
-    if key in tpl and cur.get(key) == tpl[key]:
-        cur.pop(key, None)
-auto = (tpl.get("agents") or {}).get("auto")
-agents = cur.get("agents") or {}
-if auto is not None and isinstance(agents, dict) and agents.get("auto") == auto:
-    agents.pop("auto", None)
-    if agents:
-        cur["agents"] = agents
-    else:
-        cur.pop("agents", None)
+try:
+    if os.path.exists(lock_path):
+        try:
+            lock = json.load(open(lock_path, encoding="utf-8"))
+        except Exception:
+            lock = None
+        plugins = lock.get("plugins") if isinstance(lock, dict) else None
+        if isinstance(plugins, dict):
+            install_skills.backup_file = lambda path: None
+            for plugin_id, record in plugins.items():
+                if not isinstance(plugin_id, str) or not plugin_id:
+                    plugin_failed = True
+                    print(
+                        f"warning: could not remove plugin {plugin_id}: invalid plugin id",
+                        file=sys.stderr,
+                    )
+                    continue
+                if not isinstance(record, dict):
+                    plugin_failed = True
+                    print(
+                        f"warning: could not remove plugin {plugin_id}: invalid plugin record",
+                        file=sys.stderr,
+                    )
+                    continue
+                try:
+                    install_skills.remove_plugin({"id": plugin_id}, record, cfg, agents_root)
+                except Exception as error:
+                    plugin_failed = True
+                    print(
+                        f"warning: could not remove plugin {plugin_id}: {error}",
+                        file=sys.stderr,
+                    )
 
-if cur == before:
-    print(f"    no managed config: {cfg}")
-else:
-    shutil.copy2(cfg, cfg + ".bak." + str(int(time.time())))
-    write_json(cfg, cur)
-    print(f"    cleaned config: {cfg}")
+    if orig_raw is not None and not config_error:
+        try:
+            cur = load_jsonc(cfg)
+            managed = load_jsonc(manifest).get("managed", {}) or {}
+            servers = (cur.get("mcp") or {}).get("servers", {}) or {}
+            for name in managed:
+                servers.pop(name, None)
+            if isinstance(cur.get("mcp"), dict):
+                if servers:
+                    cur["mcp"]["servers"] = servers
+                else:
+                    cur["mcp"].pop("servers", None)
+                    if not cur["mcp"]:
+                        cur.pop("mcp", None)
+
+            tpl = load_jsonc(tpl_path)
+            for key in ("share", "update", "websearch", "permissions", "policies"):
+                if key in tpl and cur.get(key) == tpl[key]:
+                    cur.pop(key, None)
+            auto = (tpl.get("agents") or {}).get("auto")
+            agents = cur.get("agents") or {}
+            if auto is not None and isinstance(agents, dict) and agents.get("auto") == auto:
+                agents.pop("auto", None)
+                if agents:
+                    cur["agents"] = agents
+                else:
+                    cur.pop("agents", None)
+
+            if cur == before:
+                print(f"    no managed config: {cfg}")
+            else:
+                write_json(cfg, cur)
+                print(f"    cleaned config: {cfg}")
+        except Exception as error:
+            plugin_failed = True
+            print(f"warning: could not clean {cfg}: {error}", file=sys.stderr)
+finally:
+    if orig_raw is not None:
+        try:
+            changed = True
+            if os.path.exists(cfg):
+                with open(cfg, "rb") as handle:
+                    changed = handle.read() != orig_raw
+            if changed:
+                ts = int(time.time())
+                while os.path.exists(f"{cfg}.bak.{ts}"):
+                    ts += 1
+                # The config can hold API keys: the copy is never more readable.
+                fd = os.open(f"{cfg}.bak.{ts}", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "wb") as handle:
+                    os.fchmod(fd, orig_mode)
+                    handle.write(orig_raw)
+        except OSError as error:
+            print(f"warning: could not back up {cfg}: {error}", file=sys.stderr)
+if plugin_failed:
+    raise SystemExit(4)
 PY
   fi
+  ((DRY_RUN)) || rmdir "$OPENCODE_DIR/agents" 2>/dev/null || true
 
   uninstall_remove_tree "$OPENCODE_DIR/mcp"
   uninstall_remove_tree "$HOME/.local/share/open-codev/wsl-launcher"
@@ -598,7 +692,9 @@ for name in names:
         shutil.rmtree(path)
         print(f"    removed skill: {name}")
 PY
-    uninstall_remove_file "$OPENCODE_DIR/skills.lock.json"
+    if ((plugin_failed == 0)); then
+      uninstall_remove_file "$OPENCODE_DIR/skills.lock.json"
+    fi
     rmdir "$OPENCODE_DIR/skills" 2>/dev/null || true
   fi
 
