@@ -72,7 +72,7 @@
       "kind": "plugin",
       "repo": "dexRand/mechanus",
       "ref": "main",
-      "commit": "e4ad30e04463b38371df0011490f35bfbfe94dd7",
+      "commit": "caa0742b6cfa2edf0c2287944242c9bd3c83bbb4",
       "path": "skills/mechanus",
       "license": "AGPL-3.0",
       "extra_paths": [

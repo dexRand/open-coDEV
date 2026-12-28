@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime as dt
+import json
 import os
 import re
 import shutil
@@ -241,6 +242,51 @@ def rewrite_system(value, agent_dir: str):
     return value
 
 
+def agent_value(text: str):
+    """One value of an agent header: "quoted", a number, true/false, or plain text."""
+    text = text.strip()
+    if text.startswith('"') or re.fullmatch(r"-?\d+(\.\d+)?|true|false", text):
+        return json.loads(text)
+    if text.lower() in ("", "null", "~", "yes", "no", "on", "off") or text[0] in "'[{|>&*!%@`#" or " #" in text or ": " in text:
+        raise ValueError(f"unsupported value: {text!r}")
+    return text
+
+
+def read_agent(path: str) -> tuple[dict, str]:
+    """Settings and prompt of an agent file that starts with a "---" header.
+
+    Reads only what the bundles use: "key: value" and lists of "- key: value".
+    Anything else is an error, so a permission is never dropped in silence.
+    """
+    with open(path, encoding="utf-8") as handle:
+        head, found, prompt = handle.read().partition("\n---\n")
+    lines = head.split("\n")
+    if not found or lines[0] != "---" or not prompt.strip():
+        raise RuntimeError(f"{os.path.basename(path)}: no agent settings")
+    settings: dict = {}
+    items = None
+    for line in lines[1:]:
+        match = re.fullmatch(r"(  - |    |)([A-Za-z_]+):(?: (.*))?", line)
+        try:
+            if not match:
+                raise ValueError(f"unsupported line: {line!r}")
+            indent, key, value = match.groups()
+            parsed = [] if value is None and not indent else agent_value(value or "")
+            if indent == "  - ":
+                items.append({})
+            target = items[-1] if indent else settings
+            if key in target:
+                raise ValueError(f"repeated: {key}")
+        except (AttributeError, IndexError, TypeError, ValueError) as error:
+            raise RuntimeError(f"{os.path.basename(path)}: {error}") from None
+        target[key] = parsed
+        if not indent:
+            items = parsed if isinstance(parsed, list) else None
+    if not settings.get("mode") or [] in settings.values():
+        raise RuntimeError(f"{os.path.basename(path)}: incomplete agent settings")
+    return settings, prompt.lstrip("\n")
+
+
 def is_plugin_file_reference(value, agents_dir: str) -> bool:
     if not isinstance(value, dict):
         return False
@@ -287,6 +333,16 @@ def install_plugin(
         raise RuntimeError("plugin agents/config not found")
     repo_config = load_jsonc(config_src)
     repo_agents = repo_config.get("agents") if isinstance(repo_config, dict) else None
+    prompts = {}
+    if not repo_agents:
+        # One file per agent: the settings go to the config, like the older form,
+        # and the prompt to a file without header.
+        repo_agents = {}
+        for name in sorted(os.listdir(agents_src)):
+            path = os.path.join(agents_src, name)
+            if name.endswith(".md") and os.path.isfile(path) and not os.path.islink(path):
+                settings, prompts[name] = read_agent(path)
+                repo_agents[name[:-3]] = {**settings, "system": f"{{file:{name}}}"}
     if not isinstance(repo_agents, dict) or not repo_agents:
         raise RuntimeError("plugin has no agents")
     if dry_run:
@@ -303,6 +359,9 @@ def install_plugin(
         target = os.path.join(agent_dest, name)
         shutil.copy2(source_file, target)
         os.chmod(target, os.stat(target).st_mode & ~0o111)
+        if name in prompts:
+            with open(target, "w", encoding="utf-8") as handle:
+                handle.write(prompts[name])
 
     config = load_jsonc(config_path)
     if not isinstance(config, dict):
