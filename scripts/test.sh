@@ -3010,6 +3010,181 @@ assert user["telemetry.telemetryLevel"] == "off", "template must still win"
 print("    settings defaults OK")
 PY
 
+echo "==> write_json symlinks"
+WL_HOME="$TMP_HOME/write-json-home"
+WL_BIN="$TMP_HOME/write-json-bin"
+WL_DOT="$TMP_HOME/write-json-dotfiles"
+mkdir -p "$WL_HOME/.config/VSCodium/User" "$WL_HOME/.config/opencode" "$WL_BIN" "$WL_DOT"
+printf '#!/bin/sh\nexit 0\n' > "$WL_BIN/codium"
+chmod +x "$WL_BIN/codium"
+printf '{"editor.fontSize":15}\n' > "$WL_DOT/settings.json"
+printf '{"model":"a/b"}\n' > "$WL_DOT/opencode.jsonc"
+chmod 600 "$WL_DOT/settings.json" "$WL_DOT/opencode.jsonc"
+ln -s "$WL_DOT/settings.json" "$WL_HOME/.config/VSCodium/User/settings.json"
+ln -s "$WL_DOT/opencode.jsonc" "$WL_HOME/.config/opencode/opencode.jsonc"
+wl_install() {
+  local wl_home="$1"
+  shift
+  PATH="$WL_BIN:$PATH" HOME="$wl_home" env -u WSL_DISTRO_NAME \
+    OPEN_CODEV_WSL=0 OPEN_CODEV_SKIP_OPENCODE_CHECK=1 EDITOR_CLI=codium \
+    ./install.sh --only-lang python --skip-extensions --skip-skills --shell bash \
+    --non-interactive --no-deps "$@"
+}
+wl_install "$WL_HOME" >"$TMP_HOME/write-json-install.log" 2>&1 || {
+  cat "$TMP_HOME/write-json-install.log"
+  exit 1
+}
+HOME="$WL_HOME" python3 scripts/install_mcp.py install \
+  --with-mcp context7 --no-deps --non-interactive \
+  --config "$WL_HOME/.config/opencode/opencode.jsonc" \
+  --manifest "$WL_HOME/.config/opencode/mcp-managed.json" \
+  --secrets "$WL_HOME/.config/opencode/secrets.env" \
+  --bin "$WL_HOME/.config/opencode/mcp" >"$TMP_HOME/write-json-mcp.log" 2>&1 || {
+  cat "$TMP_HOME/write-json-mcp.log"
+  exit 1
+}
+python3 - "$WL_HOME" "$WL_DOT" <<'PY'
+import json
+import os
+import stat
+import sys
+
+home, dot = sys.argv[1:3]
+settings_link = os.path.join(home, ".config", "VSCodium", "User", "settings.json")
+opencode_link = os.path.join(home, ".config", "opencode", "opencode.jsonc")
+settings_target = os.path.join(dot, "settings.json")
+opencode_target = os.path.join(dot, "opencode.jsonc")
+assert os.path.islink(settings_link) and os.readlink(settings_link) == settings_target
+assert os.path.islink(opencode_link) and os.readlink(opencode_link) == opencode_target
+settings = json.load(open(settings_target, encoding="utf-8"))
+assert settings["editor.fontSize"] == 15, settings
+assert settings["telemetry.telemetryLevel"] == "off", settings
+opencode = json.load(open(opencode_target, encoding="utf-8"))
+assert opencode["model"] == "a/b", opencode
+assert opencode["share"] == "disabled", opencode
+assert opencode["permissions"] and opencode["policies"], opencode
+assert "context7" in opencode["mcp"]["servers"], opencode
+assert stat.S_IMODE(os.stat(settings_target).st_mode) == 0o600
+assert stat.S_IMODE(os.stat(opencode_target).st_mode) == 0o600
+assert not os.path.exists(settings_target + ".tmp")
+assert not os.path.exists(opencode_target + ".tmp")
+print("    symlinked settings and opencode.jsonc OK")
+PY
+python3 - "$TMP_HOME" <<'PY'
+import json
+import os
+import stat
+import sys
+
+tmp = sys.argv[1]
+sys.path.insert(0, "scripts")
+from oc_lib import write_json
+
+regular_dir = os.path.join(tmp, "write-json-regular")
+os.makedirs(regular_dir)
+regular = os.path.join(regular_dir, "settings.json")
+with open(regular, "w", encoding="utf-8") as handle:
+    handle.write('{"old": 1}\n')
+os.chmod(regular, 0o640)
+before_inode = os.stat(regular).st_ino
+write_json(regular, {"new": 2})
+assert json.load(open(regular, encoding="utf-8")) == {"new": 2}
+assert stat.S_IMODE(os.stat(regular).st_mode) == 0o640
+assert os.stat(regular).st_ino != before_inode, "replace was not atomic"
+assert os.listdir(regular_dir) == ["settings.json"], os.listdir(regular_dir)
+
+broken = os.path.join(tmp, "write-json-broken")
+os.makedirs(os.path.join(broken, "config"))
+os.makedirs(os.path.join(broken, "dot"))
+link = os.path.join(broken, "config", "settings.json")
+relative = os.path.join("..", "dot", "nested", "settings.json")
+os.symlink(relative, link)
+write_json(link, {"created": True})
+assert os.path.islink(link) and os.readlink(link) == relative
+target = os.path.join(broken, "dot", "nested", "settings.json")
+assert json.load(open(target, encoding="utf-8")) == {"created": True}
+assert not os.path.exists(target + ".tmp")
+
+loop_dir = os.path.join(tmp, "write-json-loop")
+os.makedirs(loop_dir)
+loop = os.path.join(loop_dir, "a.json")
+other = os.path.join(loop_dir, "b.json")
+os.symlink(other, loop)
+os.symlink(loop, other)
+try:
+    write_json(loop, {"loop": True})
+except SystemExit as exc:
+    assert exc.code == 1
+else:
+    raise AssertionError("symlink loop should fail")
+assert os.path.islink(loop)
+assert sorted(os.listdir(loop_dir)) == ["a.json", "b.json"]
+print("    write_json regular file, broken symlink and loop OK")
+PY
+if [[ "$(id -u)" -eq 0 ]]; then
+  echo "    running as root, skipping read-only target check"
+else
+  python3 - "$TMP_HOME" <<'PY'
+import os
+import subprocess
+import sys
+
+tmp = sys.argv[1]
+ro = os.path.join(tmp, "write-json-readonly")
+real_dir = os.path.join(ro, "real")
+os.makedirs(real_dir)
+os.makedirs(os.path.join(ro, "config"))
+target = os.path.join(real_dir, "settings.json")
+with open(target, "w", encoding="utf-8") as handle:
+    handle.write('{"keep": 1}\n')
+link = os.path.join(ro, "config", "settings.json")
+os.symlink(target, link)
+os.chmod(real_dir, 0o500)
+try:
+    proc = subprocess.run(
+        [sys.executable, "scripts/merge_settings.py", link, "settings.template.json"],
+        capture_output=True, text=True, check=False,
+    )
+    assert proc.returncode != 0, proc
+    assert target in proc.stderr, proc.stderr
+    assert "Traceback" not in proc.stderr, proc.stderr
+    assert os.path.islink(link), "symlink replaced"
+    assert open(target, encoding="utf-8").read() == '{"keep": 1}\n'
+    assert not os.path.exists(target + ".tmp")
+finally:
+    os.chmod(real_dir, 0o700)
+print("    write_json read-only target error OK")
+PY
+  RO_HOME="$TMP_HOME/write-json-ro-home"
+  RO_REAL="$TMP_HOME/write-json-ro-real"
+  mkdir -p "$RO_HOME/.config/VSCodium/User" "$RO_HOME/.config/opencode" "$RO_REAL"
+  printf '{"editor.fontSize":15}\n' > "$RO_REAL/settings.json"
+  ln -s "$RO_REAL/settings.json" "$RO_HOME/.config/VSCodium/User/settings.json"
+  chmod 500 "$RO_REAL"
+  if wl_install "$RO_HOME" >"$TMP_HOME/write-json-ro-install.log" 2>&1; then
+    chmod 700 "$RO_REAL"
+    echo "    expected install.sh to fail on a read-only symlink target"
+    exit 1
+  fi
+  chmod 700 "$RO_REAL"
+  python3 - "$RO_HOME" "$RO_REAL" "$TMP_HOME/write-json-ro-install.log" <<'PY'
+import os
+import sys
+
+home, real, log_path = sys.argv[1:4]
+link = os.path.join(home, ".config", "VSCodium", "User", "settings.json")
+target = os.path.join(real, "settings.json")
+log = open(log_path, encoding="utf-8").read()
+assert "error: cannot write" in log, log
+assert target in log, log
+assert "Traceback" not in log, log
+assert os.path.islink(link), "symlink replaced"
+assert open(target, encoding="utf-8").read() == '{"editor.fontSize":15}\n'
+assert not os.path.exists(target + ".tmp")
+PY
+  echo "    install.sh read-only target error OK"
+fi
+
 echo "==> OpenCode version"
 OC_BIN="$TMP_HOME/ocbin"
 mkdir -p "$OC_BIN"
