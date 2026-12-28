@@ -1915,6 +1915,139 @@ assert json.load(open(cfg15, encoding="utf-8")) == {
     "agents": {"AG1": user_healthy_agent},
     "default_agent": "AG1",
 }
+
+# user-picked model survives reinstall/repair while untouched agents follow the bundle
+import contextlib
+import io
+
+cfg16 = os.path.join(root, "keep-model.jsonc")
+agents_root16 = os.path.join(root, "agents-keep-model")
+first = install_skills.install_plugin(
+    entry, os.path.join(root, "src"), cfg16, agents_root16
+)
+data16 = json.load(open(cfg16, encoding="utf-8"))
+assert data16["agents"]["AG1"]["model"] == "deepseek/deepseek-flash", data16
+data16["agents"]["AG1"]["model"] = "mine/picked#high"
+json.dump(data16, open(cfg16, "w", encoding="utf-8"))
+out16 = io.StringIO()
+with contextlib.redirect_stdout(out16):
+    second = install_skills.install_plugin(
+        entry, os.path.join(root, "src"), cfg16, agents_root16, previous_record=first
+    )
+assert "~ AG1: kept your model mine/picked#high" in out16.getvalue(), out16.getvalue()
+data16 = json.load(open(cfg16, encoding="utf-8"))
+assert data16["agents"]["AG1"]["model"] == "mine/picked#high", data16
+assert data16["agents"]["AG1"]["description"] == "demo", data16
+assert data16["agents"]["AG1"]["mode"] == "primary", data16
+assert data16["agents"]["AG1"]["permissions"] == [
+    {"action": "edit", "resource": "*", "effect": "deny"}
+], data16
+assert data16["agents"]["AG1"]["system"].startswith("{file:"), data16
+assert second["installed_agents"]["AG1"]["model"] == "deepseek/deepseek-flash", second
+third = install_skills.install_plugin(
+    entry, os.path.join(root, "src"), cfg16, agents_root16, previous_record=second
+)
+data16 = json.load(open(cfg16, encoding="utf-8"))
+assert data16["agents"]["AG1"]["model"] == "mine/picked#high", data16
+assert third["installed_agents"]["AG1"]["model"] == "deepseek/deepseek-flash", third
+install_skills.remove_plugin(entry, third, cfg16, agents_root16)
+assert json.load(open(cfg16, encoding="utf-8")) == {}
+
+# untouched agent takes the new shipped model from a v2 bundle
+src3 = os.path.join(root, "src3")
+os.makedirs(os.path.join(src3, "agents"), exist_ok=True)
+open(os.path.join(src3, "agents", "AG1.md"), "w", encoding="utf-8").write("# agent\n")
+open(os.path.join(src3, "agents", "AG2.md"), "w", encoding="utf-8").write("# agent 2\n")
+v3_config = json.load(open(os.path.join(root, "src2", "opencode.json"), encoding="utf-8"))
+v3_config["agents"]["AG1"]["model"] = "shipped/ag1#low"
+v3_config["agents"]["AG2"]["model"] = "shipped/ag2"
+json.dump(v3_config, open(os.path.join(src3, "opencode.json"), "w", encoding="utf-8"))
+cfg17 = os.path.join(root, "keep-model-upgrade.jsonc")
+initial17 = {"agents": {"AG1": {"model": "mine/old"}}}
+json.dump(initial17, open(cfg17, "w", encoding="utf-8"))
+agents_root17 = os.path.join(root, "agents-keep-model-upgrade")
+first = install_skills.install_plugin(
+    entry, os.path.join(root, "src"), cfg17, agents_root17
+)
+data17 = json.load(open(cfg17, encoding="utf-8"))
+data17["agents"]["AG1"]["model"] = "mine/picked#high"
+json.dump(data17, open(cfg17, "w", encoding="utf-8"))
+second = install_skills.install_plugin(
+    entry, src3, cfg17, agents_root17, previous_record=first
+)
+data17 = json.load(open(cfg17, encoding="utf-8"))
+assert data17["agents"]["AG1"]["model"] == "mine/picked#high", data17
+assert data17["agents"]["AG2"]["model"] == "shipped/ag2", data17
+assert second["installed_agents"]["AG1"]["model"] == "shipped/ag1#low", second
+assert second["installed_agents"]["AG2"]["model"] == "shipped/ag2", second
+install_skills.remove_plugin(entry, second, cfg17, agents_root17)
+assert json.load(open(cfg17, encoding="utf-8")) == initial17
+
+# tracked agent whose model the user never changed follows the new shipped model
+cfg18 = os.path.join(root, "keep-model-untouched.jsonc")
+open(cfg18, "w", encoding="utf-8").write("{}\n")
+agents_root18 = os.path.join(root, "agents-keep-model-untouched")
+first = install_skills.install_plugin(
+    entry, os.path.join(root, "src"), cfg18, agents_root18
+)
+second = install_skills.install_plugin(
+    entry, src3, cfg18, agents_root18, previous_record=first
+)
+data18 = json.load(open(cfg18, encoding="utf-8"))
+assert data18["agents"]["AG1"]["model"] == "shipped/ag1#low", data18
+assert data18["agents"]["AG2"]["model"] == "shipped/ag2", data18
+assert second["installed_agents"]["AG1"]["model"] == "shipped/ag1#low", second
+install_skills.remove_plugin(entry, second, cfg18, agents_root18)
+assert json.load(open(cfg18, encoding="utf-8")) == {}
+
+# no previous installed_agents entry: do not preserve, use the shipped model
+cfg19 = os.path.join(root, "keep-model-no-record.jsonc")
+open(cfg19, "w", encoding="utf-8").write("{}\n")
+agents_root19 = os.path.join(root, "agents-keep-model-no-record")
+first = install_skills.install_plugin(
+    entry, os.path.join(root, "src"), cfg19, agents_root19
+)
+data19 = json.load(open(cfg19, encoding="utf-8"))
+data19["agents"]["AG1"]["model"] = "mine/picked#high"
+json.dump(data19, open(cfg19, "w", encoding="utf-8"))
+no_record = {key: value for key, value in first.items() if key != "installed_agents"}
+second = install_skills.install_plugin(
+    entry, os.path.join(root, "src"), cfg19, agents_root19, previous_record=no_record
+)
+data19 = json.load(open(cfg19, encoding="utf-8"))
+assert data19["agents"]["AG1"]["model"] == "deepseek/deepseek-flash", data19
+assert second["installed_agents"]["AG1"]["model"] == "deepseek/deepseek-flash", second
+install_skills.remove_plugin(entry, second, cfg19, agents_root19)
+assert json.load(open(cfg19, encoding="utf-8")) == {}
+
+# bundle agent without a model key: a user-set model still survives reinstalls
+src4 = os.path.join(root, "src4")
+os.makedirs(os.path.join(src4, "agents"), exist_ok=True)
+open(os.path.join(src4, "agents", "AG1.md"), "w", encoding="utf-8").write("# agent\n")
+v4_config = json.load(open(os.path.join(root, "src", "opencode.json"), encoding="utf-8"))
+v4_config["agents"]["AG1"].pop("model")
+json.dump(v4_config, open(os.path.join(src4, "opencode.json"), "w", encoding="utf-8"))
+cfg20 = os.path.join(root, "keep-model-no-shipped.jsonc")
+open(cfg20, "w", encoding="utf-8").write("{}\n")
+agents_root20 = os.path.join(root, "agents-keep-model-no-shipped")
+first = install_skills.install_plugin(entry, src4, cfg20, agents_root20)
+data20 = json.load(open(cfg20, encoding="utf-8"))
+assert "model" not in data20["agents"]["AG1"], data20
+data20["agents"]["AG1"]["model"] = "mine/picked#high"
+json.dump(data20, open(cfg20, "w", encoding="utf-8"))
+second = install_skills.install_plugin(
+    entry, src4, cfg20, agents_root20, previous_record=first
+)
+data20 = json.load(open(cfg20, encoding="utf-8"))
+assert data20["agents"]["AG1"]["model"] == "mine/picked#high", data20
+assert "model" not in second["installed_agents"]["AG1"], second
+third = install_skills.install_plugin(
+    entry, src4, cfg20, agents_root20, previous_record=second
+)
+data20 = json.load(open(cfg20, encoding="utf-8"))
+assert data20["agents"]["AG1"]["model"] == "mine/picked#high", data20
+install_skills.remove_plugin(entry, third, cfg20, agents_root20)
+assert json.load(open(cfg20, encoding="utf-8")) == {}
 PY
 
 echo "==> skill import"

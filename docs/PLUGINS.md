@@ -53,7 +53,9 @@ The install copies:
    `opencode/deepseek-v4.1-flash-free` and `opencode/nemotron-3.5-super-vl-free`
    are listed when available). Changes are written to
    `~/.config/opencode/opencode.jsonc` with a backup. You can also edit the
-   `model` fields manually.
+   `model` fields manually. A model chosen with Setup models (or edited
+   manually) survives reinstalling or repairing the bundle; any agent you have
+   not touched follows the bundle's shipped model.
 
 ### Remove
 
