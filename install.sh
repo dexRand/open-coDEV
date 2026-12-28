@@ -1139,23 +1139,6 @@ else
   info "    skipped (--skip-extensions)"
 fi
 
-# ---------- 3/9 keybindings ----------
-step "3/9  Keybindings"
-if ((DRY_RUN)); then
-  info "    ~ would copy keybindings.json to $USER_DIR"
-else
-  mkdir -p "$USER_DIR"
-  if [[ -f "$USER_DIR/keybindings.json" ]] && cmp -s "$SCRIPT_DIR/keybindings.json" "$USER_DIR/keybindings.json"; then
-    info "    already up to date: $USER_DIR/keybindings.json"
-  else
-    if [[ -f "$USER_DIR/keybindings.json" ]]; then
-      cp "$USER_DIR/keybindings.json" "$USER_DIR/keybindings.json.bak.$(date +%s)"
-    fi
-    cp "$SCRIPT_DIR/keybindings.json" "$USER_DIR/keybindings.json"
-    info "    installed: $USER_DIR/keybindings.json"
-  fi
-fi
-
 install_file_if_changed() {
   local src="$1" dst="$2"
   if ((DRY_RUN)); then
@@ -1193,6 +1176,14 @@ PY
   fi
   info "    installed: $dst"
 }
+
+# ---------- 3/9 keybindings ----------
+step "3/9  Keybindings"
+if ((DRY_RUN)); then
+  info "    ~ would copy keybindings.json to $USER_DIR"
+else
+  install_file_if_changed "$SCRIPT_DIR/keybindings.json" "$USER_DIR/keybindings.json"
+fi
 
 # ---------- 4/9 snippet ----------
 step "4/9  Snippet"
