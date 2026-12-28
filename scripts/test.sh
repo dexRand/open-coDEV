@@ -1992,6 +1992,103 @@ checks = {check["name"]: check for check in report["checks"]}
 assert checks["backups"]["status"] == "warn", checks.get("backups")
 PY
 
+SNIP_BK_HOME="$TMP_HOME/snippet-backup-prune"
+SNIP_BK_DIRS=(
+  "$SNIP_BK_HOME/.config/Code - OSS/User/snippets"
+  "$SNIP_BK_HOME/.config/VSCodium/User/snippets"
+)
+for dir in "${SNIP_BK_DIRS[@]}"; do
+  mkdir -p "$dir"
+  printf '{"mine":{"prefix":"mine","body":["x"]}}\n' > "$dir/python.json"
+  for ts in 100 200 300 400 500; do
+    echo x > "$dir/python.json.bak.$ts"
+  done
+done
+echo keep > "${SNIP_BK_DIRS[0]}/python.json.bak.old"
+ln -s "${SNIP_BK_DIRS[0]}/python.json" "${SNIP_BK_DIRS[0]}/python.json.bak.999"
+echo keep > "${SNIP_BK_DIRS[1]}/python.json.bak.old"
+ln -s "${SNIP_BK_DIRS[1]}/python.json" "${SNIP_BK_DIRS[1]}/python.json.bak.999"
+python3 - "$SNIP_BK_HOME" <<'PY'
+import os
+import sys
+
+root = sys.argv[1]
+for sub in (".config/Code - OSS/User/snippets", ".config/VSCodium/User/snippets"):
+    for ts in (100, 200, 300, 400, 500):
+        path = os.path.join(root, sub, f"python.json.bak.{ts}")
+        os.utime(path, (ts, ts))
+PY
+HOME="$SNIP_BK_HOME" python3 scripts/doctor.py --no-network --json \
+  --prune-backups 2 --dry-run >"$TMP_HOME/snippet-bk-dry.json" || true
+python3 - "$TMP_HOME/snippet-bk-dry.json" "$SNIP_BK_HOME" <<'PY'
+import json
+import os
+import sys
+
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+assert report["prune"]["dry_run"] is True
+assert len(report["prune"]["removed"]) == 6, report["prune"]
+expected = '{"mine":{"prefix":"mine","body":["x"]}}\n'
+root = sys.argv[2]
+for sub in (".config/Code - OSS/User/snippets", ".config/VSCodium/User/snippets"):
+    folder = os.path.join(root, sub)
+    for ts in (100, 200, 300, 400, 500):
+        assert os.path.exists(os.path.join(folder, f"python.json.bak.{ts}"))
+    assert open(os.path.join(folder, "python.json"), encoding="utf-8").read() == expected
+PY
+HOME="$SNIP_BK_HOME" python3 scripts/doctor.py --no-network --json \
+  --prune-backups 2 >"$TMP_HOME/snippet-bk-real.json" || true
+python3 - "$SNIP_BK_HOME" <<'PY'
+import os
+import sys
+
+root = sys.argv[1]
+expected = '{"mine":{"prefix":"mine","body":["x"]}}\n'
+for sub in (".config/Code - OSS/User/snippets", ".config/VSCodium/User/snippets"):
+    folder = os.path.join(root, sub)
+    for ts in (100, 200, 300):
+        assert not os.path.exists(os.path.join(folder, f"python.json.bak.{ts}"))
+    for ts in (400, 500):
+        assert os.path.exists(os.path.join(folder, f"python.json.bak.{ts}"))
+    assert open(os.path.join(folder, "python.json"), encoding="utf-8").read() == expected
+    assert os.path.exists(os.path.join(folder, "python.json.bak.old"))
+    link = os.path.join(folder, "python.json.bak.999")
+    assert os.path.islink(link), link
+PY
+HOME="$SNIP_BK_HOME" python3 scripts/doctor.py --no-network --json \
+  --prune-backups 0 >"$TMP_HOME/snippet-bk-zero.json" || true
+python3 - "$SNIP_BK_HOME" <<'PY'
+import os
+import sys
+
+root = sys.argv[1]
+for sub in (".config/Code - OSS/User/snippets", ".config/VSCodium/User/snippets"):
+    folder = os.path.join(root, sub)
+    for ts in (100, 200, 300, 400, 500):
+        assert not os.path.exists(os.path.join(folder, f"python.json.bak.{ts}"))
+    old = os.path.join(folder, "python.json.bak.old")
+    assert os.path.isfile(old), old
+    link = os.path.join(folder, "python.json.bak.999")
+    assert os.path.islink(link), link
+PY
+SNIP_WARN_HOME="$TMP_HOME/snippet-backup-warn"
+mkdir -p "$SNIP_WARN_HOME/.config/VSCodium/User/snippets"
+printf '{"mine":{"prefix":"mine","body":["x"]}}\n' \
+  > "$SNIP_WARN_HOME/.config/VSCodium/User/snippets/python.json"
+for i in $(seq 1 21); do
+  echo x > "$SNIP_WARN_HOME/.config/VSCodium/User/snippets/python.json.bak.$((1000 + i))"
+done
+HOME="$SNIP_WARN_HOME" python3 scripts/doctor.py --no-network --json \
+  >"$TMP_HOME/snippet-bk-warn.json" || true
+python3 - "$TMP_HOME/snippet-bk-warn.json" <<'PY'
+import json
+import sys
+
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+checks = {check["name"]: check for check in report["checks"]}
+assert checks["backups"]["status"] == "warn", checks.get("backups")
+PY
+
 echo "==> uninstall"
 UN_HOME="$TMP_HOME/uninstall"
 mkdir -p "$UN_HOME/.config/opencode/bin" "$UN_HOME/.config/opencode/mcp" \

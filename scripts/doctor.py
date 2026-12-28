@@ -44,6 +44,8 @@ BACKUP_GLOBS = (
     os.path.join(HOME, ".config", "Code*", "User", "keybindings.json"),
     os.path.join(HOME, ".config", "VSCodium", "User", "settings.json"),
     os.path.join(HOME, ".config", "VSCodium", "User", "keybindings.json"),
+    os.path.join(HOME, ".config", "Code*", "User", "snippets", "*.json"),
+    os.path.join(HOME, ".config", "VSCodium", "User", "snippets", "*.json"),
     os.path.join(HOME, ".vscode*", "extensions", "extensions.json"),
 )
 BACKUP_WARN = 20
