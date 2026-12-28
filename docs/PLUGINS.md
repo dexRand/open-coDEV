@@ -17,6 +17,10 @@ It is a skill plus four agents:
 
 The bundle is pinned to commit `e4ad30e0...` and licensed **AGPL-3.0**.
 
+After a `git pull` moves the pin in `skills/catalog.json`, the Shop card shows
+**Update**: use **Shop → Skills → mechanus → Update** to install the new bundle
+version.
+
 ### Install
 
 From the Shop: **open-coDEV → Shop → Skills → mechanus → Install**.
@@ -54,8 +58,8 @@ The install copies:
    are listed when available). Changes are written to
    `~/.config/opencode/opencode.jsonc` with a backup. You can also edit the
    `model` fields manually. A model chosen with Setup models (or edited
-   manually) survives reinstalling or repairing the bundle; any agent you have
-   not touched follows the bundle's shipped model.
+   manually) survives reinstalling, updating, or repairing the bundle; any agent
+   you have not touched follows the bundle's shipped model.
 
 ### Remove
 

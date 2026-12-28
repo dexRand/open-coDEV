@@ -55,6 +55,10 @@ function element(tag, className, text) {
   return node;
 }
 
+function shortCommit(value) {
+  return String(value || '').replace(/^(sha256:)?(.{0,12}).*$/, '$1$2');
+}
+
 function badge(text, primary) {
   return element('span', primary ? 'badge primary' : 'badge', text);
 }
@@ -200,6 +204,11 @@ function card(item, tab) {
       const pin = item.commit.replace('sha256:', '').slice(0, 12);
       meta.push(content ? `Content: ${pin}` : `Pinned: ${pin}`);
     }
+    if (item.outdated) {
+      meta.push(
+        `Installed: ${shortCommit(item.installedCommit)} → Available: ${shortCommit(item.availableCommit)}`
+      );
+    }
     if (item.license) {
       meta.push(`License: ${item.license}`);
     }
@@ -319,6 +328,10 @@ function card(item, tab) {
           true,
           busy
         )
+      );
+    } else if (!item.imported && item.outdated) {
+      actions.appendChild(
+        actionButton(busy ? 'Working...' : 'Update', 'installSkill', item.id, true, busy)
       );
     }
     if (item.status !== 'missing') {

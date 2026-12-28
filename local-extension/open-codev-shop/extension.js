@@ -300,6 +300,28 @@ function readSkillsLock() {
   }
 }
 
+// id -> commit from the repository catalog, so cards follow the pin after a
+// git pull. Missing or unreadable file: each card falls back to its bundled commit.
+function readCatalogCommits(root) {
+  if (!root) {
+    return {};
+  }
+  try {
+    const data = JSON.parse(
+      fs.readFileSync(path.join(root, 'skills', 'catalog.json'), 'utf8')
+    );
+    const commits = {};
+    for (const entry of data && Array.isArray(data.skills) ? data.skills : []) {
+      if (entry && typeof entry.id === 'string' && typeof entry.commit === 'string') {
+        commits[entry.id] = entry.commit;
+      }
+    }
+    return commits;
+  } catch {
+    return {};
+  }
+}
+
 // Skills imported by the user (scripts/skill_import.py). They live outside the
 // repo and are merged with the bundled catalog every time the Shop loads.
 function readImportedSkills() {
@@ -770,7 +792,9 @@ class ShopProvider {
       (this.catalogs && this.catalogs.skills && this.catalogs.skills.skills) || [];
     const lock = readSkillsLock();
     const skillsDir = path.join(os.homedir(), '.config', 'opencode', 'skills');
-    const hasRepo = Boolean(findRepo());
+    const root = findRepo();
+    const hasRepo = Boolean(root);
+    const catalogCommits = readCatalogCommits(root);
     return base.map((item) => {
       const managed = ['skill', 'pack', 'plugin', 'cli'].includes(item.kind);
       const entries = Object.values(lock.skills).filter(
@@ -793,8 +817,28 @@ class ShopProvider {
         status = missingDirs.length || pluginMissing ? 'partial' : 'installed';
       }
       const setupKeys = item.id === 'search-skills' ? readSearchSetupKeys() : undefined;
+      const reference = item.imported
+        ? item.commit
+        : Object.prototype.hasOwnProperty.call(catalogCommits, item.id)
+          ? catalogCommits[item.id]
+          : item.commit;
+      let outdated = false;
+      let installedCommit = '';
+      if (!item.imported && managed && status === 'installed' && reference) {
+        const mismatch = entries.find(
+          (entry) =>
+            typeof entry.commit === 'string' &&
+            entry.commit !== '' &&
+            entry.commit !== reference
+        );
+        if (mismatch) {
+          outdated = true;
+          installedCommit = mismatch.commit;
+        }
+      }
       return {
         ...item,
+        commit: reference,
         managed,
         installedCount: entries.length,
         missingDirs,
@@ -804,6 +848,9 @@ class ShopProvider {
         // `repo` above says whether actions are available; this is the origin.
         origin: item.repo,
         setupKeys,
+        outdated,
+        installedCommit,
+        availableCommit: outdated ? reference : '',
       };
     });
   }

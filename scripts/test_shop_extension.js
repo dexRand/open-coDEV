@@ -633,6 +633,543 @@ async function testImports() {
   assert.ok(data.skills.importError);
 }
 
+async function testSkillUpdate() {
+  const config = path.join(home, ".config", "opencode");
+  const repoFile = path.join(config, "open-codev.repo");
+  const lockFile = path.join(config, "skills.lock.json");
+  const userFile = path.join(config, "skills.user.json");
+  const skillsRoot = path.join(config, "skills");
+  const agentsRoot = path.join(config, "agents");
+  const keep = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined);
+  const restoreFile = (file, text) => {
+    if (text === undefined) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, text);
+  };
+  const saved = {
+    repo: keep(repoFile),
+    lock: keep(lockFile),
+    user: keep(userFile),
+  };
+  const backup = path.join(home, "shop-update-backup");
+  fs.rmSync(backup, { recursive: true, force: true });
+  fs.mkdirSync(backup, { recursive: true });
+  for (const [name, dir] of [["skills", skillsRoot], ["agents", agentsRoot]]) {
+    if (fs.existsSync(dir)) fs.cpSync(dir, path.join(backup, name), { recursive: true });
+  }
+
+  const fakeRepo = path.join(home, "fake-repo");
+  const oldCommit = "1111111111111111111111111111111111111111";
+  const newCommit = "2222222222222222222222222222222222222222";
+  const packOld = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const packNew = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const skillOld = "cccccccccccccccccccccccccccccccccccccccc";
+  const skillNew = "dddddddddddddddddddddddddddddddddddddddd";
+  const callsFile = path.join(home, "install-skills-calls.jsonl");
+  const bundled = JSON.parse(
+    fs.readFileSync(
+      path.join(root, "local-extension/open-codev-shop/catalog/skills.json"),
+      "utf8"
+    )
+  );
+  const bundledMechanus = bundled.skills.find((item) => item.id === "mechanus").commit;
+  const bundledFind = bundled.skills.find((item) => item.id === "find-skills").commit;
+  const writeRepoCatalog = (text) =>
+    fs.writeFileSync(path.join(fakeRepo, "skills", "catalog.json"), text);
+  const repoCatalog = JSON.stringify({
+    version: 1,
+    skills: [
+      {
+        id: "mechanus",
+        kind: "plugin",
+        repo: "dexRand/mechanus",
+        commit: newCommit,
+        path: "skills/mechanus",
+        license: "AGPL-3.0",
+      },
+      {
+        id: "agent-skills",
+        kind: "pack",
+        repo: "addyosmani/agent-skills",
+        commit: packNew,
+        path: "skills",
+        license: "MIT",
+      },
+      {
+        id: "find-skills",
+        kind: "skill",
+        repo: "vercel-labs/skills",
+        commit: skillNew,
+        path: "skills/find-skills",
+        license: "MIT",
+      },
+      {
+        id: "modern-web",
+        kind: "cli",
+        repo: "GoogleChrome/modern-web-guidance-src",
+        commit: "",
+        path: "",
+        license: "Apache-2.0",
+      },
+    ],
+  });
+  const entry = (id, pack, commit) => ({
+    id,
+    pack,
+    repo: "example/repo",
+    commit,
+    path: "skills/" + id,
+    license: "MIT",
+    files: 1,
+  });
+  const writeLock = (skills, plugins = {}) =>
+    fs.writeFileSync(lockFile, JSON.stringify({ version: 1, skills, plugins }));
+  const resetDirs = () => {
+    fs.rmSync(skillsRoot, { recursive: true, force: true });
+    fs.rmSync(agentsRoot, { recursive: true, force: true });
+    fs.mkdirSync(skillsRoot, { recursive: true });
+  };
+  const makeSkillDir = (name) =>
+    fs.mkdirSync(path.join(skillsRoot, name), { recursive: true });
+  const makeAgentsDir = (name) => {
+    const dir = path.join(agentsRoot, name);
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+  const articleFor = (nodes, id) =>
+    nodes.find(
+      (node) =>
+        node.tag === "article" &&
+        node.all().some((child) => child.tag === "button" && child.dataset.id === id)
+    );
+  const cardText = (article) => article.all().map((node) => node.textContent);
+  const buttonsFor = (article) =>
+    article.all().filter((node) => node.tag === "button");
+  const updateButtons = (article) =>
+    buttonsFor(article).filter((node) => node.textContent === "Update");
+  const skill = (data, id) => data.skills.skills.find((item) => item.id === id);
+
+  try {
+    fs.mkdirSync(path.join(fakeRepo, "languages"), { recursive: true });
+    fs.mkdirSync(path.join(fakeRepo, "scripts"), { recursive: true });
+    fs.mkdirSync(path.join(fakeRepo, "skills"), { recursive: true });
+    fs.writeFileSync(path.join(fakeRepo, "scripts", "apply_lang.py"), "");
+    writeRepoCatalog(repoCatalog);
+    fs.writeFileSync(
+      path.join(fakeRepo, "scripts", "install_skills.py"),
+      `#!/usr/bin/env python3
+import json, os, sys
+argv = sys.argv[1:]
+with open(${JSON.stringify(callsFile)}, "a") as handle:
+    handle.write(json.dumps(argv) + "\\n")
+ids = []
+dest = None
+lock_path = None
+i = 0
+while i < len(argv):
+    if argv[i] == "--ids":
+        ids.append(argv[i + 1]); i += 2
+    elif argv[i] == "--dest":
+        dest = argv[i + 1]; i += 2
+    elif argv[i] == "--lock":
+        lock_path = argv[i + 1]; i += 2
+    else:
+        i += 1
+repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+entries = {}
+try:
+    with open(os.path.join(repo, "skills", "catalog.json"), encoding="utf-8") as handle:
+        catalog = json.load(handle)
+    for item in catalog.get("skills", []):
+        entries[item.get("id")] = item
+except Exception:
+    entries = {}
+entry = entries.get(ids[0], {}) if ids else {}
+commit = str(entry.get("commit") or "")
+home = os.environ["HOME"]
+config = os.path.join(home, ".config", "opencode")
+if lock_path is None:
+    lock_path = os.path.join(config, "skills.lock.json")
+if os.path.exists(lock_path):
+    with open(lock_path, encoding="utf-8") as handle:
+        lock = json.load(handle)
+else:
+    lock = {}
+lock.setdefault("skills", {})
+lock.setdefault("plugins", {})
+if dest is None:
+    dest = os.path.join(config, "skills")
+for entry_id in ids:
+    skill_id = entry_id
+    cli = entry.get("cli")
+    if isinstance(cli, dict) and cli.get("skill"):
+        skill_id = cli["skill"]
+    os.makedirs(os.path.join(dest, skill_id), exist_ok=True)
+    lock["skills"][skill_id] = {
+        "id": skill_id,
+        "pack": entry_id,
+        "repo": entry.get("repo", ""),
+        "commit": commit,
+        "path": entry.get("path", ""),
+        "license": entry.get("license", "UNKNOWN"),
+        "files": 1,
+    }
+    if entry.get("kind") == "pack":
+        for record in lock["skills"].values():
+            if isinstance(record, dict) and record.get("pack") == entry_id:
+                record["commit"] = commit
+    if entry.get("kind") == "plugin":
+        agents_dir = os.path.join(config, "agents", entry_id)
+        os.makedirs(agents_dir, exist_ok=True)
+        lock["plugins"][entry_id] = {
+            "agents_dir": agents_dir,
+            "agents": [],
+            "installed_agents": [],
+            "previous_agents": {},
+        }
+with open(lock_path, "w", encoding="utf-8") as handle:
+    json.dump(lock, handle)
+`
+    );
+    fs.writeFileSync(repoFile, fakeRepo + "\n");
+    fs.rmSync(userFile, { force: true });
+    fs.rmSync(callsFile, { force: true });
+
+    // 1. Installed at an older commit than the repository catalog: Update and
+    // both commits on the card, Pinned shows the reference, badge stays Installed.
+    resetDirs();
+    makeSkillDir("mechanus");
+    const mechanusAgents = makeAgentsDir("mechanus");
+    writeLock(
+      { mechanus: entry("mechanus", "mechanus", oldCommit) },
+      { mechanus: { agents_dir: mechanusAgents } }
+    );
+    let data = await cards();
+    let nodes = renderTab(data, fakeRepo, "skills");
+    let article = articleFor(nodes, "mechanus");
+    assert.ok(article, "mechanus card rendered");
+    let shown = cardText(article);
+    let item = skill(data, "mechanus");
+    assert.strictEqual(item.outdated, true, "mechanus outdated");
+    assert.strictEqual(item.installedCommit, oldCommit);
+    assert.strictEqual(item.availableCommit, newCommit);
+    assert.strictEqual(item.commit, newCommit, "Pinned uses repository catalog commit");
+    assert.strictEqual(item.status, "installed");
+    let update = updateButtons(article);
+    assert.strictEqual(update.length, 1, "one Update button");
+    assert.strictEqual(update[0].dataset.action, "installSkill");
+    assert.match(update[0].className, /primary/, "Update is primary");
+    assert.strictEqual(update[0].dataset.id, "mechanus");
+    assert.ok(
+      shown.some((text) =>
+        text.includes(
+          `Installed: ${oldCommit.slice(0, 12)} → Available: ${newCommit.slice(0, 12)}`
+        )
+      ),
+      `meta shows installed and available commits: ${shown.join(" | ")}`
+    );
+    assert.ok(
+      shown.some((text) => text.includes(`Pinned: ${newCommit.slice(0, 12)}`)),
+      "Pinned shows reference commit"
+    );
+    assert.ok(
+      article
+        .all()
+        .some(
+          (node) =>
+            node.textContent === "Installed" && String(node.className).includes("status")
+        ),
+      "badge stays Installed"
+    );
+
+    // 2. Pressing Update runs install_skills.py install --ids mechanus and the
+    // card no longer offers Update.
+    await provider.installSkill("mechanus");
+    const calls = fs
+      .readFileSync(callsFile, "utf8")
+      .trim()
+      .split("\n")
+      .map(JSON.parse);
+    assert.strictEqual(calls.length, 1, "installer ran once");
+    const argv = calls[0];
+    assert.strictEqual(argv[0], "install");
+    assert.strictEqual(argv[argv.indexOf("--ids") + 1], "mechanus");
+    assert.ok(argv.includes("--strict"), "strict install");
+    assert.ok(argv.includes("--dest") && argv.includes("--lock"), "dest and lock passed");
+    data = await cards();
+    nodes = renderTab(data, fakeRepo, "skills");
+    article = articleFor(nodes, "mechanus");
+    assert.strictEqual(skill(data, "mechanus").outdated, false, "updated card is current");
+    assert.strictEqual(
+      updateButtons(article).length,
+      0,
+      "no Update after installing the new commit"
+    );
+
+    // 3. Every installed skill matches the catalog: no catalog card shows Update.
+    resetDirs();
+    makeSkillDir("mechanus");
+    makeSkillDir("find-skills");
+    makeSkillDir("skill-a");
+    makeSkillDir("modern-web-guidance");
+    const mechAgents = makeAgentsDir("mechanus");
+    writeLock(
+      {
+        mechanus: entry("mechanus", "mechanus", newCommit),
+        "find-skills": entry("find-skills", "find-skills", skillNew),
+        "skill-a": entry("skill-a", "agent-skills", packNew),
+        "modern-web-guidance": entry("modern-web-guidance", "modern-web", ""),
+      },
+      { mechanus: { agents_dir: mechAgents } }
+    );
+    data = await cards();
+    nodes = renderTab(data, fakeRepo, "skills");
+    for (const card of data.skills.skills.filter((entryItem) => !entryItem.imported)) {
+      assert.strictEqual(card.outdated, false, `${card.id} is current`);
+      const rendered = articleFor(nodes, card.id);
+      if (rendered) {
+        assert.strictEqual(
+          updateButtons(rendered).length,
+          0,
+          `${card.id} has no Update button`
+        );
+      }
+    }
+
+    // 4. A pack with one lock entry at an older commit shows Update.
+    resetDirs();
+    makeSkillDir("skill-a");
+    makeSkillDir("skill-b");
+    writeLock({
+      "skill-a": entry("skill-a", "agent-skills", packOld),
+      "skill-b": entry("skill-b", "agent-skills", packNew),
+    });
+    data = await cards();
+    nodes = renderTab(data, fakeRepo, "skills");
+    article = articleFor(nodes, "agent-skills");
+    item = skill(data, "agent-skills");
+    assert.strictEqual(item.outdated, true, "pack outdated");
+    assert.strictEqual(item.installedCommit, packOld, "first mismatching lock entry");
+    assert.strictEqual(item.availableCommit, packNew);
+    assert.strictEqual(updateButtons(article).length, 1, "pack shows one Update");
+    assert.ok(
+      cardText(article).some((text) =>
+        text.includes(
+          `Installed: ${packOld.slice(0, 12)} → Available: ${packNew.slice(0, 12)}`
+        )
+      ),
+      "pack meta shows both commits"
+    );
+
+    // 5. Missing files and an older commit: only Repair, no Update.
+    resetDirs();
+    writeLock({ "find-skills": entry("find-skills", "find-skills", skillOld) });
+    data = await cards();
+    nodes = renderTab(data, fakeRepo, "skills");
+    article = articleFor(nodes, "find-skills");
+    item = skill(data, "find-skills");
+    assert.strictEqual(item.status, "partial");
+    assert.strictEqual(item.outdated, false, "partial entry is never outdated");
+    assert.strictEqual(updateButtons(article).length, 0, "no Update next to Repair");
+    assert.ok(
+      buttonsFor(article).some(
+        (button) => button.textContent === "Repair" && button.dataset.action === "installSkill"
+      ),
+      "Repair still shown"
+    );
+
+    // 6. Imported skill: its own Update (updateSkill) is the only Update.
+    resetDirs();
+    makeSkillDir("my-imported");
+    writeLock({
+      "my-imported": entry("my-imported", "my-imported", oldCommit),
+    });
+    fs.writeFileSync(
+      userFile,
+      JSON.stringify({
+        version: 1,
+        skills: [
+          {
+            id: "my-imported",
+            name: "my-imported",
+            description: "Imported skill.",
+            type: "git",
+            repo: "example/imported",
+            ref: "main",
+            commit: oldCommit,
+            path: "skills/my-imported",
+            license: "MIT",
+          },
+        ],
+      })
+    );
+    data = await cards();
+    nodes = renderTab(data, fakeRepo, "skills");
+    article = articleFor(nodes, "my-imported");
+    item = skill(data, "my-imported");
+    assert.strictEqual(item.imported, true);
+    assert.strictEqual(item.outdated, false, "imported skill is not outdated");
+    let updates = updateButtons(article);
+    assert.strictEqual(updates.length, 1, "exactly one Update on imported card");
+    assert.strictEqual(updates[0].dataset.action, "updateSkill");
+    assert.strictEqual(updates[0].dataset.id, "my-imported");
+    assert.ok(
+      !String(updates[0].className).includes("primary"),
+      "imported Update keeps its style"
+    );
+    assert.ok(
+      buttonsFor(article).some(
+        (button) => button.textContent === "Remove" && button.dataset.action === "removeSkill"
+      ),
+      "imported Remove unchanged"
+    );
+    fs.rmSync(userFile, { force: true });
+
+    // 7. modern-web with an empty commit: no Update, no Pinned.
+    resetDirs();
+    makeSkillDir("modern-web-guidance");
+    writeLock({
+      "modern-web-guidance": entry("modern-web-guidance", "modern-web", ""),
+    });
+    data = await cards();
+    nodes = renderTab(data, fakeRepo, "skills");
+    article = articleFor(nodes, "modern-web");
+    item = skill(data, "modern-web");
+    assert.strictEqual(item.status, "installed");
+    assert.strictEqual(item.outdated, false, "empty commit is never outdated");
+    assert.strictEqual(updateButtons(article).length, 0, "modern-web has no Update");
+    shown = cardText(article);
+    assert.ok(
+      !shown.some((text) => text.includes("Pinned:")),
+      "modern-web has no Pinned line"
+    );
+
+    // 8. Missing or invalid repository catalog: cards still load from the
+    // bundled catalog and compare against its commit.
+    resetDirs();
+    makeSkillDir("mechanus");
+    const fallbackAgents = makeAgentsDir("mechanus");
+    writeLock(
+      { mechanus: entry("mechanus", "mechanus", oldCommit) },
+      { mechanus: { agents_dir: fallbackAgents } }
+    );
+    const expectBundledFallback = async (label) => {
+      const loaded = await cards();
+      const rendered = renderTab(loaded, fakeRepo, "skills");
+      const card = articleFor(rendered, "mechanus");
+      const entryItem = skill(loaded, "mechanus");
+      assert.ok(card, `${label}: cards still render`);
+      assert.strictEqual(entryItem.commit, bundledMechanus, `${label}: bundled pin`);
+      assert.strictEqual(entryItem.outdated, true, `${label}: outdated by bundled commit`);
+      assert.strictEqual(entryItem.availableCommit, bundledMechanus);
+      assert.strictEqual(entryItem.installedCommit, oldCommit);
+      assert.strictEqual(updateButtons(card).length, 1, `${label}: Update still shown`);
+    };
+    fs.rmSync(path.join(fakeRepo, "skills", "catalog.json"));
+    await expectBundledFallback("missing catalog");
+    writeRepoCatalog("{broken");
+    await expectBundledFallback("invalid catalog");
+
+    // 9. Valid JSON whose skills is not an array, or entries without a string
+    // commit: cards still load and fall back per entry to the bundled commit.
+    resetDirs();
+    makeSkillDir("mechanus");
+    makeSkillDir("find-skills");
+    makeSkillDir("skill-a");
+    const oddAgents = makeAgentsDir("mechanus");
+    writeLock(
+      {
+        mechanus: entry("mechanus", "mechanus", oldCommit),
+        "find-skills": entry("find-skills", "find-skills", oldCommit),
+        "skill-a": entry("skill-a", "agent-skills", oldCommit),
+      },
+      { mechanus: { agents_dir: oddAgents } }
+    );
+    writeRepoCatalog(JSON.stringify({ version: 1, skills: { id: "mechanus" } }));
+    data = await cards();
+    nodes = renderTab(data, fakeRepo, "skills");
+    assert.strictEqual(
+      skill(data, "mechanus").commit,
+      bundledMechanus,
+      "non-array skills falls back to the bundled pin"
+    );
+    assert.strictEqual(skill(data, "mechanus").outdated, true);
+    assert.strictEqual(updateButtons(articleFor(nodes, "mechanus")).length, 1);
+    writeRepoCatalog(
+      JSON.stringify({
+        version: 1,
+        skills: [
+          { id: "mechanus", commit: 123 },
+          { id: "find-skills", commit: "" },
+        ],
+      })
+    );
+    data = await cards();
+    assert.strictEqual(
+      skill(data, "mechanus").commit,
+      bundledMechanus,
+      "non-string repository commit falls back to the bundled pin"
+    );
+    assert.strictEqual(
+      skill(data, "find-skills").commit,
+      "",
+      "empty repository commit is a reference without a pin"
+    );
+    assert.strictEqual(
+      skill(data, "find-skills").outdated,
+      false,
+      "empty repository commit is never outdated"
+    );
+
+    // 10. Update on an outdated pack installs the pack id and clears Update.
+    resetDirs();
+    makeSkillDir("skill-a");
+    makeSkillDir("skill-b");
+    writeRepoCatalog(repoCatalog);
+    writeLock({
+      "skill-a": entry("skill-a", "agent-skills", packOld),
+      "skill-b": entry("skill-b", "agent-skills", packNew),
+    });
+    fs.rmSync(callsFile, { force: true });
+    data = await cards();
+    nodes = renderTab(data, fakeRepo, "skills");
+    assert.strictEqual(updateButtons(articleFor(nodes, "agent-skills")).length, 1);
+    await provider.installSkill("agent-skills");
+    const packCalls = fs
+      .readFileSync(callsFile, "utf8")
+      .trim()
+      .split("\n")
+      .map(JSON.parse);
+    const packArgv = packCalls[packCalls.length - 1];
+    assert.strictEqual(packArgv[0], "install");
+    assert.strictEqual(packArgv[packArgv.indexOf("--ids") + 1], "agent-skills");
+    assert.ok(packArgv.includes("--strict"), "strict pack install");
+    data = await cards();
+    nodes = renderTab(data, fakeRepo, "skills");
+    assert.strictEqual(
+      skill(data, "agent-skills").outdated,
+      false,
+      "pack is current after Update"
+    );
+    assert.strictEqual(
+      updateButtons(articleFor(nodes, "agent-skills")).length,
+      0,
+      "pack shows no Update after Update"
+    );
+  } finally {
+    restoreFile(repoFile, saved.repo);
+    restoreFile(lockFile, saved.lock);
+    restoreFile(userFile, saved.user);
+    for (const [name, dir] of [["skills", skillsRoot], ["agents", agentsRoot]]) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      const source = path.join(backup, name);
+      if (fs.existsSync(source)) fs.cpSync(source, dir, { recursive: true });
+    }
+    fs.rmSync(backup, { recursive: true, force: true });
+    fs.rmSync(fakeRepo, { recursive: true, force: true });
+    fs.rmSync(callsFile, { force: true });
+  }
+}
+
 function testShopPackage() {
   const packageFile = path.join(root, "local-extension/open-codev-shop/package.json");
   const pkg = JSON.parse(fs.readFileSync(packageFile, "utf8"));
@@ -1030,6 +1567,7 @@ async function main() {
   await testMcpRepairAfterSetToken();
   await testMechanusModels();
   await testImports();
+  await testSkillUpdate();
   testShopPackage();
   await testOpenPath();
 
