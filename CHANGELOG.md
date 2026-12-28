@@ -87,6 +87,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `ocdoctor --prune-backups` also counts and removes old snippet backups.
 - `install.sh` no longer makes a new `keybindings.json` backup at every run when `cmp` is
   missing.
+- fish: secrets with apostrophes, `$`, `~`, or backslashes are loaded with their exact value.
 
 ## [0.4.0] - 2026-12-22
 
