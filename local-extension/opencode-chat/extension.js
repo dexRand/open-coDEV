@@ -736,6 +736,7 @@ class ChatProvider {
     this.queue = [];
     this.events = null;
     this.ready = null;
+    this.readyView = null;
     this.permissionTimer = null;
     this.webUrl = "";
     this.webSentUrl = "";
@@ -744,6 +745,8 @@ class ChatProvider {
     this.forcedNative = false;
     this.lifecycleEpoch = 0;
     this.reconcileText = null;
+    this.synced = null;
+    this.viewEpoch = 0;
   }
 
   mode() {
@@ -790,6 +793,8 @@ class ChatProvider {
   resolveWebviewView(view) {
     this.view = view;
     this.webSentUrl = "";
+    this.viewEpoch += 1;
+    this.synced = null;
     view.webview.options = {
       enableScripts: true,
       localResourceRoots: [
@@ -811,6 +816,8 @@ class ChatProvider {
   resetView() {
     this.webUrl = "";
     this.webSentUrl = "";
+    this.viewEpoch += 1;
+    this.synced = null;
     if (this.mode() === "web") {
       this.events?.stop();
       this.events = null;
@@ -861,22 +868,99 @@ class ChatProvider {
   async reveal() {
     await vscode.commands.executeCommand(`${VIEW_ID}.focus`);
     if (this.mode() === "web") await this.ensureWeb(false);
-    else await this.ensureReady();
+    else await this.ensureConnected();
   }
 
   ensureReady() {
-    if (!this.ready) {
-      const promise = this.ensureReadyInternal().finally(() => {
-        if (this.ready === promise) this.ready = null;
-      });
-      this.ready = promise;
-    }
-    return this.ready;
+    const view = this.viewEpoch;
+    if (this.ready && this.readyView === view) return this.ready;
+    const previous = this.ready;
+    const load = async () => {
+      if (previous) {
+        try {
+          await previous;
+        } catch {}
+      }
+      if (this.viewEpoch !== view) return;
+      return this.ensureReadyInternal(view);
+    };
+    const promise = load().finally(() => {
+      if (this.ready === promise) {
+        this.ready = null;
+        this.readyView = null;
+      }
+    });
+    this.ready = promise;
+    this.readyView = view;
+    return promise;
   }
 
-  async ensureReadyInternal() {
+  markSynced(epoch = this.lifecycleEpoch, view = this.viewEpoch) {
+    this.synced = {
+      generation: this.server.generation,
+      sessionID: this.sessionID,
+      epoch,
+      view,
+    };
+  }
+
+  /* Light path for actions that do not need a full history reload: only make
+     sure the server is up when this session is already loaded in the current
+     webview on the same server generation with an open event stream. */
+  async ensureConnected() {
+    while (this.ready && this.readyView === this.viewEpoch) {
+      await this.ready;
+    }
+    const synced = this.synced;
+    const generation = this.server.generation;
     const epoch = this.lifecycleEpoch;
+    const view = this.viewEpoch;
+    const sessionID = this.sessionID;
+    if (
+      synced &&
+      synced.generation === generation &&
+      synced.sessionID === sessionID &&
+      synced.epoch === epoch &&
+      synced.view === view &&
+      this.events &&
+      this.events.open &&
+      !this.serverStopped
+    ) {
+      try {
+        await this.server.ensure();
+      } catch (error) {
+        this.output.appendLine(`[chat] ${error.stack || error.message}`);
+        this.postStatus("error", error.message);
+        throw error;
+      }
+      while (this.ready && this.readyView === this.viewEpoch) {
+        await this.ready;
+      }
+      if (
+        this.lifecycleEpoch === epoch &&
+        !this.serverStopped &&
+        this.server.generation === generation &&
+        this.sessionID === sessionID &&
+        this.viewEpoch === view &&
+        this.synced === synced &&
+        this.events &&
+        this.events.open
+      ) {
+        this.postStatus("connected");
+        return;
+      }
+    }
+    await this.ensureReady();
+    while (this.ready && this.readyView === this.viewEpoch) {
+      await this.ready;
+    }
+  }
+
+  async ensureReadyInternal(view = this.viewEpoch) {
+    const epoch = this.lifecycleEpoch;
+    const viewForLoad = view;
     const current = () => this.lifecycleEpoch === epoch && !this.serverStopped;
+    this.synced = null;
     try {
       this.serverStopped = false;
       this.postStatus("starting");
@@ -889,7 +973,7 @@ class ChatProvider {
       if (firstError) throw firstError;
       await this.ensureSession();
       if (!current()) return;
-      await this.loadHistory();
+      const messages = await this.loadHistory();
       if (!current()) return;
       await this.refreshInbox();
       if (!current()) return;
@@ -899,6 +983,7 @@ class ChatProvider {
         this.output.appendLine(`[mcp] ${error.message}`)
       );
       this.startPermissionPolling();
+      if (messages) this.markSynced(epoch, viewForLoad);
       this.postStatus("connected");
     } catch (error) {
       if (!current()) return;
@@ -990,13 +1075,15 @@ class ChatProvider {
 
   async onStreamReconnect() {
     const epoch = this.lifecycleEpoch;
+    const view = this.viewEpoch;
     const current = () => this.lifecycleEpoch === epoch && !this.serverStopped;
+    this.synced = null;
     try {
       await this.ensureSession();
       if (!current()) return;
       const messages = await this.loadHistory();
       if (!current()) return;
-      this.startReconcileText(messages);
+      if (messages) this.startReconcileText(messages);
       await this.refreshInbox();
       if (!current()) return;
       await this.refreshPermissions();
@@ -1005,6 +1092,7 @@ class ChatProvider {
         this.output.appendLine(`[mcp] ${error.message}`)
       );
       this.startPermissionPolling();
+      if (messages) this.markSynced(epoch, view);
       this.postStatus("connected");
     } catch (error) {
       if (!current()) return;
@@ -1195,17 +1283,22 @@ class ChatProvider {
     this.running = false;
     this.queue = [];
     this.reconcileText = null;
+    this.synced = null;
     this.post("history", { messages: [] });
     this.post("running", { value: false });
     this.post("queue", { items: [] });
     this.post("permission", { items: [] });
   }
 
+  // null when the user moved to another session meanwhile: its transcript
+  // must not get these messages.
   async loadHistory() {
     if (!this.sessionID) return [];
+    const sessionID = this.sessionID;
     const response = await this.server.json(
-      `/api/session/${enc(this.sessionID)}/message`
+      `/api/session/${enc(sessionID)}/message`
     );
+    if (this.sessionID !== sessionID) return null;
     const rows = Array.isArray(response?.data) ? response.data : [];
     const messages = [];
     for (const row of rows.slice().reverse()) {
@@ -1216,17 +1309,45 @@ class ChatProvider {
           text: String(row.text || ""),
         });
       } else if (row.type === "assistant") {
-        const text = (row.content || [])
+        const content = Array.isArray(row.content) ? row.content : [];
+        const text = content
           .filter((part) => part && part.type === "text")
           .map((part) => String(part.text || ""))
           .join("");
+        const tools = [];
+        let toolIndex = 0;
+        for (const part of content) {
+          if (!part || part.type !== "tool") continue;
+          toolIndex += 1;
+          const state = part.state || {};
+          const status = state.status;
+          tools.push({
+            id: String(part.id || part.callID || `tool-${row.id}-${toolIndex}`),
+            name: String(part.name || part.tool || "tool"),
+            input: JSON.stringify(state.input ?? {}),
+            ok: status === "completed" ? true : status === "error" ? false : null,
+            text: toolText(state),
+          });
+        }
         messages.push({
           id: row.id,
           role: "assistant",
           text,
           model: row.model,
           cost: row.cost,
+          tokens: row.tokens,
+          tools,
         });
+        if (row.error && row.error.type !== "aborted") {
+          const errorMessage = errorText(row.error);
+          if (errorMessage) {
+            messages.push({
+              id: `${row.id}-error`,
+              role: "system",
+              text: "Error: " + errorMessage,
+            });
+          }
+        }
       }
     }
     this.post("history", { messages });
@@ -1284,7 +1405,7 @@ class ChatProvider {
 
   async replyPermission(requestID, decision) {
     if (!requestID) return;
-    await this.ensureReady();
+    await this.ensureConnected();
     await this.server.json(
       `/api/session/${enc(this.sessionID)}/permission/${enc(requestID)}/reply`,
       {
@@ -1304,6 +1425,8 @@ class ChatProvider {
     try {
       switch (message.type) {
         case "ready":
+          this.viewEpoch += 1;
+          this.synced = null;
           if (this.mode() === "web") {
             this.webSentUrl = "";
             await this.ensureWeb(false);
@@ -1387,7 +1510,7 @@ class ChatProvider {
     const localId = `local-${Date.now()}-${seq}`;
     const epoch = this.lifecycleEpoch;
     try {
-      await this.ensureReady();
+      await this.ensureConnected();
       if (this.lifecycleEpoch !== epoch || this.serverStopped) {
         this.post("sendFailed", { id: localId, seq, text: trimmed });
         return;
@@ -1396,11 +1519,15 @@ class ChatProvider {
         message: { id: localId, role: "user", text: trimmed },
       });
       const normalized = delivery === "steer" ? "steer" : "queue";
-      await this.server.json(`/api/session/${enc(this.sessionID)}/prompt`, {
+      const response = await this.server.json(`/api/session/${enc(this.sessionID)}/prompt`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: trimmed, delivery: normalized }),
       });
+      const inboxID = String(response?.data?.id ?? response?.id ?? "");
+      if (inboxID) {
+        this.post("userMessageLinked", { id: localId, inboxID });
+      }
     } catch (error) {
       const stoppedOrRestarted =
         this.lifecycleEpoch !== epoch || this.serverStopped;
@@ -1417,7 +1544,7 @@ class ChatProvider {
 
   async stop() {
     if (!this.sessionID) return;
-    await this.ensureReady();
+    await this.ensureConnected();
     await this.server.json(`/api/session/${enc(this.sessionID)}/interrupt`, {
       method: "POST",
     });
@@ -1464,16 +1591,21 @@ class ChatProvider {
       `/api/session/${enc(this.sessionID)}/inbox/${enc(id)}`,
       { method: "DELETE" }
     );
+    const stillQueued = this.queue.some((entry) => entry.id === id);
+    this.queue = this.queue.filter((entry) => entry.id !== id);
+    if (stillQueued) this.post("queueCancelled", { id: String(id) });
     await this.refreshInbox();
   }
 
   resetServerConnection() {
     this.lifecycleEpoch += 1;
     this.reconcileText = null;
+    this.synced = null;
     this.events?.stop();
     this.events = null;
     this.server.stop();
     this.ready = null;
+    this.readyView = null;
     this.webUrl = "";
     this.webSentUrl = "";
     this.forcedNative = false;
@@ -1483,11 +1615,13 @@ class ChatProvider {
   async restart() {
     this.lifecycleEpoch += 1;
     this.reconcileText = null;
+    this.synced = null;
     this.postStatus("starting");
     this.events?.stop();
     this.events = null;
     this.server.stop();
     this.ready = null;
+    this.readyView = null;
     this.webUrl = "";
     if (this.mode() === "web") await this.ensureWeb(true);
     else await this.ensureReady();
@@ -1572,18 +1706,27 @@ class ChatProvider {
           text: toolText(data),
         });
         break;
-      case "session.inbox.enqueued":
-        this.post("queueAdd", {
-          item: {
-            id: String(data.inboxID || ""),
-            text: String(data.item?.payload?.text ?? ""),
-            delivery: String(data.item?.delivery || "queue"),
-          },
-        });
+      case "session.inbox.enqueued": {
+        const item = {
+          id: String(data.inboxID || ""),
+          text: String(data.item?.payload?.text ?? ""),
+          delivery: String(data.item?.delivery || "queue"),
+        };
+        if (item.id && !this.queue.some((entry) => entry.id === item.id)) {
+          this.queue.push(item);
+        }
+        this.post("queueAdd", { item });
         break;
-      case "session.inbox.delivered":
-        this.post("queueRemove", { id: String(data.inboxID || "") });
+      }
+      case "session.inbox.delivered": {
+        const id = String(data.inboxID || "");
+        const queued = this.queue.find((entry) => entry.id === id);
+        const text = queued ? String(queued.text || "") : "";
+        this.queue = this.queue.filter((entry) => entry.id !== id);
+        this.post("queueDelivered", { id, text });
+        this.post("queueRemove", { id });
         break;
+      }
       case "permission.asked":
         this.refreshPermissions().catch(() => {});
         break;
@@ -1887,6 +2030,7 @@ class ChatProvider {
     if (choice !== stopChat && choice !== stopBoth) return;
     this.lifecycleEpoch += 1;
     this.reconcileText = null;
+    this.synced = null;
     this.output.appendLine("[server] stop requested");
     this.events?.stop();
     this.events = null;
@@ -1896,6 +2040,7 @@ class ChatProvider {
     }
     this.server.stop();
     this.ready = null;
+    this.readyView = null;
     this.serverStopped = true;
     this.running = false;
     this.webUrl = "";
