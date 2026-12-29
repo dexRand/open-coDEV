@@ -2146,10 +2146,34 @@ os.execv(sys.executable, [sys.executable, real, *sys.argv[1:]])
     assert.strictEqual(updateItem.visible, true, "the status bar stays");
 
     // The Shop icon gets the number as soon as the Shop exists.
+    const sent = [];
+    const post = provider.post;
+    provider.post = (message) => sent.push(message);
     provider.view = {};
     provider.showUpdate();
     assert.strictEqual(provider.view.badge.value, 2);
     provider.view = undefined;
+    provider.post = post;
+
+    // Inside the Shop: number on the button and list of the changes, then nothing.
+    const page = renderTab(
+      { languages: { languages: [] }, mcp: { servers: [] }, skills: { skills: [] } },
+      work,
+      "languages"
+    );
+    const texts = () => page.nodes.content.all().map((node) => node.textContent);
+    assert.strictEqual(page.nodes["update-self"].textContent, "Update open-coDEV");
+    page.listeners.message({ data: sent.find((message) => message.type === "update") });
+    assert.strictEqual(page.nodes["update-self"].textContent, "Update open-coDEV (2)");
+    for (const text of ["Update available", "2 new commits", "new thing", "other thing"]) {
+      assert.ok(texts().includes(text), text);
+    }
+    const drawn = page.nodes.content.children;
+    page.listeners.message({ data: { ...sent.find((message) => message.type === "update") } });
+    assert.strictEqual(page.nodes.content.children, drawn, "the same update draws nothing again");
+    page.listeners.message({ data: { type: "update", update: null } });
+    assert.ok(!texts().includes("Update available"));
+    assert.strictEqual(page.nodes["update-self"].textContent, "Update open-coDEV");
 
     // Offline: silent, and what was found stays.
     fs.renameSync(remote, remote + ".away");

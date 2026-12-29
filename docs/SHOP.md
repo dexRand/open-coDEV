@@ -38,8 +38,8 @@ The header also has **Update open-coDEV**, which updates open-coDEV itself.
 You do not have to remember it. When the editor opens or its window gets the focus, and a day
 has passed since the last check, open-coDEV runs `git fetch` once. There is no timer: nothing
 runs while you do not use the editor. If there is a new version you get one notification, an
-item in the status bar, and a number on the Shop icon (once the Shop has been opened); point at
-the item to read the changes, click it to update. Offline it stays silent. The setting
+item in the status bar, and a number on the Shop icon (once the Shop has been opened). The Shop
+lists the changes under its header; so does the item when you point at it, and a click updates. Offline it stays silent. The setting
 `openCodev.checkForUpdates` turns it off.
 
 When you click:

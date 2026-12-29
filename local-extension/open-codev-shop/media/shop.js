@@ -8,6 +8,7 @@ const state = {
   loading: true,
   busy: null,
   updatingSelf: false,
+  update: null,
   notice: null,
   repo: null,
 };
@@ -396,9 +397,26 @@ function importBar(tab) {
   return box;
 }
 
+function updateBox() {
+  if (!state.update) {
+    return null;
+  }
+  const box = element('section', 'update-box');
+  box.appendChild(element('strong', '', 'Update available'));
+  box.appendChild(element('p', 'subtitle', state.update.summary));
+  const list = element('ul', '');
+  for (const title of state.update.titles) {
+    list.appendChild(element('li', '', title));
+  }
+  box.appendChild(list);
+  return box;
+}
+
 function render() {
   if (updateSelf) {
     updateSelf.disabled = state.updatingSelf;
+    const count = state.update && state.update.count;
+    updateSelf.textContent = count ? `Update open-coDEV (${count})` : 'Update open-coDEV';
   }
   for (const tab of ['languages', 'mcp', 'skills']) {
     const count = document.querySelector(`[data-count="${tab}"]`);
@@ -412,6 +430,10 @@ function render() {
   }
 
   content.replaceChildren();
+  const update = updateBox();
+  if (update) {
+    content.appendChild(update);
+  }
   const notice = noticeBox();
   if (notice) {
     content.appendChild(notice);
@@ -570,6 +592,12 @@ window.addEventListener('message', (event) => {
     }
     state.notice = { kind: message.kind || 'info', message: message.message };
     render();
+  } else if (message.type === 'update') {
+    // It arrives at every focus: drawing the same page again would lose a click.
+    if (JSON.stringify(message.update) !== JSON.stringify(state.update)) {
+      state.update = message.update;
+      render();
+    }
   } else if (message.type === 'selfUpdateBusy') {
     state.updatingSelf = Boolean(message.busy);
     render();

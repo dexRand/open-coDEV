@@ -651,6 +651,7 @@ class ShopProvider {
     view.webview.onDidReceiveMessage(async (message) => {
       try {
         if (message.type === 'ready' || message.type === 'refresh') {
+          this.showUpdate();
           await this.postData();
         } else if (message.type === 'installLanguage') {
           await this.installLanguage(message.id);
@@ -2362,6 +2363,10 @@ class ShopProvider {
     if (this.view) {
       this.view.badge = show ? { value: found.count || 1, tooltip: detail[0] } : undefined;
     }
+    this.post({
+      type: 'update',
+      update: show ? { count: found.count, summary: detail[1], titles: found.titles } : null,
+    });
     return show;
   }
 
