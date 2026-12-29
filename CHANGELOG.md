@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-29
+
 ### Fixed
 
 - Chat: the full OpenCode page (`opencodeChat.ui: "web"`) works also on OpenCode 2.6.3 and

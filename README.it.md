@@ -125,7 +125,7 @@ completa è in **[Install](docs/INSTALL.md)**.
 
 Fase 1 (linguaggi, skill, shell/segreti, debugger Python), fase 2 (MCP, toggle
 runtime, gestione dipendenze), smoke test MCP, open-coDEV Shop (cataloghi,
-azioni Languages/MCP/Skills), self-update e release `v0.5.0` sono implementati.
+azioni Languages/MCP/Skills), self-update e release `v0.5.1` sono implementati.
 Vedi [Roadmap](docs/ROADMAP.md).
 
 ## Licenza
