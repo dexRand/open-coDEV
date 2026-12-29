@@ -655,6 +655,7 @@ PY
   uninstall_remove_file "$OPENCODE_DIR/open-codev.repo"
   uninstall_remove_file "$OPENCODE_DIR/install.commit"
   uninstall_remove_file "$OPENCODE_DIR/install.editor"
+  uninstall_remove_file "$OPENCODE_DIR/update-check.json"
   local name
   for name in mcp-toggle.sh ocdeps open-codev-deps.py install_deps.py \
     ocsecrets open-codev-secrets.py ocdoctor open-codev-doctor.py \

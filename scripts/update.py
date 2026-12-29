@@ -116,6 +116,7 @@ def main() -> int:
         # Pulled but not installed: the last install.sh failed or never ran.
         installed = read_state("install.commit")
         pending = bool(installed) and installed != git(repo, "rev-parse", "HEAD").stdout.strip()
+        print("latest: " + git(repo, "rev-parse", "@{u}" if behind else "HEAD").stdout.strip())
         if behind or pending:
             print("update available")
             if pending:

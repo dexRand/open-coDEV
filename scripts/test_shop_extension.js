@@ -63,11 +63,14 @@ const ui = {
 };
 
 let provider;
+let updateItem;
+let onWindowState;
+const settings = {};
 const installed = new Set();
 const commands = {};
 const vscode = {
   workspace: {
-    getConfiguration: () => ({ get: () => undefined }),
+    getConfiguration: () => ({ get: (name) => settings[name] }),
     workspaceFolders: [{ uri: { fsPath: home } }],
     onDidChangeConfiguration: () => ({ dispose() {} }),
   },
@@ -85,7 +88,25 @@ const vscode = {
     },
     showInformationMessage: async (message, ...buttons) => {
       ui.information.push({ message: String(message), buttons });
-      return undefined;
+      return ui.informationAnswer ? ui.informationAnswer(buttons) : undefined;
+    },
+    state: { focused: false },
+    onDidChangeWindowState: (handler) => {
+      onWindowState = handler;
+      return { dispose() {} };
+    },
+    createStatusBarItem: () => {
+      updateItem = {
+        visible: false,
+        show() {
+          this.visible = true;
+        },
+        hide() {
+          this.visible = false;
+        },
+        dispose() {},
+      };
+      return updateItem;
     },
     showWarningMessage: async (message, options, ...buttons) => {
       ui.dialogs.push({ message, detail: (options && options.detail) || "", buttons });
@@ -112,6 +133,7 @@ const vscode = {
     },
   },
   ProgressLocation: { Notification: 15 },
+  StatusBarAlignment: { Left: 1, Right: 2 },
   commands: {
     registerCommand: (name, handler) => {
       commands[name] = handler;
@@ -1239,6 +1261,7 @@ async function testSelfUpdate() {
   provider.post = (message) => posted.push(message);
   let webviewHandler;
   const view = {
+    onDidDispose: () => ({ dispose() {} }),
     webview: {
       options: {},
       html: "",
@@ -1851,6 +1874,7 @@ async function testSelfUpdateReal() {
   provider.post = (message) => posted.push(message);
   let webviewHandler;
   const view = {
+    onDidDispose: () => ({ dispose() {} }),
     webview: {
       options: {},
       html: "",
@@ -2018,6 +2042,206 @@ git rev-parse HEAD > ${JSON.stringify(commitFile)}
     ui.outputShown = saved.outputShown;
     restoreFile(repoFile, saved.repo);
     restoreFile(commitFile, saved.commit);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+
+// Real update.py and local git repositories; a wrapper counts the checks.
+async function testUpdateNotice() {
+  const config = path.join(home, ".config", "opencode");
+  const repoFile = path.join(config, "open-codev.repo");
+  const commitFile = path.join(config, "install.commit");
+  const stateFile = path.join(config, "update-check.json");
+  const savedRepo = fs.readFileSync(repoFile, "utf8");
+  const saved = { view: provider.view, information: ui.information, answer: ui.answer };
+  const base = path.join(home, "notice");
+  const callsFile = path.join(base, "calls");
+  const git = (cwd, ...args) =>
+    execFileSync("git", ["-C", cwd, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  const checks = () =>
+    fs.existsSync(callsFile) ? fs.readFileSync(callsFile, "utf8").trim().split("\n").length : 0;
+  const state = () => JSON.parse(fs.readFileSync(stateFile, "utf8"));
+  const dayLater = () =>
+    fs.writeFileSync(
+      stateFile,
+      JSON.stringify({ ...state(), checkedAt: Date.now() - 25 * 60 * 60 * 1000 })
+    );
+  const focus = async () => {
+    onWindowState({ focused: true });
+    while (provider.checkingSelf) await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  try {
+    const [remote, work, up] = ["remote.git", "work", "up"].map((name) => path.join(base, name));
+    fs.mkdirSync(base, { recursive: true });
+    execFileSync("git", ["init", "--bare", "-b", "main", remote], { stdio: "ignore" });
+    execFileSync("git", ["clone", remote, up], { stdio: "ignore" });
+    git(up, "config", "user.email", "test@example.com");
+    git(up, "config", "user.name", "Test");
+    fs.mkdirSync(path.join(up, "languages"));
+    fs.mkdirSync(path.join(up, "scripts"));
+    fs.writeFileSync(path.join(up, "languages", "keep.txt"), "keep\n");
+    fs.writeFileSync(path.join(up, "scripts", "apply_lang.py"), "");
+    fs.copyFileSync(path.join(root, "scripts", "update.py"), path.join(up, "scripts", "real.py"));
+    fs.writeFileSync(
+      path.join(up, "scripts", "update.py"),
+      `import os, sys
+open(${JSON.stringify(callsFile)}, "a").write(os.environ.get("GIT_TERMINAL_PROMPT", "") + "\\n")
+real = os.path.join(os.path.dirname(__file__), "real.py")
+os.execv(sys.executable, [sys.executable, real, *sys.argv[1:]])
+`
+    );
+    fs.writeFileSync(
+      path.join(up, "install.sh"),
+      `git rev-parse HEAD > ${JSON.stringify(commitFile)}\n`
+    );
+    const publish = (title) => {
+      fs.appendFileSync(path.join(up, "languages", "keep.txt"), title + "\n");
+      git(up, "add", ".");
+      git(up, "commit", "-m", title);
+      git(up, "push", "origin", "HEAD:main");
+    };
+    publish("first");
+    execFileSync("git", ["clone", remote, work], { stdio: "ignore" });
+    fs.writeFileSync(repoFile, work + "\n");
+    fs.writeFileSync(commitFile, git(work, "rev-parse", "HEAD") + "\n");
+    fs.rmSync(stateFile, { force: true });
+    provider.view = undefined; // Shop never opened
+    ui.information = [];
+
+    // Without focus, or turned off: nothing runs.
+    onWindowState({ focused: false });
+    settings.checkForUpdates = false;
+    await focus();
+    assert.strictEqual(checks(), 0, "no check without focus or when turned off");
+    delete settings.checkForUpdates;
+
+    // First use: one check, without password prompts; up to date is silent.
+    await focus();
+    await focus();
+    assert.strictEqual(fs.readFileSync(callsFile, "utf8"), "0\n", "one check a day, no prompt");
+    assert.strictEqual(updateItem.visible, false);
+    assert.strictEqual(ui.information.length, 0, "silent when up to date");
+
+    // A new version: nothing until a day has passed, then one notification.
+    publish("new thing");
+    publish("other thing");
+    await focus();
+    assert.strictEqual(checks(), 1, "not before a day");
+    dayLater();
+    const before = git(work, "rev-parse", "HEAD");
+    await focus();
+    assert.strictEqual(checks(), 2);
+    assert.strictEqual(git(work, "rev-parse", "HEAD"), before, "nothing is pulled");
+    assert.strictEqual(updateItem.visible, true);
+    assert.match(updateItem.tooltip, /2 new commits\nother thing\nnew thing/);
+    assert.strictEqual(ui.information.length, 1);
+    assert.deepStrictEqual(ui.information[0].buttons, ["See changes"]);
+    dayLater();
+    await focus();
+    assert.strictEqual(checks(), 3);
+    assert.strictEqual(ui.information.length, 1, "one notification for each version");
+    assert.strictEqual(updateItem.visible, true, "the status bar stays");
+
+    // The Shop icon gets the number as soon as the Shop exists.
+    provider.view = {};
+    provider.showUpdate();
+    assert.strictEqual(provider.view.badge.value, 2);
+    provider.view = undefined;
+
+    // Offline: silent, and what was found stays.
+    fs.renameSync(remote, remote + ".away");
+    dayLater();
+    await focus();
+    assert.strictEqual(checks(), 4);
+    assert.strictEqual(ui.information.length, 1);
+    assert.strictEqual(updateItem.visible, true);
+    fs.renameSync(remote + ".away", remote);
+
+    // From the notification: the changes, a confirmation, the install, no more notice.
+    publish("third thing");
+    dayLater();
+    ui.dialogs.length = 0;
+    ui.answer = () => "Update";
+    ui.informationAnswer = (buttons) => buttons[0];
+    await focus();
+    for (let i = 0; i < 1000 && (provider.updatingSelf || !ui.dialogs.length); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    ui.informationAnswer = undefined;
+    assert.match(ui.dialogs[0].detail, /3 new commits\nthird thing/);
+    assert.strictEqual(git(work, "rev-parse", "HEAD"), git(up, "rev-parse", "HEAD"));
+    assert.strictEqual(updateItem.visible, false, "gone after the update");
+
+    // Shop closed, up to date, from the command: the editor says it.
+    ui.information = [];
+    await commands["openCodev.update"]();
+    while (provider.updatingSelf) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepStrictEqual(ui.information.map((item) => item.message), ["open-coDEV is up to date."]);
+
+    // Updated from a terminal, to a version newer than the one found: no stale notice.
+    publish("fourth thing");
+    dayLater();
+    await focus();
+    assert.strictEqual(updateItem.visible, true);
+    publish("fifth thing");
+    execFileSync("python3", [path.join(work, "scripts", "update.py")], {
+      cwd: work,
+      env: { ...process.env, HOME: home },
+      stdio: "ignore",
+    });
+    await focus();
+    assert.strictEqual(updateItem.visible, false, "gone after an update in a terminal");
+
+    // Pulled but not installed: shown, without a notification.
+    ui.information = [];
+    publish("sixth thing");
+    git(work, "pull");
+    dayLater();
+    await focus();
+    assert.strictEqual(updateItem.visible, true);
+    assert.strictEqual(ui.information.length, 0);
+    fs.writeFileSync(commitFile, git(work, "rev-parse", "HEAD") + "\n");
+
+    // A closed Shop view is forgotten: setting its badge would fail.
+    let closed;
+    const closing = {
+      onDidDispose: (handler) => {
+        closed = handler;
+      },
+      webview: {
+        cspSource: "vscode-webview://test",
+        asWebviewUri: () => "vscode-webview://test/x",
+        onDidReceiveMessage: () => ({ dispose() {} }),
+      },
+    };
+    provider.resolveWebviewView(closing);
+    closed();
+    assert.strictEqual(provider.view, undefined);
+
+    // Commits of your own, not installed, are not news.
+    git(work, "config", "user.email", "test@example.com");
+    git(work, "config", "user.name", "Test");
+    git(work, "commit", "--allow-empty", "-m", "mine");
+    dayLater();
+    await focus();
+    assert.strictEqual(updateItem.visible, false, "your own commits are not an update");
+
+    // A damaged file does not break the Shop.
+    for (const text of ["{", "[]", '{"found":{"latest":"x"}}', "null"]) {
+      fs.writeFileSync(stateFile, text);
+      assert.strictEqual(provider.showUpdate(), false, text);
+    }
+  } finally {
+    Object.assign(ui, { information: saved.information, answer: saved.answer });
+    provider.view = saved.view;
+    ui.informationAnswer = undefined;
+    delete settings.checkForUpdates;
+    fs.writeFileSync(repoFile, savedRepo);
+    fs.rmSync(commitFile, { force: true });
+    fs.rmSync(stateFile, { force: true });
     fs.rmSync(base, { recursive: true, force: true });
   }
 }
@@ -2422,6 +2646,7 @@ async function main() {
   await testSkillUpdate();
   await testSelfUpdate();
   await testSelfUpdateReal();
+  await testUpdateNotice();
   testShopPackage();
   await testOpenPath();
 

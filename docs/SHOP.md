@@ -33,8 +33,16 @@ Three tabs generated from the repository manifests:
 
 Search filters the current tab. The refresh button reloads the catalog.
 
-The header also has **Update open-coDEV**, which updates open-coDEV itself. It only
-checks when you click it: opening the Shop runs no git or network command.
+The header also has **Update open-coDEV**, which updates open-coDEV itself.
+
+You do not have to remember it. When the editor opens or its window gets the focus, and a day
+has passed since the last check, open-coDEV runs `git fetch` once. There is no timer: nothing
+runs while you do not use the editor. If there is a new version you get one notification, an
+item in the status bar, and a number on the Shop icon (once the Shop has been opened); point at
+the item to read the changes, click it to update. Offline it stays silent. The setting
+`openCodev.checkForUpdates` turns it off.
+
+When you click:
 
 - Up to date: a notice says so and nothing is installed.
 - Update available: a confirmation dialog shows the number of new commits and their

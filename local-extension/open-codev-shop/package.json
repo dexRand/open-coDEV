@@ -11,6 +11,7 @@
     "Other"
   ],
   "activationEvents": [
+    "onStartupFinished",
     "onView:openCodev.shop",
     "onCommand:openCodev.openShop",
     "onCommand:openCodev.openPath"
@@ -21,6 +22,10 @@
       {
         "command": "openCodev.openShop",
         "title": "open-coDEV: Open Shop"
+      },
+      {
+        "command": "openCodev.update",
+        "title": "open-coDEV: Update"
       },
       {
         "command": "openCodev.refresh",
@@ -62,6 +67,11 @@
     "configuration": {
       "title": "open-coDEV Shop",
       "properties": {
+        "openCodev.checkForUpdates": {
+          "type": "boolean",
+          "default": true,
+          "description": "Say when a new version of open-coDEV is available. Looks at most once a day, only while you use the editor. Nothing is installed before you confirm."
+        },
         "openCodev.repoPath": {
           "type": "string",
           "default": "",
