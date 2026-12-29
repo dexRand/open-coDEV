@@ -24,6 +24,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -51,6 +52,7 @@ ARCHES = {
 }
 POWERSHELL_FALLBACK = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 CMD_FALLBACK = "/mnt/c/Windows/System32/cmd.exe"
+WSL_INIT = "/init"
 FOLDERS_QUERY = (
     "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
     "[Environment]::GetFolderPath('LocalApplicationData'); "
@@ -98,16 +100,21 @@ def windows_cwd() -> str | None:
 
 
 def run_windows(args: list[str], timeout: int = 120) -> str:
+    # Without the WSLInterop entry (a container with systemd can remove it) Linux
+    # does not know how to start an .exe. That entry only calls /init: do the same.
+    name = Path(args[0]).name
+    if not interop_enabled() and os.access(WSL_INIT, os.X_OK):
+        args = [WSL_INIT, *args]
     try:
         proc = subprocess.run(
             args, capture_output=True, cwd=windows_cwd(), check=False, timeout=timeout
         )
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise SetupError(f"{Path(args[0]).name} failed: {error}") from error
+        raise SetupError(f"{name} failed: {error}") from error
     out = proc.stdout.decode("utf-8", "replace").replace("\r", "")
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", "replace").replace("\r", "").strip()
-        raise SetupError(f"{Path(args[0]).name} failed: {err or out.strip()}")
+        raise SetupError(f"{name} failed: {err or out.strip()}")
     return out
 
 
@@ -394,11 +401,21 @@ def keep_alive(pid: int) -> None:
         time.sleep(30)
 
 
+def tell_on_windows(message: str) -> None:
+    """The shortcut runs in a minimized window that closes: show the error on the desktop."""
+    script = (
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        f"[void][Windows.Forms.MessageBox]::Show({ps_text(message)}, 'open-coDEV')"
+    )
+    powershell = windows_tool("powershell.exe", POWERSHELL_FALLBACK)
+    if powershell:
+        run_windows([powershell, "-NoProfile", "-NonInteractive", "-Command", script], 600)
+
+
 def open_folder(folder: Path, print_only: bool, keep: bool = False) -> int:
     found = locate()
     if not found:
-        print("error: VSCodium for Windows not found; run ./install.sh again", file=sys.stderr)
-        return 1
+        raise SetupError("VSCodium for Windows not found; run ./install.sh again")
     exe = Path(found["exe"])
     started = None
     try:
@@ -417,25 +434,24 @@ def open_folder(folder: Path, print_only: bool, keep: bool = False) -> int:
     # WSL is closed when the launcher's short WSL session ends during startup.
     powershell = windows_tool("powershell.exe", POWERSHELL_FALLBACK)
     if not powershell:
-        print("error: powershell.exe not reachable: is WSL interop enabled?", file=sys.stderr)
-        return 1
-    try:
-        script = "Start-Process -FilePath {} -ArgumentList {}".format(
-            ps_quote(to_windows(exe)), ",".join(ps_quote(item) for item in command[1:])
-        )
-        run_windows([powershell, "-NoProfile", "-NonInteractive", "-Command", script], 60)
-    except SetupError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 1
+        raise SetupError("powershell.exe not reachable: is WSL interop enabled?")
+    script = "Start-Process -FilePath {} -ArgumentList {}".format(
+        ps_quote(to_windows(exe)), ",".join(ps_quote(item) for item in command[1:])
+    )
+    run_windows([powershell, "-NoProfile", "-NonInteractive", "-Command", script], 60)
     if keep and started:
         keep_alive(started)
     return 0
 
 
+def ps_text(value: str) -> str:
+    """A PowerShell single-quoted string. Curly quotes close it too: double them."""
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", value) + "'"
+
+
 def ps_quote(value: str) -> str:
-    """A PowerShell single-quoted string; the argument list keeps spaces."""
-    inner = value.replace("'", "''")
-    return f"'\"{inner}\"'" if " " in value else f"'{inner}'"
+    """The same for an argument list, which needs quotes around spaces."""
+    return ps_text(f'"{value}"' if " " in value else value)
 
 
 def main() -> int:
@@ -485,6 +501,11 @@ def main() -> int:
         return open_folder(folder.resolve(), args.print, args.keep)
     except SetupError as error:
         print(f"error: {error}", file=sys.stderr)
+        if args.command == "open" and args.keep:
+            try:
+                tell_on_windows(f"VSCodium could not be opened.\n\n{error}")
+            except SetupError:
+                pass
         return 1
 
 

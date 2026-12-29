@@ -56,6 +56,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- WSL: the `open-coDEV` shortcut and `ocode` open VSCodium also when WSL has lost the entry
+  that starts Windows programs (a container with systemd can remove it). If the shortcut
+  cannot open it, a Windows message says why.
 - Shop: removing a language pack keeps the extensions another installed pack needs
   (CodeLLDB is used by C and Rust).
 - Removing a pack no longer leaves an empty `code-runner.executorMap` in the settings.
