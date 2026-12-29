@@ -164,7 +164,7 @@
         "opencodeChat.webOnNewServers": {
           "type": "boolean",
           "default": false,
-          "description": "With ui = web: keep the full web UI in the webview on OpenCode 2.6+ too, instead of falling back to the native chat. It can freeze the editor; the \u29c9 button opens the web UI in the system browser instead."
+          "description": "With ui = web: keep the full web UI in the webview also on OpenCode 2.6.0-2.6.2, instead of falling back to the native chat. There it can freeze the editor. Other versions do not need this setting."
         },
         "opencodeChat.startInSession": {
           "type": "boolean",

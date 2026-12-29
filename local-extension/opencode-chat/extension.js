@@ -829,19 +829,23 @@ class ChatProvider {
     return config().get("ui") === "native" ? "native" : "web";
   }
 
-  /* True when the running server is at least major.minor. */
-  serverAtLeast(major, minor) {
+  /* True when the running server is at least major.minor.patch. */
+  serverAtLeast(major, minor, patch = 0) {
     const version = String(this.server.version || "").replace(/^v/, "");
-    const [got, gotMinor] = version.split(".").map((part) => Number.parseInt(part, 10));
-    if (!Number.isFinite(got)) return false;
-    return got > major || (got === major && (gotMinor || 0) >= minor);
+    const [a, b, c] = version.split(".").map((part) => Number.parseInt(part, 10) || 0);
+    return (a - major || (b || 0) - minor || (c || 0) - patch) >= 0;
   }
 
-  /* OpenCode 2.6's full web UI can segfault the webview's DedicatedWorker and
-     freeze the window. Settings written by older installs still say "web", so
-     guard here: switch to the native view for this session and explain how to
-     keep the web UI (pin opencodeChat.server.command to OpenCode 2.5.1, or
-     set opencodeChat.webOnNewServers to try it anyway). */
+  /* Since 2.6.1 the web UI warms up by calling every function of its WebAssembly
+     program with wrong values and catching the errors. In a webview that can kill
+     the process (DedicatedWorker segfault). Since 2.6.3 ?warm=0 turns it off, see
+     withAuth. For the versions in between: use the native view. */
+  webCanCrash() {
+    return this.serverAtLeast(2, 6) && !this.serverAtLeast(2, 6, 3);
+  }
+
+  /* Switch to the native view for this session and explain how to keep the web UI
+     (another OpenCode version, or opencodeChat.webOnNewServers to try anyway). */
   async fallbackToNative() {
     this.forcedNative = true;
     this.output.appendLine(
@@ -850,7 +854,7 @@ class ChatProvider {
     this.resetView();
     const pick = await vscode.window.showWarningMessage(
       `OpenCode ${this.server.version}: the full web UI can freeze the editor, so the chat uses the native view. ` +
-        "To keep the web UI, set opencodeChat.server.command to an OpenCode 2.5.1 binary, " +
+        "To keep the web UI, update OpenCode to 2.6.3 or later and reload the window, " +
         "or try it anyway with opencodeChat.webOnNewServers. The \u29c9 button opens it in your browser.",
       "Open setting",
       "Try web UI anyway"
@@ -1190,6 +1194,9 @@ class ChatProvider {
   }
 
   withAuth(url) {
+    if (this.serverAtLeast(2, 6, 3)) {
+      url += (url.includes("?") ? "&" : "?") + "warm=0"; // see webCanCrash
+    }
     const token = this.authToken();
     if (!token) return url;
     return url + (url.includes("?") ? "&" : "?") + "auth_token=" + enc(token);
@@ -1216,6 +1223,17 @@ class ChatProvider {
     );
   }
 
+  /* The page that was open, on the server of now: after a restart the port, the
+     password and even the OpenCode version can be different. */
+  currentWebUrl() {
+    if (!this.webUrl) return this.buildBaseUrl();
+    const url = new URL(this.webUrl);
+    const id =
+      url.searchParams.get("session") ||
+      decodeURIComponent(url.pathname.match(/\/session\/([^/]+)$/)?.[1] || "");
+    return id ? this.buildSessionUrl(id) : this.buildBaseUrl();
+  }
+
   async ensureWeb(force) {
     if (this.mode() !== "web") return;
     const epoch = this.lifecycleEpoch;
@@ -1225,7 +1243,7 @@ class ChatProvider {
       this.postStatus("starting", "starting server…");
       await this.server.ensure();
       if (!current()) return;
-      if (this.serverAtLeast(2, 6) && !config().get("webOnNewServers")) {
+      if (this.webCanCrash() && !config().get("webOnNewServers")) {
         await this.fallbackToNative();
         return;
       }
@@ -1233,10 +1251,8 @@ class ChatProvider {
         this.output.appendLine(`[mcp] ${error.message}`)
       );
       let target;
-      if (!force && this.webUrl) {
-        target = this.webUrl;
-      } else if (this.webUrl) {
-        target = this.withAuth(this.webUrl.split("?")[0]);
+      if (this.webUrl) {
+        target = this.currentWebUrl();
       } else if (config().get("startInSession") !== false) {
         target = this.buildSessionUrl(await this.sessionForWeb());
       } else {
@@ -1653,10 +1669,10 @@ class ChatProvider {
 
   async openInTab() {
     await this.server.ensure();
-    const url = this.webUrl || this.buildBaseUrl();
-    // OpenCode 2.6+ web UI can crash a webview, and Simple Browser is one:
-    // use the system browser (remote windows forward the localhost port).
-    if (this.serverAtLeast(2, 6)) {
+    const url = this.currentWebUrl();
+    // Simple Browser is a webview too: use the system browser (remote windows
+    // forward the localhost port).
+    if (this.webCanCrash()) {
       await vscode.env.openExternal(vscode.Uri.parse(url));
       return;
     }

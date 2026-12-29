@@ -664,6 +664,24 @@ async function main() {
   provider.server.version = "3.0.1";
   assert.ok(provider.buildSessionUrl("ses_1").includes("/?session=ses_1"), "3.x route");
 
+  // Versions, also with two digits; the warm-up of the page is off from 2.6.3.
+  for (const [version, crash, warm] of [
+    ["", false, false],
+    ["v2.5.10", false, false],
+    ["2.6.0", true, false],
+    ["2.6.2", true, false],
+    ["2.6.3", false, true],
+    ["2.7.0", false, true],
+    ["2.10.1", false, true],
+    ["3.0.0", false, true],
+  ]) {
+    provider.server.version = version;
+    assert.strictEqual(provider.webCanCrash(), crash, `webCanCrash ${version}`);
+    const address = provider.buildSessionUrl("ses_1");
+    assert.strictEqual(address.includes("warm=0"), warm, `warm ${version}`);
+    assert.ok(address.split("?").length <= 2, address);
+  }
+
   // 6. Web UI on OpenCode 2.6 falls back to the native view (old installs
   //    still have "web" in their settings); 2.5.1 keeps the web UI.
   provider.server.version = "";
@@ -698,6 +716,46 @@ async function main() {
   await provider.openInTab();
   assert.deepStrictEqual(opened.map((item) => item[0]), ["external"], "2.6 opens the system browser");
   assert.ok(String(opened[0][1]).startsWith(url), "external URL points at the chat server");
+
+  // From 2.6.3 the full page stays, without the warm-up, also after a reload.
+  provider.server.url = "";
+  provider.forcedNative = false;
+  infoVersion = "2.7.0";
+  messages.length = 0;
+  posted.length = 0;
+  settings.startInSession = false;
+  await provider.ensureWeb(true);
+  assert.strictEqual(provider.mode(), "web", "2.7 keeps the web UI");
+  assert.ok(!messages.some(([kind]) => kind === "warn"), "no warning on 2.7");
+  assert.match(posted.find((item) => item.type === "webUrl").url, /[?&]warm=0/);
+  provider.webUrl = provider.buildSessionUrl("ses_open");
+  posted.length = 0;
+  await provider.ensureWeb(true);
+  const reloaded = new URL(posted.find((item) => item.type === "webUrl").url);
+  assert.strictEqual(reloaded.searchParams.get("session"), "ses_open", "reload keeps the session");
+  for (const name of ["warm", "auth_token"]) {
+    assert.ok(reloaded.searchParams.getAll(name).length <= 1, `one ${name}`);
+  }
+  opened.length = 0;
+  await provider.openInTab();
+  assert.strictEqual(opened[0][0], "simpleBrowser.show", "2.7 opens Simple Browser");
+  // After a restart: the port and the version of now, the session of before.
+  for (const [old, id] of [
+    ["http://127.0.0.1:1/?session=ses_a%26b&warm=0&auth_token=old", "ses_a&b"],
+    ["http://127.0.0.1:1/server/aHR0cA/session/ses_c?auth_token=old", "ses_c"],
+    ["http://127.0.0.1:1/?warm=0&auth_token=old", null],
+  ]) {
+    provider.webUrl = old;
+    const now = new URL(provider.currentWebUrl());
+    assert.strictEqual(now.origin, new URL(url).origin, old);
+    assert.strictEqual(now.searchParams.get("session"), id, old);
+    assert.ok(!now.href.includes("old"), "old token gone");
+  }
+  provider.server.version = "2.5.1";
+  provider.webUrl = "http://127.0.0.1:1/?session=ses_d&warm=0";
+  assert.match(new URL(provider.currentWebUrl()).pathname, /\/session\/ses_d$/, "2.5 route");
+  provider.webUrl = "";
+  delete settings.startInSession;
 
   // 6c. opencodeChat.webOnNewServers keeps the web UI on 2.6+; the warning's
   //     "Try web UI anyway" button sets it.

@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Chat: the full OpenCode page (`opencodeChat.ui: "web"`) works also on OpenCode 2.6.3 and
+  later, 2.7 included. No need to stay on 2.5.1. The reload button keeps the session the
+  chat was opened with, also after the server restarts.
+
 ## [0.5.0] - 2026-12-29
 
 Updates from inside the editor, with a **stable** and a **latest** channel; four new
