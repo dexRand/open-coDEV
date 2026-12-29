@@ -137,6 +137,7 @@ def main() -> int:
     else:
         install_args = read_saved_args(os.path.expanduser("~/.config/opencode/install.args"))
     env = dict(os.environ)
+    env["OPEN_CODEV_UPDATE"] = "1"
     if args.non_interactive and "--non-interactive" not in install_args:
         install_args.append("--non-interactive")
         env["OPEN_CODEV_NONINTERACTIVE_ONCE"] = "1"

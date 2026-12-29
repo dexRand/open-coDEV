@@ -1125,10 +1125,16 @@ if ((DO_EXTENSIONS)); then
   else
     command -v "$EDITOR_CLI" &>/dev/null || \
       die "command '$EDITOR_CLI' not found. $(editor_hint)"
-    for ext in "${SELECTED_EXTENSIONS[@]}"; do
-      "$EDITOR_CLI" --install-extension "$ext" --force >/dev/null 2>&1 || \
-        warn "installation of $ext failed"
-    done
+    # All together: starting the editor is the slow part. One by one only to name
+    # the one that fails.
+    EXT_ARGS=()
+    for ext in "${SELECTED_EXTENSIONS[@]}"; do EXT_ARGS+=(--install-extension "$ext"); done
+    if ! "$EDITOR_CLI" "${EXT_ARGS[@]}" --force >/dev/null 2>&1; then
+      for ext in "${SELECTED_EXTENSIONS[@]}"; do
+        "$EDITOR_CLI" --install-extension "$ext" --force >/dev/null 2>&1 || \
+          warn "installation of $ext failed"
+      done
+    fi
   fi
 
   # Local extensions: copy + register in extensions.json.
@@ -1228,8 +1234,9 @@ PY
   if ((DRY_RUN)); then
     info "    ~ would remove previous AI chat extensions"
   else
+    INSTALLED_EXTENSIONS="$("$EDITOR_CLI" --list-extensions 2>/dev/null || true)"
     for ext in omercnet.vscode-acp koarthur.opencode-harness Mrakulis.opencode2-vscode-gui haoyangzeng.opencui; do
-      if grep -qix "$ext" < <("$EDITOR_CLI" --list-extensions 2>/dev/null); then
+      if grep -qix "$ext" <<< "$INSTALLED_EXTENSIONS"; then
         "$EDITOR_CLI" --uninstall-extension "$ext" >/dev/null 2>&1 || true
         info "    removed: $ext"
       fi
@@ -1511,6 +1518,7 @@ if ((DO_SKILLS)); then
       --ids "$(join_by , "${SKILLS[@]}")"
       --dest "$OPENCODE_DIR/skills"
       --lock "$OPENCODE_DIR/skills.lock.json"
+      --skip-current
     )
     ((DRY_RUN)) && SKILL_ARGS+=(--dry-run)
     if ! python3 "$SCRIPT_DIR/scripts/install_skills.py" install "${SKILL_ARGS[@]}"; then
@@ -1539,7 +1547,9 @@ if ((WITH_WSL_LAUNCHER)); then
       --mode "${WSL_EDITOR_MODE:-linux}"
     if ((IN_WSL)); then
       offer_wsl_interop_fix || true
-      python3 "$SCRIPT_DIR/scripts/wsl_launcher.py" install-windows \
+      LAUNCHER_ARGS=()
+      [[ "${OPEN_CODEV_UPDATE:-}" == 1 ]] && LAUNCHER_ARGS+=(--if-changed)
+      python3 "$SCRIPT_DIR/scripts/wsl_launcher.py" install-windows "${LAUNCHER_ARGS[@]}" \
         --distro "$WSL_DISTRO" \
         --editor "$(basename "$EDITOR_CLI")" \
         --mode "${WSL_EDITOR_MODE:-linux}" || \

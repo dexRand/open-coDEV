@@ -39,6 +39,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Updates are much faster: skills already at the pinned version and intact are not
+  downloaded again, the editor starts once for all the extensions, and Windows shortcuts
+  are written again only if something changed. **Install** and **Repair** in the Shop still
+  install again, `./install.sh --with-wsl-launcher` still writes the shortcuts.
 - `mechanus` bundle updated to `caa0742`: every agent runs on
   `deepseek/deepseek-flash`, the builder on low effort, the arbiter has new review
   rules, and the method is written in English (the agents still answer in your language). To update an existing install: Shop → Skills → mechanus → Update. Models you
