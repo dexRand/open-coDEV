@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
+Updates from inside the editor, with a **stable** and a **latest** channel; four new
+languages; your own skills and MCP servers. To update from 0.4.0 see
+[Install → Update](docs/INSTALL.md#update).
+
 ### Added
 
 - Optional language packs **Rust**, **Go**, **Bash**, and **Markdown**:
@@ -27,7 +33,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   confirmation), and **Forget**. The list is in
   `~/.config/opencode/skills.user.json`; `--uninstall` keeps it, `--purge`
   deletes it.
-
 - Import MCP servers: **Import MCP…** in Shop → MCP, or `scripts/mcp_import.py`.
   From a GitHub repository (its README), the JSON of a README, a URL, a command, or
   a file. Shows the whole command and the warnings first; tokens go to
@@ -52,8 +57,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   install again, `./install.sh --with-wsl-launcher` still writes the shortcuts.
 - `mechanus` bundle updated to `caa0742`: every agent runs on
   `deepseek/deepseek-flash`, the builder on low effort, the arbiter has new review
-  rules, and the method is written in English (the agents still answer in your language). To update an existing install: Shop → Skills → mechanus → Update. Models you
-  chose yourself are kept.
+  rules, and the method is written in English (the agents still answer in your language).
+  To update an existing install: Shop → Skills → mechanus → Update. Models you chose
+  yourself are kept.
 - WSL: the `open-coDEV` shortcut can be pinned to the Windows taskbar (it now points
   to `cmd.exe` instead of a `.cmd` file). Run `./install.sh --with-wsl-launcher` to
   update it.

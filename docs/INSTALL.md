@@ -76,10 +76,13 @@ Use `--hide-secrets` if someone may be looking at the screen.
 ## Install the setup
 
 ```bash
-git clone https://github.com/dexRand/open-coDEV.git ~/open-coDEV
+git clone -b stable https://github.com/dexRand/open-coDEV.git ~/open-coDEV
 cd ~/open-coDEV
 ./install.sh
 ```
+
+`-b stable` installs the last release; without it you follow every change (see
+[Update](#update)).
 
 Default: **C + Python**, curated skills, no MCPs.
 
@@ -333,7 +336,8 @@ ocupdate --channel stable         # only releases (or: latest, every change)
 ```
 
 There are two channels, and each is a branch: **stable** moves only when a release is
-published, **latest** (`main`) with every change. The skills are pinned in both. Changing
+published, **latest** (`main`) with every change. The skills are pinned in both. From 0.4.0 or earlier there is no `--channel` yet: run
+`git pull && ./install.sh` once in the folder of open-coDEV, then choose. Changing
 channel installs that version, so going to stable can bring you back to an older one. You can
 also change it in the Shop, under the title.
 

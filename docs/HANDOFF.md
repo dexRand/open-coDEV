@@ -1,14 +1,14 @@
 # HANDOFF — stato del progetto open-coDEV
 
 Questo file serve a ripartire dopo un compact. Leggilo prima di toccare codice.
-Ultimo aggiornamento: **2026-12-22** (fasi 1–3 completate; release v0.4.0;
+Ultimo aggiornamento: **2026-12-29** (fasi 1–3 completate; release v0.5.0;
 contenuti anonimizzati per la pubblicazione).
 
 ## Dove siamo
 
 - Repo locale: `~/open-coDEV`
 - Remote: `git@github.com:dexRand/open-coDEV.git`
-- Branch `main`; le modifiche dopo la v0.4.0 sono in `CHANGELOG.md` → `[Unreleased]`.
+- Branch `main`; le modifiche dopo la v0.5.0 sono in `CHANGELOG.md` → `[Unreleased]`.
 - `opencode` globale: `~/.opencode/bin/opencode` **v2.5.1** (serve OpenCode 2; con
   la 2.6+ la web UI nella chat passa di default alla vista nativa). Stessa config per terminale e chat VS Code.
 - Code - OSS: 1.138.0.
@@ -342,7 +342,7 @@ Il lavoro residuo è tracciato su GitHub. Chiuse: **#1** (epic Shop),
 - **#13** Kubernetes, bloccata finché non esiste un nodo/kubeconfig.
 - **#19** prove manuali nell'editor: pack Rust, Go, Bash e import di skill.
 
-Release corrente: **v0.4.0** (2026-12-22), vedi `docs/RELEASE.md`.
+Release corrente: **v0.5.0** (2026-12-29), vedi `docs/RELEASE.md`.
 - WSL/Windows: launcher installabile da WSL; vedi sezione Windows/WSL.
 
 ## Come ripartire
