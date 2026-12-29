@@ -694,7 +694,7 @@ class ShopProvider {
         } else if (message.type === 'setupKubernetes') {
           await this.setupKubernetes(message.id);
         } else if (message.type === 'updateSelf') {
-          await this.updateSelf();
+          await this.updateSelf(message.checkOnly === true);
         }
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error);
@@ -734,7 +734,7 @@ class ShopProvider {
       <p class="subtitle">Languages, MCP servers, and skills available in this repo.</p>
     </div>
     <div class="header-actions">
-      <button id="update-self" class="text-button" type="button" aria-label="Update open-coDEV">Update open-coDEV</button>
+      <button id="update-self" class="text-button" type="button" title="open-coDEV itself: look for a new version, or install it">Check for updates</button>
       <button id="refresh" class="icon-button" title="Refresh catalog" aria-label="Refresh catalog">&#x21bb;</button>
     </div>
   </header>
@@ -2451,7 +2451,8 @@ class ShopProvider {
     }
   }
 
-  async updateSelf() {
+  // checkOnly: the button turns into Update, the dialog comes when that is pressed.
+  async updateSelf(checkOnly = false) {
     if (this.updatingSelf) {
       return;
     }
@@ -2463,6 +2464,10 @@ class ShopProvider {
         this.output.appendLine(`error: ${message}`);
         this.tellSelf({ type: 'actionError', message, self: true });
         return;
+      }
+      while (this.checkingSelf) {
+        // Two git fetch together can fail on a lock.
+        await new Promise((resolve) => setTimeout(resolve, 100));
       }
       const check = await runUpdateScript(root, ['--check'], 2 * 60 * 1000);
       const stdout = check.stdout || '';
@@ -2498,11 +2503,15 @@ class ShopProvider {
         // Nothing was confirmed yet: start again from the check.
         this.selfUpdateFailed(check, () => {
           this.post({ type: 'selfUpdateBusy', busy: true });
-          this.updateSelf();
+          this.updateSelf(checkOnly);
         });
         return;
       }
       this.appendUpdateOutput(check);
+      if (checkOnly && this.showUpdate()) {
+        this.post({ type: 'actionCancelled', self: true });
+        return;
+      }
       const found = parseUpdateCheck(stdout);
       const detail = [updateSummary(found), ...found.titles].join('\n');
       const answer = await vscode.window.showWarningMessage(

@@ -414,9 +414,16 @@ function updateBox() {
 
 function render() {
   if (updateSelf) {
-    updateSelf.disabled = state.updatingSelf;
     const count = state.update && state.update.count;
-    updateSelf.textContent = count ? `Update open-coDEV (${count})` : 'Update open-coDEV';
+    updateSelf.disabled = state.updatingSelf;
+    updateSelf.className = state.update ? 'text-button primary' : 'text-button';
+    if (state.updatingSelf) {
+      updateSelf.textContent = 'Working…';
+    } else if (state.update) {
+      updateSelf.textContent = count ? `Update (${count})` : 'Update';
+    } else {
+      updateSelf.textContent = 'Check for updates';
+    }
   }
   for (const tab of ['languages', 'mcp', 'skills']) {
     const count = document.querySelector(`[data-count="${tab}"]`);
@@ -514,7 +521,7 @@ updateSelf.addEventListener('click', () => {
   state.updatingSelf = true;
   state.notice = null;
   render();
-  vscode.postMessage({ type: 'updateSelf' });
+  vscode.postMessage({ type: 'updateSelf', checkOnly: !state.update });
 });
 
 content.addEventListener('click', (event) => {
@@ -600,6 +607,9 @@ window.addEventListener('message', (event) => {
     }
   } else if (message.type === 'selfUpdateBusy') {
     state.updatingSelf = Boolean(message.busy);
+    if (message.busy) {
+      state.notice = null;
+    }
     render();
   }
 });

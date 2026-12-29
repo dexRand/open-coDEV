@@ -33,7 +33,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a file. Shows the whole command and the warnings first; tokens go to
   `secrets.env`, and a local server gets only its own. See `docs/SHOP.md`.
 - The Shop says when a new version of open-coDEV is available: one notification, an item in
-  the status bar, a number on the Shop icon and on its button, and the list of the changes. It looks at
+  the status bar, a number on the Shop icon, and in the Shop the list of the changes
+  with a blue **Update** button (otherwise it says **Check for updates**). It looks at
   most once a day, only while you use the editor. `openCodev.checkForUpdates` turns it off.
 - MCP settings in the Shop: **Configure** edits command, URL, variables, headers,
   and tokens of imported servers, the folders of Filesystem, and the browser of
