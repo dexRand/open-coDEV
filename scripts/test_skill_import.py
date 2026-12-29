@@ -822,6 +822,15 @@ class CatalogInstallTest(unittest.TestCase):
         self.assertIn("New", (folder / "SKILL.md").read_text(encoding="utf-8"))
         self.assertIn("modern-web-guidance", self.lock())
 
+        # It has no pinned version: an update always asks for the latest one.
+        code = code.replace("\\nNew\\n", "\\nLatest\\n").replace("'--strict'", "'--strict', '--skip-current'")
+        subprocess.run(
+            [sys.executable, "-c", code],
+            env=self.env, cwd=self.root, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, check=True,
+        )  # fmt: skip
+        self.assertIn("Latest", (folder / "SKILL.md").read_text(encoding="utf-8"))
+
 
 class SearchSkillsReinstallTest(unittest.TestCase):
     """search-skills pack install, MinerU token preservation and removal."""
@@ -961,6 +970,71 @@ class SearchSkillsReinstallTest(unittest.TestCase):
         self.assertEqual(real_backups[0].read_text(encoding="utf-8"), real_backup_text)
         self.assertEqual(real_backups[0].stat().st_mode & 0o777, 0o600)
         self.assertTrue(self.mineru_status()["mineru"])
+
+    def test_skip_current_downloads_only_what_changed(self) -> None:
+        # A copy of the scripts, with a catalog that pins the commits of this test.
+        copy = self.root / "copy"
+        shutil.copytree(SCRIPT.parent, copy / "scripts", ignore=shutil.ignore_patterns("test*"))
+        (copy / "skills").mkdir()
+
+        def pin(commit: str) -> None:
+            catalog = json.loads(
+                (SCRIPT.parent.parent / "skills" / "catalog.json").read_text(encoding="utf-8")
+            )
+            entry = next(item for item in catalog["skills"] if item["id"] == "search-skills")
+            entry["commit"] = commit
+            (copy / "skills" / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+
+        def update(*extra: str, code: int = 0) -> bool:
+            """Run an update; True if nothing was downloaded."""
+            result = subprocess.run(
+                [sys.executable, str(copy / "scripts" / SCRIPT.name), *self.install_args(), *extra],
+                env=self.env, cwd=self.root, stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, check=False,
+            )  # fmt: skip
+            self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+            return "already up to date" in result.stdout
+
+        skip = "--skip-current"
+        pin(self.git("rev-parse", "HEAD"))
+        self.assertFalse(update(skip))
+        self.save_mineru_token()
+
+        # Nothing changed: it works without the remote too, but Repair needs it.
+        away = self.remote.with_name("away.git")
+        self.remote.rename(away)
+        self.assertTrue(update(skip))
+        self.assertFalse(update(code=1))
+        away.rename(self.remote)
+
+        # A damaged, missing, added or unreadable file: installed again.
+        ref = self.skills / "search-layer" / "ref.md"
+        good = ref.read_text(encoding="utf-8")
+        extra = ref.with_name("extra.md")
+        for damage in (
+            lambda: ref.write_text("x"),
+            ref.unlink,
+            lambda: extra.write_text("x"),
+            lambda: extra.symlink_to("/nowhere"),
+        ):
+            damage()
+            self.assertFalse(update(skip))
+            self.assertEqual(ref.read_text(encoding="utf-8"), good)
+            self.assertFalse(os.path.lexists(extra))
+            self.assertTrue(update(skip))
+        self.assertTrue(self.mineru_status()["mineru"])
+
+        # A new pin, that also drops a skill.
+        new = {"search-layer/ref.md": "New ref.\n", "content-extract/SKILL.md": None}
+        pin(self.commit({**new, "content-extract/ref.md": None}))
+        self.assertFalse(update(skip))
+        self.assertEqual(ref.read_text(encoding="utf-8"), "New ref.\n")
+        self.assertTrue(update(skip))
+
+        # The pin could not be reached and another commit was installed: try again.
+        pin("0" * 40)
+        self.assertFalse(update(skip))
+        self.assertFalse(update(skip))
 
     def test_reinstall_removes_files_deleted_upstream(self) -> None:
         self.install_pack()

@@ -10,11 +10,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -259,6 +261,22 @@ def wsl_distros() -> list[str] | None:
     return [name for name in names if name]
 
 
+# Where the last successful install-windows wrote its files.
+STATE = Path("~/.local/share/open-codev/wsl-launcher/windows.json").expanduser()
+
+
+def unchanged(distro: str, editor: str, mode: str) -> bool:
+    """True if Windows already has these same files: PowerShell is slow to start."""
+    try:
+        dest = Path(json.loads(STATE.read_text(encoding="utf-8"))["dest"])
+        with tempfile.TemporaryDirectory() as folder:
+            new = Path(folder)
+            generate(new, distro, editor, mode)
+            return all((new / name).read_bytes() == (dest / name).read_bytes() for name in FILES)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def install_windows(distro: str, editor: str, mode: str = "linux") -> None:
     distros = wsl_distros()
     if distros is not None and distro not in distros:
@@ -271,7 +289,10 @@ def install_windows(distro: str, editor: str, mode: str = "linux") -> None:
     generate(dest, distro, editor, mode)
     print(f"    Windows launcher: {win}")
     script = win + "\\install-shortcut.ps1"
+    STATE.unlink(missing_ok=True)
     report_lines(run_powershell(["-ExecutionPolicy", "Bypass", "-File", script]))
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(json.dumps({"dest": str(dest)}) + "\n", encoding="utf-8")
 
 
 def uninstall_windows(dry_run: bool) -> None:
@@ -319,6 +340,9 @@ def main() -> int:
             default="linux",
             help="linux: editor inside WSL via WSLg; windows: VSCodium for Windows + Remote WSL",
         )
+    inst.add_argument(
+        "--if-changed", action="store_true", help="do nothing if Windows already has the same files"
+    )
     uninst = sub.add_parser("uninstall-windows", help="remove launcher + shortcuts on Windows")
     uninst.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -336,7 +360,10 @@ def main() -> int:
             print(f"    WSL launcher: {dest}")
             print(f"    distro: {args.distro}, editor: {args.editor}, mode: {args.mode}")
         elif args.command == "install-windows":
-            install_windows(args.distro, args.editor, args.mode)
+            if args.if_changed and unchanged(args.distro, args.editor, args.mode):
+                print("    Windows launcher: already up to date")
+            else:
+                install_windows(args.distro, args.editor, args.mode)
         else:
             uninstall_windows(args.dry_run)
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:

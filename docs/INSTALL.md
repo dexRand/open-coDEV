@@ -338,6 +338,9 @@ available for user-space dependencies. If you installed with `EDITOR_CLI`, the u
 keeps that editor; `EDITOR_CLI=codium ocupdate` changes it. If an install fails after
 the download, `ocupdate --check` keeps reporting the update until it succeeds.
 
+What is already in place is left alone: skills at the pinned version with intact files
+(damaged ones are put back), and Windows shortcuts that have not changed.
+
 Manual fallback:
 
 ```bash

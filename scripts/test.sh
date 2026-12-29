@@ -3284,6 +3284,21 @@ if git rev-parse HEAD >/dev/null 2>&1; then
   [[ "$(cat "$WIN_HOME/.config/opencode/install.commit")" == "$(git rev-parse HEAD)" ]]
 fi
 grep -qx -- --non-interactive "$WIN_HOME/.config/opencode/install.args"
+# An update leaves alone what Windows already has; a change or a missing file does not wait.
+win_launcher() { PATH="$WIN_BIN:$PATH" HOME="$WIN_HOME" python3 scripts/wsl_launcher.py install-windows --distro TestDistro --editor "$@"; }
+starts="$(wc -l < "$WIN_ROOT/ps.log")"
+win_out="$(win_launcher codium --if-changed)"
+grep -q "already up to date" <<< "$win_out"
+[[ "$(wc -l < "$WIN_ROOT/ps.log")" -eq "$starts" ]]
+win_launcher codium >/dev/null
+[[ "$(wc -l < "$WIN_ROOT/ps.log")" -eq $((starts + 1)) ]]
+rm "$WIN_ROOT/LocalAppData/open-coDEV/README.txt"
+win_launcher codium --if-changed >/dev/null
+[[ -e "$WIN_ROOT/LocalAppData/open-coDEV/README.txt" ]]
+win_launcher code-oss --if-changed >/dev/null
+grep -q 'set "EDITOR=code-oss"' "$WIN_ROOT/LocalAppData/open-coDEV/open-coDEV.cmd"
+win_launcher codium --if-changed >/dev/null
+[[ "$(wc -l < "$WIN_ROOT/ps.log")" -eq $((starts + 4)) ]]
 touch "$WIN_ROOT/LocalAppData/open-coDEV/user-file.txt"
 PATH="$WIN_BIN:$PATH" HOME="$WIN_HOME" OPEN_CODEV_WSL=1 EDITOR_CLI=codium \
   ./install.sh --uninstall >"$TMP_HOME/wsl-un.log" 2>&1
@@ -3354,8 +3369,14 @@ mkdir -p "$VW/reh/vscodium-reh/bin"
 cat > "$VW/reh/vscodium-reh/bin/codium-server" <<'SH'
 #!/usr/bin/env bash
 ext="$HOME/.vscodium-server/extensions"
+# install.sh asks for all the extensions in one start.
+[[ "$1" == --install-extension ]] && echo "$*" >> "$HOME/ext-starts.log"
+while [[ "$1" == --install-extension ]]; do
+  [[ "$2" != "$(cat "$HOME/ext-broken" 2>/dev/null)" ]] || exit 1
+  mkdir -p "$ext/$2-9.9.9"
+  shift 2
+done
 case "$1" in
-  --install-extension) mkdir -p "$ext/$2-9.9.9" ;;
   --uninstall-extension) rm -rf "$ext/$2"-* ;;
   --start-server) echo "Extension host agent listening on 4242"; sleep 60 ;;
   --list-extensions) for dir in "$ext"/*/; do [[ -d "$dir" ]] && basename "${dir%-*}"; done ;;
@@ -3506,8 +3527,14 @@ ln -sf "$(command -v python3)" "$VW_SYSBIN/python3"
 cat > "$VW_LIN_BIN/codium" <<'SH'
 #!/usr/bin/env bash
 ext="$HOME/.vscode-oss/extensions"
+# install.sh asks for all the extensions in one start.
+[[ "$1" == --install-extension ]] && echo "$*" >> "$HOME/ext-starts.log"
+while [[ "$1" == --install-extension ]]; do
+  [[ "$2" != "$(cat "$HOME/ext-broken" 2>/dev/null)" ]] || exit 1
+  mkdir -p "$ext/$2-9.9.9"
+  shift 2
+done
 case "$1" in
-  --install-extension) mkdir -p "$ext/$2-9.9.9" ;;
   --uninstall-extension) rm -rf "$ext/$2"-* ;;
   --list-extensions)
     for dir in "$ext"/*/; do
@@ -3558,8 +3585,10 @@ for flag in --list-langs --list-skills --list-mcp; do
   [[ -f "$VW_HOME/.config/opencode/wsl-editor.json" ]]
 done
 # Switching to the Linux editor removes the stale file and doctor checks Linux.
+rm -f "$VW_HOME/ext-starts.log"
 env "${VW_L_ENV[@]}" ./install.sh --wsl-editor linux --non-interactive \
   --skip-skills --skip-shell >"$VW/linux-switch.log" 2>&1 || { cat "$VW/linux-switch.log"; exit 1; }
+[[ "$(wc -l < "$VW_HOME/ext-starts.log")" -eq 1 ]] # one start for all the extensions
 [[ ! -e "$VW_HOME/.config/opencode/wsl-editor.json" ]]
 grep -q 'removed stale Windows editor state' "$VW/linux-switch.log"
 for ext in local.opencode-chat local.opencode-add-to-chat local.opencode-python-debug \
@@ -3572,8 +3601,15 @@ done
 env "${VW_L_ENV[@]}" python3 scripts/doctor.py --no-network --json >"$VW/doctor-linux.json" || true
 linux_doctor_ok "$VW/doctor-linux.json"
 # No stale file: no removal line.
+# One extension that fails is named, and the others are installed.
+echo streetsidesoftware.code-spell-checker > "$VW_HOME/ext-broken"
+rm -rf "$VW_HOME"/.vscode-oss/extensions/*-9.9.9
 env "${VW_L_ENV[@]}" ./install.sh --wsl-editor linux --non-interactive \
   --skip-skills --skip-shell >"$VW/linux-again.log" 2>&1 || { cat "$VW/linux-again.log"; exit 1; }
+rm "$VW_HOME/ext-broken"
+[[ "$(grep -c 'installation of .* failed' "$VW/linux-again.log")" -eq 1 ]]
+grep -q 'installation of streetsidesoftware.code-spell-checker failed' "$VW/linux-again.log"
+[[ "$(compgen -G "$VW_HOME/.vscode-oss/extensions/*-9.9.9" | wc -l)" -eq "$(($(grep -c '^      - ' "$VW/linux-again.log") - 1))" ]]
 if grep -q 'removed stale Windows editor state' "$VW/linux-again.log"; then
   echo "    Linux install removed a missing wsl-editor.json"
   exit 1

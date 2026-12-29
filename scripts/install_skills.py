@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -80,6 +81,71 @@ def restore_lock(lock: dict | None, snapshot: dict | None, lock_path: str | None
         lock.clear()
         lock.update(snapshot)
         persist_lock(lock_path, lock)
+
+
+def folder_digest(folder: str) -> str:
+    """Names and content of the files, without the keys of the user (.env).
+
+    Empty if something cannot be read: then the folder is not intact.
+    """
+    if os.path.islink(folder) or not os.path.isdir(folder):
+        return ""
+    digest = hashlib.sha256()
+    for root, dirs, files in os.walk(folder):
+        dirs.sort()
+        for name in sorted(files):
+            if name == ".env" or name.startswith(".env.bak."):
+                continue
+            path = os.path.join(root, name)
+            try:
+                with open(path, "rb") as handle:
+                    content = hashlib.sha256(handle.read()).hexdigest()
+            except OSError:
+                return ""
+            digest.update(f"{os.path.relpath(path, folder)}\0{content}\n".encode())
+    return digest.hexdigest()
+
+
+def install_key(entry: dict, dest_root: str) -> str:
+    """Changes with the catalog entry, the destination, or this script."""
+    with open(os.path.abspath(__file__), "rb") as handle:
+        script = hashlib.sha256(handle.read()).hexdigest()
+    text = json.dumps([entry, os.path.abspath(dest_root), script], sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def mark_current(entry: dict, dest_root: str, records: list[dict]) -> None:
+    for record in records:
+        record["key"] = install_key(entry, dest_root)
+        record["digest"] = folder_digest(os.path.join(dest_root, record["id"]))
+
+
+def is_current(entry: dict, dest_root: str, config_path: str, lock: dict) -> bool:
+    """True if installing the entry again would give what is already there."""
+    records = [item for item in lock["skills"].values() if item.get("pack") == entry["id"]]
+    if entry.get("imported") or not records:
+        return False
+    key = install_key(entry, dest_root)
+    for record in records:
+        digest = folder_digest(os.path.join(dest_root, record["id"]))
+        if record.get("key") != key or not digest or record.get("digest") != digest:
+            return False
+    if entry.get("python_deps") and not python_env_ready(entry):
+        return False
+    if not isinstance(entry.get("plugin"), dict):
+        return True
+    plugin = lock["plugins"].get(entry["id"])
+    if not isinstance(plugin, dict) or not plugin.get("digest"):
+        return False
+    config = load_jsonc(config_path, {})
+    agents = config.get("agents") if isinstance(config, dict) else None
+    if not isinstance(agents, dict) or folder_digest(plugin["agents_dir"]) != plugin["digest"]:
+        return False
+    # Another model is a choice of the user, as in install_plugin.
+    return all(
+        isinstance(agents.get(name), dict) and {**agents[name], "model": 0} == {**value, "model": 0}
+        for name, value in plugin["installed_agents"].items()
+    )
 
 
 def clone_skill_source(entry: dict, dest: str) -> str:
@@ -676,6 +742,19 @@ def python_env_dir(entry: dict) -> str:
     )
 
 
+def python_env_ready(entry: dict) -> bool:
+    python = os.path.join(python_env_dir(entry), "bin", "python")
+    if not os.path.isfile(python):
+        return False
+    check = subprocess.run(
+        [python, "-c", "import requests, trafilatura, bs4, lxml"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return check.returncode == 0
+
+
 def ensure_python_venv(entry: dict, dry_run: bool = False) -> str:
     deps = [str(item) for item in (entry.get("python_deps") or [])]
     venv = python_env_dir(entry)
@@ -685,16 +764,8 @@ def ensure_python_venv(entry: dict, dry_run: bool = False) -> str:
     if dry_run:
         print(f"    ~ python venv {venv}: {', '.join(deps)}")
         return python
-    modules = [name for name in ("requests", "trafilatura", "bs4", "lxml")]
-    if os.path.isfile(python):
-        check = subprocess.run(
-            [python, "-c", f"import {', '.join(modules)}"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if check.returncode == 0:
-            return python
+    if python_env_ready(entry):
+        return python
     uv = shutil.which("uv") or os.path.expanduser("~/.local/bin/uv")
     if os.path.isfile(uv):
         if not os.path.isfile(python):
@@ -795,6 +866,7 @@ def install(
         skills = skill_directories(entry, os.path.join(source, entry.get("path", "")))
         if not skills:
             raise RuntimeError("no skills found")
+        found = len(skills)
         imported = skill_import.user_entries()
         for name, _path in skills:
             if name in imported:
@@ -877,6 +949,12 @@ def install(
                 agents_root or DEFAULT_AGENTS,
                 previous_record=previous_record,
             )
+            # One left out, or not the pinned commit: look again next time.
+            if len(installed) == found and commit == entry.get("commit"):
+                known = lock["skills"].values() if lock else installed
+                mark_current(entry, dest_root, [r for r in known if r.get("pack") == entry["id"]])
+            if record is not None:
+                record["digest"] = folder_digest(record["agents_dir"])
             if record is not None and lock is not None:
                 lock.setdefault("plugins", {})[entry["id"]] = record
                 persist_lock(lock_path, lock)
@@ -1012,6 +1090,11 @@ def main() -> int:
     install_cmd.add_argument("--dry-run", action="store_true")
     install_cmd.add_argument("--strict", action="store_true")
     install_cmd.add_argument("--no-audit", action="store_true")
+    install_cmd.add_argument(
+        "--skip-current",
+        action="store_true",
+        help="do not download again what is already installed and intact",
+    )
 
     remove_cmd = sub.add_parser("remove")
     remove_cmd.add_argument("--ids", required=True)
@@ -1122,6 +1205,9 @@ def main() -> int:
         entry = catalog[skill_id]
         print(f"  - {entry['name']} ({entry['repo']})")
         try:
+            if args.skip_current and is_current(entry, args.dest, args.config, lock):
+                print("    already up to date")
+                continue
             installed = install(
                 entry,
                 args.dest,
