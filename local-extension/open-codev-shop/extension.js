@@ -281,11 +281,26 @@ function parseUpdateCheck(stdout) {
     latest: (lines.find((line) => line.startsWith('latest: ')) || '').slice(8),
     count: Number(counts[1] || 0),
     ahead: Number(counts[2] || 0),
+    release: (lines.find((line) => line.startsWith('release: ')) || '').slice(9),
     titles: lines.filter((line) => line.startsWith('  * ')).map((line) => line.slice(4)),
   };
 }
 
+// The channel is the branch of the checkout: see CHANNELS in scripts/update.py.
+function readChannel(root) {
+  try {
+    const head = fs.readFileSync(path.join(root, '.git', 'HEAD'), 'utf8').trim();
+    const branch = head.replace(/^ref: refs\/heads\//, '');
+    return branch === 'main' ? 'latest' : branch === head ? 'none' : branch;
+  } catch {
+    return '';
+  }
+}
+
 function updateSummary(found) {
+  if (found.release) {
+    return `Version ${found.release.replace(/^v/, '')}`;
+  }
   return found.count
     ? `${found.count} new ${found.count === 1 ? 'commit' : 'commits'}`
     : 'Already downloaded, but not installed yet.';
@@ -695,6 +710,8 @@ class ShopProvider {
           await this.setupKubernetes(message.id);
         } else if (message.type === 'updateSelf') {
           await this.updateSelf(message.checkOnly === true);
+        } else if (message.type === 'chooseChannel') {
+          await this.chooseChannel();
         }
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error);
@@ -732,6 +749,7 @@ class ShopProvider {
     <div>
       <h1>open-coDEV</h1>
       <p class="subtitle">Languages, MCP servers, and skills available in this repo.</p>
+      <button id="channel" class="link-button" type="button" hidden></button>
     </div>
     <div class="header-actions">
       <button id="update-self" class="text-button" type="button" title="open-coDEV itself: look for a new version, or install it">Check for updates</button>
@@ -1038,6 +1056,7 @@ class ShopProvider {
           skills: { ...this.catalogs.skills, skills, importError: imported.error },
         },
         repo: findRepo() || null,
+        channel: readChannel(findRepo() || ''),
       });
     } catch (error) {
       this.post({
@@ -2302,14 +2321,14 @@ class ShopProvider {
       .catch(() => {});
   }
 
-  retrySelfUpdate(root) {
+  retrySelfUpdate(root, extra) {
     if (this.updatingSelf) {
       return;
     }
     this.updatingSelf = true;
     this.post({ type: 'selfUpdateBusy', busy: true });
     Promise.resolve()
-      .then(() => this.runSelfInstall(root))
+      .then(() => this.runSelfInstall(root, extra))
       .catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
         this.output.appendLine(`error: ${message}`);
@@ -2320,17 +2339,63 @@ class ShopProvider {
       });
   }
 
-  async runSelfInstall(root) {
+  async chooseChannel() {
+    const root = findRepo();
+    if (!root || this.updatingSelf) {
+      return;
+    }
+    const current = readChannel(root);
+    const picked = await vscode.window.showQuickPick(
+      [
+        { label: 'stable', detail: 'Updates only when a release is published.' },
+        { label: 'latest', detail: 'Every change, as soon as it is ready.' },
+      ].map((item) => ({ ...item, description: item.label === current ? 'current' : '' })),
+      { title: 'open-coDEV updates' }
+    );
+    if (!picked || picked.label === current || this.updatingSelf) {
+      return;
+    }
+    const answer = await vscode.window.showWarningMessage(
+      `Change to ${picked.label}?`,
+      {
+        modal: true,
+        detail:
+          picked.label === 'stable'
+            ? 'Installs the last release. It can be older than what you have now.'
+            : 'Installs the latest changes.',
+      },
+      'Change'
+    );
+    if (answer !== 'Change' || this.updatingSelf) {
+      return;
+    }
+    this.updatingSelf = true;
+    this.post({ type: 'selfUpdateBusy', busy: true });
+    try {
+      await this.runSelfInstall(root, ['--channel', picked.label]);
+    } finally {
+      this.updatingSelf = false;
+    }
+  }
+
+  async runSelfInstall(root, extra = []) {
+    const channel = readChannel(root);
     const result = await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
         title: 'Updating open-coDEV',
         cancellable: false,
       },
-      () => runUpdateScript(root, ['--non-interactive'], 30 * 60 * 1000)
+      () => runUpdateScript(root, [...extra, '--non-interactive'], 30 * 60 * 1000)
     );
+    if (readChannel(root) !== channel) {
+      // What was found belongs to the other channel. Not installed: look again soon.
+      writeUpdateCheck(result.code === 0 ? { checkedAt: Date.now() } : {});
+      this.showUpdate();
+      await this.postData();
+    }
     if (result.code !== 0) {
-      this.selfUpdateFailed(result, () => this.retrySelfUpdate(root));
+      this.selfUpdateFailed(result, () => this.retrySelfUpdate(root, extra));
       return;
     }
     this.appendUpdateOutput(result);
@@ -2361,11 +2426,14 @@ class ShopProvider {
       this.updateItem.hide();
     }
     if (this.view) {
-      this.view.badge = show ? { value: found.count || 1, tooltip: detail[0] } : undefined;
+      const value = (!found?.release && found?.count) || 1;
+      this.view.badge = show ? { value, tooltip: detail[0] } : undefined;
     }
     this.post({
       type: 'update',
-      update: show ? { count: found.count, summary: detail[1], titles: found.titles } : null,
+      update: show
+        ? { count: found.count, release: found.release, summary: detail[1], titles: found.titles }
+        : null,
     });
     return show;
   }

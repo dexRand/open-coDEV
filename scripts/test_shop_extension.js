@@ -2280,6 +2280,84 @@ os.execv(sys.executable, [sys.executable, real, *sys.argv[1:]])
     delete settings.checkForUpdates;
     fs.writeFileSync(commitFile, git(work, "rev-parse", "HEAD") + "\n");
 
+    // A channel that does not exist yet: an error, and what was found stays.
+    publish("news");
+    dayLater();
+    await focus();
+    assert.strictEqual(updateItem.visible, true);
+    const firstPick = ui.pick;
+    ui.pick = (items) => items.find((item) => item.label === "stable");
+    ui.answer = () => "Change";
+    ui.errors.length = 0;
+    await provider.chooseChannel();
+    assert.match(ui.errors.join(), /stable channel is not published yet/);
+    assert.strictEqual(updateItem.visible, true, "the known update stays");
+    assert.strictEqual(git(work, "branch", "--show-current"), "main");
+    ui.pick = firstPick;
+    ui.answer = () => "Update";
+    await provider.updateSelf();
+
+    // Channel: chosen in the Shop, installed after a confirmation.
+    git(up, "tag", "-a", "v1.0.0", "-m", "open-coDEV v1.0.0", "-m", "- Everything");
+    git(up, "push", "origin", "v1.0.0", "v1.0.0^{}:refs/heads/stable");
+    const pick = ui.pick;
+    ui.pick = (items) => {
+      assert.strictEqual(items.find((item) => item.description === "current").label, "latest");
+      return items.find((item) => item.label === "stable");
+    };
+    ui.answer = () => undefined;
+    await provider.chooseChannel();
+    assert.strictEqual(git(work, "branch", "--show-current"), "main", "nothing without a yes");
+    ui.answer = () => "Change";
+    await provider.chooseChannel();
+    assert.strictEqual(git(work, "branch", "--show-current"), "stable");
+    assert.strictEqual(provider.updatingSelf, false);
+    publish("eighth thing");
+    dayLater();
+    await focus();
+    assert.strictEqual(updateItem.visible, false, "a change is not news on stable");
+    git(up, "tag", "-a", "v1.1.0", "-m", "open-coDEV v1.1.0", "-m", "- Eight things");
+    git(up, "push", "origin", "v1.1.0", "v1.1.0^{}:refs/heads/stable");
+    dayLater();
+    await focus();
+    assert.match(updateItem.tooltip, /Version 1\.1\.0\nEight things/);
+    ui.pick = (items) => items.find((item) => item.label === "latest");
+    await provider.chooseChannel();
+    assert.strictEqual(git(work, "branch", "--show-current"), "main");
+    assert.strictEqual(updateItem.visible, false);
+
+    // The switch works, the install does not: the page knows the channel, Retry installs.
+    fs.writeFileSync(path.join(up, "install.sh"), `test ! -e ${JSON.stringify(base)}/fail || exit 1
+git rev-parse HEAD > ${JSON.stringify(commitFile)}\n`);
+    publish("a fragile install");
+    git(up, "tag", "-a", "v1.2.0", "-m", "open-coDEV v1.2.0", "-m", "- Fragile");
+    git(up, "push", "origin", "v1.2.0", "v1.2.0^{}:refs/heads/stable");
+    fs.writeFileSync(path.join(base, "fail"), "");
+    ui.pick = (items) => items.find((item) => item.label === "stable");
+    let retry;
+    ui.errorAnswer = () => {
+      fs.rmSync(path.join(base, "fail"));
+      retry = true;
+      return "Retry";
+    };
+    const channels = [];
+    const realPost = provider.post;
+    provider.view = { webview: {} };
+    provider.post = (message) => message.type === "data" && channels.push(message.channel);
+    await provider.chooseChannel();
+    for (let i = 0; i < 1000 && (!retry || provider.updatingSelf || i < 5); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    provider.post = realPost;
+    provider.view = undefined;
+    ui.errorAnswer = undefined;
+    ui.pick = pick;
+    assert.deepStrictEqual(channels, ["stable"], "the page shows the new channel");
+    assert.strictEqual(fs.readFileSync(commitFile, "utf8").trim(), git(up, "rev-parse", "v1.2.0^{}"));
+    git(work, "switch", "main");
+    git(work, "pull");
+    fs.writeFileSync(commitFile, git(work, "rev-parse", "HEAD") + "\n");
+
     // Commits of your own, not installed, are not news.
     git(work, "config", "user.email", "test@example.com");
     git(work, "config", "user.name", "Test");

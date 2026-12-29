@@ -56,6 +56,61 @@ def find_repo(explicit: str | None) -> str:
     raise SystemExit(2)
 
 
+# A channel is a branch: stable moves only when a release is published.
+CHANNELS = {"stable": "stable", "latest": "main"}
+
+
+def switch_channel(repo: str, channel: str) -> str:
+    """Check out the branch of the channel. Returns the error, or ""."""
+    branch = CHANNELS[channel]
+    if git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == branch:
+        return ""
+    if git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip():
+        return "working tree is dirty; commit or stash the changes before changing channel"
+    remote = git(repo, "ls-remote", "--heads", "origin", f"refs/heads/{branch}")
+    if remote.returncode != 0:
+        return f"git ls-remote failed: {remote.stderr.strip()}"
+    if not remote.stdout.strip():
+        return f"the {channel} channel is not published yet"
+    # Commits on no branch would be lost.
+    detached = git(repo, "symbolic-ref", "-q", "HEAD").returncode != 0
+    alone = git(repo, "rev-list", "-n1", "HEAD", "--not", "--branches", "--remotes", "--tags")
+    if detached and alone.stdout.strip():
+        return "you have commits on no branch: save them first with git switch -c NAME"
+    # A branch of yours with the same name is not the channel.
+    exists = git(repo, "rev-parse", "--verify", "-q", f"refs/heads/{branch}").returncode == 0
+    upstream = git(repo, "rev-parse", "--abbrev-ref", f"{branch}@{{u}}").stdout.strip()
+    if exists and upstream != f"origin/{branch}":
+        return f"your branch {branch} does not follow origin/{branch}: rename it first"
+    # A clone of one branch only does not follow the others.
+    if "*" not in git(repo, "config", "--get-all", "remote.origin.fetch").stdout:
+        git(repo, "remote", "set-branches", "--add", "origin", branch)
+    fetch = git(repo, "fetch", "origin")
+    if fetch.returncode != 0:
+        return f"git fetch failed: {fetch.stderr.strip()}"
+    if exists:
+        switch = git(repo, "switch", branch)
+    else:
+        switch = git(repo, "switch", "-c", branch, "--track", f"origin/{branch}")
+    if switch.returncode != 0:
+        return f"git switch failed: {switch.stderr.strip()}"
+    print(f"channel: {channel}")
+    return ""
+
+
+def new_release(repo: str) -> tuple[str, list[str]]:
+    """On the stable channel: the release to come and its highlights ("- " lines of the tag)."""
+    tags = git(
+        repo, "-c", "versionsort.suffix=-",  # v1.0.0 comes after v1.0.0-rc1
+        "tag", "--list", "v*", "--merged", "@{u}", "--no-merged", "HEAD", "--sort=-v:refname",
+    )  # fmt: skip
+    name = (tags.stdout.split() or [""])[0]
+    if not name:
+        return "", []
+    text = git(repo, "tag", "--list", "--format=%(contents:body)", name).stdout
+    return name, [line[2:] for line in text.splitlines() if line.startswith("- ")]
+
+
 def read_saved_args(path: str) -> list[str]:
     if not os.path.exists(path):
         return []
@@ -83,10 +138,22 @@ def main() -> int:
         action="store_true",
         help="pass --non-interactive to install.sh",
     )
+    parser.add_argument(
+        "--channel",
+        choices=sorted(CHANNELS),
+        help="stable: only releases; latest: every change. Changes it and installs that version",
+    )
     args, extra = parser.parse_known_args()
     explicit = [item for item in extra if item != "--"]
 
     repo = find_repo(args.repo)
+    if args.channel and (args.check or args.dry_run):
+        parser.error("--channel changes the version: not with --check or --dry-run")
+    if args.channel:
+        problem = switch_channel(repo, args.channel)
+        if problem:
+            print(f"error: {problem}", file=sys.stderr)
+            return 1
     branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD")
     if branch.returncode != 0:
         print(f"error: not a git repository: {repo}", file=sys.stderr)
@@ -121,8 +188,13 @@ def main() -> int:
             print("update available")
             if pending:
                 print("the downloaded version is not installed yet")
-            titles = git(repo, "log", "--format=%s", "-n", "10", "HEAD..@{u}").stdout
-            for title in titles.splitlines():
+            release, titles = new_release(repo) if branch_name == CHANNELS["stable"] else ("", [])
+            if release:
+                print(f"release: {release}")
+            else:
+                log = git(repo, "log", "--format=%s", "-n", "10", "HEAD..@{u}").stdout
+                titles = log.splitlines()
+            for title in titles[:10]:
                 if title.strip():
                     print(f"  * {title}")
             return 1

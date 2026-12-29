@@ -11,12 +11,14 @@ const state = {
   update: null,
   notice: null,
   repo: null,
+  channel: '',
 };
 
 const content = document.getElementById('content');
 const search = document.getElementById('search');
 const refresh = document.getElementById('refresh');
 const updateSelf = document.getElementById('update-self');
+const channel = document.getElementById('channel');
 const tabs = document.getElementById('tabs');
 
 function itemsFor(tab) {
@@ -420,11 +422,15 @@ function render() {
     if (state.updatingSelf) {
       updateSelf.textContent = 'Working…';
     } else if (state.update) {
-      updateSelf.textContent = count ? `Update (${count})` : 'Update';
+      const what = state.update.release || (count ? `(${count})` : '');
+      updateSelf.textContent = `Update ${what}`.trim();
     } else {
       updateSelf.textContent = 'Check for updates';
     }
   }
+  channel.hidden = !state.channel;
+  channel.disabled = state.updatingSelf;
+  channel.textContent = `Updates: ${state.channel}`;
   for (const tab of ['languages', 'mcp', 'skills']) {
     const count = document.querySelector(`[data-count="${tab}"]`);
     if (count) {
@@ -514,6 +520,8 @@ refresh.addEventListener('click', () => {
   vscode.postMessage({ type: 'refresh' });
 });
 
+channel.addEventListener('click', () => vscode.postMessage({ type: 'chooseChannel' }));
+
 updateSelf.addEventListener('click', () => {
   if (state.updatingSelf) {
     return;
@@ -570,6 +578,7 @@ window.addEventListener('message', (event) => {
   if (message.type === 'data') {
     state.data = message.data;
     state.repo = message.repo;
+    state.channel = message.channel || '';
     state.error = null;
     state.loading = false;
     state.busy = null;

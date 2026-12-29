@@ -37,11 +37,19 @@ contain a feature set; patch releases contain fixes and documentation updates.
    git commit -m "Release vX.Y.Z"
    ```
 
-6. Create and push an annotated tag:
+6. Create and push an annotated tag. The lines that start with `- ` are what the Shop
+   shows to who is on the stable channel: few, and about what changes for them.
 
    ```bash
-   git tag -a vX.Y.Z -m "open-coDEV vX.Y.Z"
+   git tag -a vX.Y.Z -m "open-coDEV vX.Y.Z" -m "- First highlight
+   - Second highlight"
    git push origin main --follow-tags
+   ```
+
+   Then move the stable channel to it. It must go forward, never force it:
+
+   ```bash
+   git push origin 'vX.Y.Z^{}:refs/heads/stable'
    ```
 
 7. Create a GitHub release from the tag. Use the `[X.Y.Z]` changelog section as
