@@ -51,7 +51,7 @@ open-coDEV installa lo stesso stack di sviluppo su ogni macchina:
 > sudo pacman -S --needed code base-devel gcc clang gdb make git curl python uv
 > curl -fsSL https://opencode.ai/v2/install | bash
 > opencode auth login
-> git clone https://github.com/dexRand/open-coDEV.git ~/open-coDEV
+> git clone -b stable https://github.com/dexRand/open-coDEV.git ~/open-coDEV
 > cd ~/open-coDEV
 > ./install.sh
 > ```
@@ -77,7 +77,7 @@ open-coDEV installa lo stesso stack di sviluppo su ogni macchina:
 >
 >    ```bash
 >    opencode auth login
->    git clone https://github.com/dexRand/open-coDEV.git ~/open-coDEV
+>    git clone -b stable https://github.com/dexRand/open-coDEV.git ~/open-coDEV
 >    cd ~/open-coDEV
 >    ./install.sh --with-wsl-launcher
 >    ```
@@ -125,7 +125,7 @@ completa è in **[Install](docs/INSTALL.md)**.
 
 Fase 1 (linguaggi, skill, shell/segreti, debugger Python), fase 2 (MCP, toggle
 runtime, gestione dipendenze), smoke test MCP, open-coDEV Shop (cataloghi,
-azioni Languages/MCP/Skills), self-update e release `v0.4.0` sono implementati.
+azioni Languages/MCP/Skills), self-update e release `v0.5.0` sono implementati.
 Vedi [Roadmap](docs/ROADMAP.md).
 
 ## Licenza
