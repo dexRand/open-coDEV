@@ -581,6 +581,8 @@ function findFreePort() {
   });
 }
 
+const globalState = {};
+
 async function main() {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
@@ -594,6 +596,12 @@ async function main() {
   const context = {
     subscriptions: [],
     extensionUri: { fsPath: path.join(root, "local-extension/opencode-chat") },
+    globalState: {
+      get: (key) => globalState[key],
+      update: async (key, value) => {
+        globalState[key] = value;
+      },
+    },
     workspaceState: {
       get: (key) => state[key],
       update: async (key, value) => {
@@ -727,6 +735,19 @@ async function main() {
   await provider.ensureWeb(true);
   assert.strictEqual(provider.mode(), "web", "2.7 keeps the web UI");
   assert.ok(!messages.some(([kind]) => kind === "warn"), "no warning on 2.7");
+  const firstOpening = () =>
+    messages.filter(([, text]) => /first opening/.test(text) && /Keep Waiting/.test(text)).length;
+  assert.strictEqual(firstOpening(), 1, "the first opening of a version is announced");
+  assert.strictEqual(globalState["opencodeChat.webSeenVersion"], "2.7.0");
+  let started = Date.now();
+  await provider.ensureWeb(true);
+  assert.strictEqual(firstOpening(), 1, "only once");
+  assert.ok(Date.now() - started < 1000, "no wait after the first time");
+  globalState["opencodeChat.webSeenVersion"] = "2.6.7";
+  started = Date.now();
+  await Promise.all([provider.ensureWeb(true), provider.ensureWeb(true)]);
+  assert.strictEqual(firstOpening(), 2, "again after an update, once for two calls");
+  assert.ok(Date.now() - started >= 1400, "the page waits for the message to be seen");
   assert.match(posted.find((item) => item.type === "webUrl").url, /[?&]warm=0/);
   provider.webUrl = provider.buildSessionUrl("ses_open");
   posted.length = 0;

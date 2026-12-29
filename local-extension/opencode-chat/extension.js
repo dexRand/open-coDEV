@@ -10,6 +10,8 @@ const path = require("path");
 
 const VIEW_ID = "opencodeChat.view";
 const SESSION_KEY = "opencodeChat.sessionID";
+const WEB_SEEN_KEY = "opencodeChat.webSeenVersion";
+const FIRST_OPENING_MS = 1500;
 const MCP_OFF_KEY = "opencodeChat.mcpOff";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1223,6 +1225,27 @@ class ChatProvider {
     );
   }
 
+  /* The page of a version never opened before prepares its graphics, and on Windows
+     that stopped the whole window for up to a minute. Say it before, once. */
+  async warnFirstOpening() {
+    const { version } = this.server;
+    const seen = this.context.globalState.get(WEB_SEEN_KEY) || "";
+    if (!this.serverAtLeast(2, 6, 3)) return;
+    if (seen === version) {
+      await this.firstOpening; // another call is still showing it
+      return;
+    }
+    // Once the page loads, the window may be too busy to draw the message.
+    this.firstOpening = new Promise((resolve) => setTimeout(resolve, FIRST_OPENING_MS));
+    await this.context.globalState.update(WEB_SEEN_KEY, version);
+    vscode.window.showInformationMessage(
+      // What to do comes first: with other messages around the rest is cut.
+      "If the window stops, choose Keep Waiting. " +
+        `The first opening of OpenCode ${version} can take up to a minute.`
+    );
+    await this.firstOpening;
+  }
+
   /* The page that was open, on the server of now: after a restart the port, the
      password and even the OpenCode version can be different. */
   currentWebUrl() {
@@ -1264,6 +1287,8 @@ class ChatProvider {
         this.postStatus("connected", "OpenCode");
         return;
       }
+      await this.warnFirstOpening();
+      if (!current()) return;
       this.output.appendLine(
         `[web] target: ${target.replace(/([?&])auth_token=[^&]*/, "$1auth_token=***")}`
       );

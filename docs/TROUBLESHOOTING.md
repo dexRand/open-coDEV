@@ -21,6 +21,9 @@ dependencies, extensions, skills) without printing secret values.
   part that crashes (`?warm=0`). On those three versions the chat switches to the
   native view by itself and says why; `opencodeChat.webOnNewServers: true` keeps the
   web UI at your own risk.
+- **“The window is not responding” the first time after updating OpenCode** → choose
+  *Keep Waiting*: the full page prepares its graphics once for each version, and on
+  Windows it took up to a minute. The next openings are normal.
 - **Web UI does not load in the webview** → use
   `OpenCode: Open UI in Editor Tab`.
 - **Chat does not start** → check `opencodeChat.server.command`, that
