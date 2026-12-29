@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Chat: the full OpenCode page (`opencodeChat.ui: "web"`) works also on OpenCode 2.6.3 and
   later, 2.7 included. No need to stay on 2.5.1. The reload button keeps the session the
   chat was opened with, also after the server restarts.
+- Shop: when a new version of a skill pack drops a skill, the card no longer shows
+  **Update** forever. The dropped skill is removed, unless you changed it.
 
 ## [0.5.0] - 2026-12-29
 
