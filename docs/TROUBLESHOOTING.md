@@ -154,7 +154,8 @@ dependencies, extensions, skills) without printing secret values.
 - **`codium .` in WSL opens a Windows window without the WSL extensions** →
   use `ocode .` (or the shortcut): it opens the folder through Open Remote - WSL.
 - **"WSL interop is off"** / **`interop no`** in `ocdoctor` → Windows programs
-  cannot start from WSL. With systemd: `echo ':WSLInterop:M::MZ::/init:PF' |
+  cannot start from WSL. The `open-coDEV` shortcut and `ocode` work anyway, updates do
+  not. A container with systemd that runs `--privileged` can cause it. With systemd: `echo ':WSLInterop:M::MZ::/init:PF' |
   sudo tee /etc/binfmt.d/WSLInterop.conf && sudo systemctl restart
   systemd-binfmt` (`./install.sh` offers it); otherwise `wsl --shutdown` from
   Windows ([Install → WSL interop](INSTALL.md#wsl-interop)).

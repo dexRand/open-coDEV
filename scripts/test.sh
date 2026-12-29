@@ -3338,6 +3338,7 @@ cat > "$VW_BIN/powershell.exe" <<SH
 case "\$*" in
   *"'ApplicationData'"*) printf 'C:\\\\L\\r\\nC:\\\\R\\r\\nC:\\\\P\\r\\n' ;;
   *Start-Process*) printf '%s\n' "\${@: -1}" >> "$VW/start.log" ;;
+  *MessageBox*) printf '%s\n' "\${@: -1}" >> "$VW/message.log" ;;
   *-Command*) printf 'C:\\\\L\\r\\n' ;;
   *-File*) printf 'Created shortcut\\r\\n' ;;
 esac
@@ -3451,6 +3452,49 @@ env "${VW_ENV[@]}" python3 scripts/wsl_editor.py open "$VW"
 [[ "$(cat "$VW_HOME/.vscodium-server/.c0ffee.pid")" == "$VW_PID" ]]
 kill "$VW_PID"
 env "${VW_ENV[@]}" python3 scripts/doctor.py --no-network --json >"$VW/doctor.json" || true
+# Without the WSLInterop entry Windows programs start through /init. If the shortcut
+# (--keep) cannot open the editor, a Windows message says why; a terminal is enough otherwise.
+cat > "$VW_BIN/init" <<SH
+#!/usr/bin/env bash
+echo "\$1" >> "$VW/init.log"
+exec "\$@"
+SH
+chmod +x "$VW_BIN/init"
+vw_open() { # <1: the editor is there> [args]
+  env "${VW_ENV[@]}" OPEN_CODEV_WSL_INTEROP=0 python3 - "$VW_BIN/init" "$@" <<'PY'
+import sys
+
+sys.path.insert(0, "scripts")
+import wsl_editor
+
+wsl_editor.WSL_INIT = sys.argv[1]
+if sys.argv[2] == "0":
+    wsl_editor.locate = lambda *_: None
+sys.argv = ["wsl_editor.py", "open", *sys.argv[3:]]
+raise SystemExit(wsl_editor.main())
+PY
+}
+rm -f "$VW/start.log"
+vw_open 1 "$VW"
+grep -q "Start-Process.*VSCodium.exe" "$VW/start.log"
+grep -q 'powershell.exe$' "$VW/init.log"
+kill "$(cat "$VW_HOME/.vscodium-server/.c0ffee.pid")"
+if vw_open 0 "$VW" 2>"$VW/open-error.log"; then echo "    expected open to fail"; exit 1; fi
+grep -qx 'error: VSCodium for Windows not found; run ./install.sh again' "$VW/open-error.log"
+[[ ! -e "$VW/message.log" ]]
+if vw_open 0 --keep "$VW" 2>/dev/null; then echo "    expected open --keep to fail"; exit 1; fi
+grep -q "Show('VSCodium could not be opened" "$VW/message.log"
+grep -q 'VSCodium for Windows not found' "$VW/message.log"
+# Curly quotes close a PowerShell string too.
+python3 - <<'PY'
+import sys
+
+sys.path.insert(0, "scripts")
+import wsl_editor
+
+assert wsl_editor.ps_quote("/a/L\u2019app's") == "'/a/L\u2019\u2019app''s'"
+assert wsl_editor.ps_quote("/a b") == "'\"/a b\"'"
+PY
 env "${VW_ENV[@]}" OPEN_CODEV_WSL_INTEROP=0 python3 scripts/doctor.py --no-network --json \
   >"$VW/doctor-nointerop.json" || true
 python3 - "$VW/doctor.json" "$VW/doctor-nointerop.json" <<'PY'
