@@ -83,6 +83,10 @@ def restore_lock(lock: dict | None, snapshot: dict | None, lock_path: str | None
         persist_lock(lock_path, lock)
 
 
+def is_env(name: str) -> bool:
+    return name == ".env" or name.startswith(".env.bak.")
+
+
 def folder_digest(folder: str) -> str:
     """Names and content of the files, without the keys of the user (.env).
 
@@ -94,7 +98,7 @@ def folder_digest(folder: str) -> str:
     for root, dirs, files in os.walk(folder):
         dirs.sort()
         for name in sorted(files):
-            if name == ".env" or name.startswith(".env.bak."):
+            if is_env(name):
                 continue
             path = os.path.join(root, name)
             try:
@@ -118,6 +122,24 @@ def mark_current(entry: dict, dest_root: str, records: list[dict]) -> None:
     for record in records:
         record["key"] = install_key(entry, dest_root)
         record["digest"] = folder_digest(os.path.join(dest_root, record["id"]))
+
+
+def forget_dropped(entry: dict, dest_root: str, names: set[str], lock: dict) -> list[str]:
+    """Skills that the new version of a pack no longer has. A folder you changed stays."""
+    messages = []
+    for name, record in list(lock["skills"].items()):
+        if record.get("pack") != entry["id"] or name in names:
+            continue
+        folder = os.path.join(dest_root, name)
+        digest = folder_digest(folder)  # it leaves out the keys: look for them too
+        keys = any(is_env(file) for _root, _dirs, files in os.walk(folder) for file in files)
+        del lock["skills"][name]
+        if digest and digest == record.get("digest") and not keys:
+            shutil.rmtree(folder)
+            messages.append(f"    - {name}: removed, {entry['name']} no longer has it")
+        elif os.path.isdir(folder):
+            messages.append(f"    ! {name}: {entry['name']} no longer has it; kept, now it is yours")
+    return messages
 
 
 def is_current(entry: dict, dest_root: str, config_path: str, lock: dict) -> bool:
@@ -867,6 +889,7 @@ def install(
         if not skills:
             raise RuntimeError("no skills found")
         found = len(skills)
+        names = {name for name, _path in skills}
         imported = skill_import.user_entries()
         for name, _path in skills:
             if name in imported:
@@ -951,8 +974,9 @@ def install(
             )
             # One left out, or not the pinned commit: look again next time.
             if len(installed) == found and commit == entry.get("commit"):
-                known = lock["skills"].values() if lock else installed
-                mark_current(entry, dest_root, [r for r in known if r.get("pack") == entry["id"]])
+                mark_current(entry, dest_root, installed)
+                if lock is not None:
+                    messages += forget_dropped(entry, dest_root, names, lock)
             if record is not None:
                 record["digest"] = folder_digest(record["agents_dir"])
             if record is not None and lock is not None:

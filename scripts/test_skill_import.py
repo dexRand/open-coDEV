@@ -1024,11 +1024,23 @@ class SearchSkillsReinstallTest(unittest.TestCase):
             self.assertTrue(update(skip))
         self.assertTrue(self.mineru_status()["mineru"])
 
-        # A new pin, that also drops a skill.
+        # A new pin, that also drops a skill: its folder and its record go away.
         new = {"search-layer/ref.md": "New ref.\n", "content-extract/SKILL.md": None}
         pin(self.commit({**new, "content-extract/ref.md": None}))
         self.assertFalse(update(skip))
         self.assertEqual(ref.read_text(encoding="utf-8"), "New ref.\n")
+        lock = self.config / "skills.lock.json"
+        self.assertFalse((self.skills / "content-extract").exists())
+        self.assertNotIn("content-extract", lock.read_text(encoding="utf-8"))
+        self.assertTrue(update(skip))
+
+        # A dropped skill with something of yours inside stays, without the record.
+        saved = self.skills / "mineru-extract" / ".env.bak.1"  # also only an old copy
+        (self.skills / "mineru-extract" / ".env").rename(saved)
+        pin(self.commit({"mineru-extract/SKILL.md": None, "mineru-extract/ref.md": None}))
+        self.assertFalse(update(skip))
+        self.assertTrue(saved.exists())
+        self.assertNotIn("mineru-extract", lock.read_text(encoding="utf-8"))
         self.assertTrue(update(skip))
 
         # The pin could not be reached and another commit was installed: try again.
