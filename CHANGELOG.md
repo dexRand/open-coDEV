@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   chat was opened with, also after the server restarts.
 - Shop: when a new version of a skill pack drops a skill, the card no longer shows
   **Update** forever. The dropped skill is removed, unless you changed it.
+- Chat: a message sent at the very moment the server dies starts a new server instead of
+  going back to the input box.
 
 ## [0.5.0] - 2026-12-29
 

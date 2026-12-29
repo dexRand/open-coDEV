@@ -329,7 +329,7 @@ class ServerManager {
         }
         if (probeError) {
           if (this.url !== probingUrl || this.proc !== probingProc) {
-            throw probeError;
+            throw Object.assign(probeError, { serverGone: !this.url });
           }
           if (
             probingProc &&
@@ -350,7 +350,7 @@ class ServerManager {
             });
             if (!isCurrent()) throw cancelled();
             if (this.url !== probingUrl || this.proc !== probingProc) {
-              throw probeError;
+              throw Object.assign(probeError, { serverGone: !this.url });
             }
           }
           this.stopProcess();
@@ -1606,7 +1606,11 @@ class ChatProvider {
     const localId = `local-${Date.now()}-${seq}`;
     const epoch = this.lifecycleEpoch;
     try {
-      await this.ensureConnected();
+      await this.ensureConnected().catch((error) => {
+        // The server died just now: its exit cleared the address, start a new one.
+        if (!error?.serverGone || this.lifecycleEpoch !== epoch || this.serverStopped) throw error;
+        return this.ensureConnected();
+      });
       if (this.lifecycleEpoch !== epoch || this.serverStopped) {
         this.post("sendFailed", { id: localId, seq, text: trimmed });
         return;
