@@ -244,7 +244,54 @@ async function runExec(command, args, options = {}) {
 }
 
 // Runs update.py without a shell, returning stdout/stderr for any exit code.
-function runUpdateScript(root, args, timeout) {
+// Shared by every window: when we last looked, and what we found.
+const UPDATE_CHECK = path.join(os.homedir(), '.config', 'opencode', 'update-check.json');
+const UPDATE_CHECK_EVERY = 24 * 60 * 60 * 1000;
+
+function readUpdateCheck() {
+  try {
+    const data = JSON.parse(fs.readFileSync(UPDATE_CHECK, 'utf8'));
+    return data && typeof data === 'object' ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeUpdateCheck(data) {
+  const temp = `${UPDATE_CHECK}.${process.pid}.tmp`;
+  fs.mkdirSync(path.dirname(UPDATE_CHECK), { recursive: true });
+  fs.writeFileSync(temp, JSON.stringify(data) + '\n');
+  fs.renameSync(temp, UPDATE_CHECK);
+}
+
+function installedCommit() {
+  try {
+    const file = path.join(os.homedir(), '.config', 'opencode', 'install.commit');
+    return fs.readFileSync(file, 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+function parseUpdateCheck(stdout) {
+  const lines = String(stdout || '').split(/\r?\n/);
+  const counts = String(stdout || '').match(/^behind: (\d+), ahead: (\d+)$/m) || [];
+  return {
+    available: lines.includes('update available'),
+    latest: (lines.find((line) => line.startsWith('latest: ')) || '').slice(8),
+    count: Number(counts[1] || 0),
+    ahead: Number(counts[2] || 0),
+    titles: lines.filter((line) => line.startsWith('  * ')).map((line) => line.slice(4)),
+  };
+}
+
+function updateSummary(found) {
+  return found.count
+    ? `${found.count} new ${found.count === 1 ? 'commit' : 'commits'}`
+    : 'Already downloaded, but not installed yet.';
+}
+
+function runUpdateScript(root, args, timeout, env = {}) {
   const script = path.join(root, 'scripts', 'update.py');
   return new Promise((resolve) => {
     execFile(
@@ -252,7 +299,7 @@ function runUpdateScript(root, args, timeout) {
       [script, '--repo', root, ...args],
       {
         cwd: root,
-        env: childEnv(),
+        env: { ...childEnv(), ...env },
         timeout,
         maxBuffer: 4 * 1024 * 1024,
       },
@@ -582,16 +629,25 @@ class ShopProvider {
     this.catalogs = undefined;
     this.savedSecrets = new Set();
     this.updatingSelf = false;
+    this.checkingSelf = false;
+    this.updateItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50);
+    this.updateItem.command = 'openCodev.update';
     this.output = vscode.window.createOutputChannel('open-coDEV Shop');
   }
 
   resolveWebviewView(view) {
     this.view = view;
+    view.onDidDispose(() => {
+      if (this.view === view) {
+        this.view = undefined;
+      }
+    });
     view.webview.options = {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media')],
     };
     view.webview.html = this.html(view.webview);
+    this.showUpdate();
     view.webview.onDidReceiveMessage(async (message) => {
       try {
         if (message.type === 'ready' || message.type === 'refresh') {
@@ -2277,10 +2333,117 @@ class ShopProvider {
       return;
     }
     this.appendUpdateOutput(result);
+    this.showUpdate();
     const message =
       'open-coDEV updated. Close and reopen all editor windows: reloading is not enough.';
     this.post({ type: 'notice', kind: 'info', message, self: true });
     Promise.resolve(vscode.window.showInformationMessage(message)).catch(() => {});
+  }
+
+  // Status bar and Shop icon. They go away once that version is installed.
+  showUpdate() {
+    const { found } = readUpdateCheck();
+    const wanted = vscode.workspace.getConfiguration('openCodev').get('checkForUpdates') !== false;
+    const show = Boolean(
+      wanted &&
+        found &&
+        Array.isArray(found.titles) &&
+        found.latest !== installedCommit() &&
+        found.installed === installedCommit() // else: updated from a terminal meanwhile
+    );
+    const detail = show ? ['open-coDEV: update available', updateSummary(found), ...found.titles] : [];
+    if (show) {
+      this.updateItem.text = '$(arrow-circle-up) open-coDEV';
+      this.updateItem.tooltip = detail.join('\n');
+      this.updateItem.show();
+    } else {
+      this.updateItem.hide();
+    }
+    if (this.view) {
+      this.view.badge = show ? { value: found.count || 1, tooltip: detail[0] } : undefined;
+    }
+    return show;
+  }
+
+  // Called when the editor opens or gets the focus: no timer, nothing while it is not used.
+  async lookForUpdate() {
+    this.showUpdate();
+    if (vscode.workspace.getConfiguration('openCodev').get('checkForUpdates') === false) {
+      return;
+    }
+    const last = readUpdateCheck();
+    const age = Date.now() - Number(last.checkedAt || 0);
+    if (this.checkingSelf || this.updatingSelf || (age >= 0 && age < UPDATE_CHECK_EVERY)) {
+      return;
+    }
+    const root = findRepo();
+    if (!root) {
+      return;
+    }
+    this.checkingSelf = true;
+    try {
+      writeUpdateCheck({ ...last, checkedAt: Date.now() });
+      // Never ask for a password: nobody pressed anything.
+      const check = await runUpdateScript(root, ['--check'], 60 * 1000, {
+        GIT_TERMINAL_PROMPT: '0',
+        GCM_INTERACTIVE: 'never',
+        GIT_ASKPASS: 'true',
+        SSH_ASKPASS: 'true',
+        GIT_SSH_COMMAND: 'ssh -o BatchMode=yes',
+      });
+      if (check.code !== 0 && check.code !== 1) {
+        this.appendUpdateOutput(check);
+        return;
+      }
+      const found = this.rememberUpdate(check.stdout);
+      // Downloaded and not installed: maybe an update is running in a terminal.
+      if (!this.showUpdate() || !found.count || found.latest === last.notified) {
+        return;
+      }
+      writeUpdateCheck({ ...readUpdateCheck(), notified: found.latest });
+      Promise.resolve(
+        vscode.window.showInformationMessage(
+          `open-coDEV: update available. ${updateSummary(found)}`,
+          'See changes'
+        )
+      )
+        .then((choice) => choice && this.startSelfUpdate())
+        .catch(() => {});
+    } catch (error) {
+      this.output.appendLine(`update check: ${error instanceof Error ? error.message : error}`);
+    } finally {
+      this.checkingSelf = false;
+    }
+  }
+
+  rememberUpdate(stdout) {
+    const { available, ahead, ...found } = parseUpdateCheck(stdout);
+    // Commits of your own, not installed: you know about them.
+    const news = available && (found.count > 0 || ahead === 0);
+    writeUpdateCheck({
+      ...readUpdateCheck(),
+      checkedAt: Date.now(),
+      found: news ? { ...found, installed: installedCommit() } : undefined,
+    });
+    return found;
+  }
+
+  // From outside the Shop: status bar, notification, command.
+  startSelfUpdate() {
+    if (!this.updatingSelf) {
+      this.post({ type: 'selfUpdateBusy', busy: true });
+      this.updateSelf();
+    }
+  }
+
+  // The Shop shows it; if it is closed, the editor does.
+  tellSelf(message) {
+    this.post(message);
+    if (!this.view || this.view.visible === false) {
+      const show =
+        message.kind === 'info' ? 'showInformationMessage' : 'showErrorMessage';
+      Promise.resolve(vscode.window[show](message.message)).catch(() => {});
+    }
   }
 
   async updateSelf() {
@@ -2293,17 +2456,21 @@ class ShopProvider {
       if (!root) {
         const message = 'open-coDEV repository not found; set openCodev.repoPath';
         this.output.appendLine(`error: ${message}`);
-        this.post({ type: 'actionError', message, self: true });
+        this.tellSelf({ type: 'actionError', message, self: true });
         return;
       }
       const check = await runUpdateScript(root, ['--check'], 2 * 60 * 1000);
       const stdout = check.stdout || '';
+      if (check.code === 0 || check.code === 1) {
+        this.rememberUpdate(stdout);
+        this.showUpdate();
+      }
       if (
         (check.code === 0 || check.code === 1) &&
         stdout.split(/\r?\n/).includes('working tree: dirty')
       ) {
         this.appendUpdateOutput(check);
-        this.post({
+        this.tellSelf({
           type: 'notice',
           kind: 'error',
           message:
@@ -2314,7 +2481,7 @@ class ShopProvider {
       }
       if (check.code === 0) {
         this.appendUpdateOutput(check);
-        this.post({
+        this.tellSelf({
           type: 'notice',
           kind: 'info',
           message: 'open-coDEV is up to date.',
@@ -2331,16 +2498,8 @@ class ShopProvider {
         return;
       }
       this.appendUpdateOutput(check);
-      const behindMatch = stdout.match(/^behind:\s*(\d+)/m);
-      const count = behindMatch ? Number(behindMatch[1]) : 0;
-      const titles = stdout
-        .split('\n')
-        .filter((line) => line.startsWith('  * '))
-        .map((line) => line.slice(4));
-      const summary = count
-        ? `${count} new ${count === 1 ? 'commit' : 'commits'}`
-        : 'Already downloaded, but not installed yet.';
-      const detail = [summary, ...titles].join('\n');
+      const found = parseUpdateCheck(stdout);
+      const detail = [updateSummary(found), ...found.titles].join('\n');
       const answer = await vscode.window.showWarningMessage(
         'Update open-coDEV?',
         { modal: true, detail },
@@ -2354,7 +2513,7 @@ class ShopProvider {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.output.appendLine(`error: ${message}`);
-      this.post({ type: 'actionError', message, self: true });
+      this.tellSelf({ type: 'actionError', message, self: true });
     } finally {
       this.updatingSelf = false;
     }
@@ -2378,6 +2537,20 @@ function activate(context) {
       await vscode.commands.executeCommand('workbench.view.extension.openCodev');
     })
   );
+  context.subscriptions.push(
+    vscode.commands.registerCommand('openCodev.update', () => provider.startSelfUpdate())
+  );
+  context.subscriptions.push(provider.updateItem);
+  context.subscriptions.push(
+    vscode.window.onDidChangeWindowState((state) => {
+      if (state.focused) {
+        provider.lookForUpdate();
+      }
+    })
+  );
+  if (vscode.window.state.focused) {
+    provider.lookForUpdate();
+  }
   context.subscriptions.push(
     vscode.commands.registerCommand('openCodev.refresh', () => provider.refresh())
   );

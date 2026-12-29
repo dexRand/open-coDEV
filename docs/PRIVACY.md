@@ -23,7 +23,9 @@ model. With Ollama/llama.cpp everything stays local.
 Code is in this repo. The chat only talks to `opencode serve` on `127.0.0.1`, or
 to the server you set in `opencodeChat.server.url`. The Shop runs the scripts of
 this repo and the editor's extension installer, which download what you install
-or import. No analytics, no tunnels, no companion services.
+or import. To say when a new version is available it also runs `git fetch` on this
+repo, at most once a day while you use the editor; it sends nothing else, and
+`openCodev.checkForUpdates: false` stops it. No analytics, no tunnels, no companion services.
 
 ## Skills
 
