@@ -15,25 +15,12 @@ dependencies, extensions, skills) without printing secret values.
   `~/.config/opencode/opencode.jsonc`.
 - **Web UI shows “Connect to a server”** → press `↻` or run
   `OpenCode: Restart Server`.
-- **Code - OSS “window is not responding” when the chat opens** → OpenCode 2.6's
-  full web UI can crash the Electron webview worker (`DedicatedWorker` segfault).
-  With `opencodeChat.ui = "web"` and a 2.6+ server the chat now switches to the
-  native view by itself and says why. `⧉` then opens the web UI in the system
-  browser, and *Try web UI anyway* (or `opencodeChat.webOnNewServers: true`)
-  keeps it in the webview at your own risk. To keep the full web UI/session view, pin
-  the chat server to OpenCode 2.5.1 in its own folder (the official script
-  always installs into `$HOME/.opencode/bin`, so give it a separate `HOME`):
-
-  ```bash
-  curl -fsSL https://opencode.ai/v2/install -o /tmp/opencode-install
-  HOME="$HOME/.local/share/open-codev/opencode-2.5.1" SHELL=/bin/sh \
-    bash /tmp/opencode-install --version 2.5.1
-  ```
-
-  Then set `opencodeChat.server.command` to the full path
-  `/home/<user>/.local/share/open-codev/opencode-2.5.1/.opencode/bin/opencode`
-  (no `~`) and restart the chat. The system `opencode` CLI/TUI stays on 2.6+;
-  only the chat server uses the pinned binary. `--uninstall --purge` removes it.
+- **Code - OSS “window is not responding”, or a grey chat, when the chat opens** →
+  the full web UI of OpenCode 2.6.0-2.6.2 can crash the webview (`DedicatedWorker`
+  segfault). Update OpenCode to 2.6.3 or later and reload the window: from there open-coDEV turns off the
+  part that crashes (`?warm=0`). On those three versions the chat switches to the
+  native view by itself and says why; `opencodeChat.webOnNewServers: true` keeps the
+  web UI at your own risk.
 - **Web UI does not load in the webview** → use
   `OpenCode: Open UI in Editor Tab`.
 - **Chat does not start** → check `opencodeChat.server.command`, that

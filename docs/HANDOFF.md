@@ -9,8 +9,8 @@ contenuti anonimizzati per la pubblicazione).
 - Repo locale: `~/open-coDEV`
 - Remote: `git@github.com:dexRand/open-coDEV.git`
 - Branch `main`; le modifiche dopo la v0.5.0 sono in `CHANGELOG.md` → `[Unreleased]`.
-- `opencode` globale: `~/.opencode/bin/opencode` **v2.5.1** (serve OpenCode 2; con
-  la 2.6+ la web UI nella chat passa di default alla vista nativa). Stessa config per terminale e chat VS Code.
+- `opencode` globale: `~/.opencode/bin/opencode` **v2.5.1** (serve OpenCode 2; la
+  web UI nella chat va anche dalla 2.6.3 in poi, con `warm=0`). Stessa config per terminale e chat VS Code.
 - Code - OSS: 1.138.0.
 - **Fase 1 completata e installata live**:
   - language pack C + Python (+ Java opzionale)
