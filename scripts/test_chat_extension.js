@@ -2241,6 +2241,22 @@ server.listen(port, "127.0.0.1");
       2000,
       "reply after restart"
     );
+
+    // A message sent at the very moment the server dies starts a new one.
+    for (let i = 0; i < 3; i++) {
+      const dying = provider.server.proc;
+      posted.length = 0;
+      process.kill(dying.pid, "SIGKILL");
+      await provider.send(`at the crash ${i}`);
+      assert.ok(!posted.some((item) => item.type === "sendFailed"), `sent at the crash ${i}`);
+      assert.ok(posted.some((item) => item.type === "userMessage"), `shown ${i}`);
+      assert.notStrictEqual(provider.server.proc, dying, `new server ${i}`);
+    }
+    await waitFor(
+      () => posted.some((item) => item.type === "status" && item.state === "connected"),
+      8000,
+      "connected after the crash"
+    );
   } finally {
     await stopCurrent();
     provider.server.url = savedState.serverUrl;
