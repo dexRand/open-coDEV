@@ -334,6 +334,18 @@ input:focus-visible {
   color: var(--vscode-errorForeground);
 }
 
+.update-box {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--vscode-panel-border);
+  border-left: 3px solid var(--vscode-focusBorder);
+}
+
+.update-box ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
 .notice-close {
   flex: none;
   border: 0;
