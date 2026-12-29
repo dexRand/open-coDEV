@@ -4743,6 +4743,68 @@ if HOME="$UPD/home" python3 scripts/update.py --repo "$UPD/work" >/dev/null 2>"$
 fi
 grep -qx 'error: main has local commits that are not in origin/main; rebase or merge them, then update again' "$UPD/err"
 [[ ! -e "$UPD/work/diverged.txt" ]]
+# Channels: stable is a branch that moves only with a release.
+CH="$TMP_HOME/channel"
+mkdir -p "$CH/home/.config/opencode"
+git init --bare -q -b main "$CH/remote.git"
+git clone -q "$CH/remote.git" "$CH/up" 2>/dev/null
+git -C "$CH/up" config user.email test@example.com
+git -C "$CH/up" config user.name Test
+cat > "$CH/up/install.sh" <<'SH'
+git rev-parse HEAD > "$HOME/.config/opencode/install.commit"
+SH
+ch_commit() { echo "$1" > "$CH/up/version"; git -C "$CH/up" add .; git -C "$CH/up" commit -qm "$1"; git -C "$CH/up" push -q origin HEAD:main; }
+ch_release() { git -C "$CH/up" tag -a "$1" -m "open-coDEV $1" -m "- $2"; git -C "$CH/up" push -q origin "$1" "$1^{}:refs/heads/stable"; }
+ch() { HOME="$CH/home" python3 scripts/update.py --repo "$CH/work" "$@"; }
+ch_commit one
+git clone -q --single-branch "$CH/remote.git" "$CH/work"
+if ch --channel stable >/dev/null 2>"$CH/err"; then echo "    expected no stable yet"; exit 1; fi
+grep -q 'stable channel is not published yet' "$CH/err"
+[[ "$(git -C "$CH/work" branch --show-current)" == main ]]
+ch >/dev/null # updates still work
+ch_release v1.0.0 "First"
+ch_commit two
+ch >/dev/null
+[[ "$(cat "$CH/work/version")" == two ]]
+# Local changes stop the switch; then it installs the release, older than main.
+echo mine >> "$CH/work/version"
+if ch --channel stable >/dev/null 2>"$CH/err"; then echo "    expected a dirty tree to stop"; exit 1; fi
+grep -q 'dirty' "$CH/err"
+git -C "$CH/work" checkout -q -- version
+ch --channel stable >/dev/null
+[[ "$(cat "$CH/work/version")" == one ]]
+[[ "$(cat "$CH/home/.config/opencode/install.commit")" == "$(git -C "$CH/up" rev-parse "v1.0.0^{}")" ]]
+# Commits on no branch, or another branch called like the channel: nothing moves.
+git clone -q "$CH/remote.git" "$CH/other"
+ch_other() { HOME="$CH/home2" python3 scripts/update.py --repo "$CH/other" "$@"; }
+mkdir -p "$CH/home2/.config/opencode"
+git -C "$CH/other" switch -q --detach
+git -C "$CH/other" -c user.name=T -c user.email=t@example.com commit -q --allow-empty -m mine
+if ch_other --channel stable >/dev/null 2>"$CH/err"; then echo "    expected loose commits to stop"; exit 1; fi
+grep -q 'commits on no branch' "$CH/err"
+git -C "$CH/other" switch -q -C stable --no-track main
+git -C "$CH/other" switch -q main
+if ch_other --channel stable >/dev/null 2>"$CH/err"; then echo "    expected another stable to stop"; exit 1; fi
+grep -q 'rename it first' "$CH/err"
+[[ "$(git -C "$CH/other" branch --show-current)" == main ]]
+# New changes are not news on stable; a release is, with its highlights.
+ch_commit three
+ch_out="$(ch --check)"
+grep -qx "up to date" <<< "$ch_out"
+ch_release v1.1.0-rc1 "Almost"
+ch_release v1.1.0 "Three things"
+ch_commit four
+ch_out="$(ch --check || true)"
+grep -qx "release: v1.1.0" <<< "$ch_out"
+[[ "$(grep '^  \* ' <<< "$ch_out")" == "  * Three things" ]]
+ch >/dev/null
+[[ "$(cat "$CH/work/version")" == three ]]
+# Back to latest, and again: the branches exist now.
+ch --channel latest >/dev/null
+[[ "$(cat "$CH/work/version")" == four ]]
+ch --channel stable >/dev/null
+[[ "$(cat "$CH/work/version")" == three ]]
+if ch --channel stable --check >/dev/null 2>&1; then echo "    expected --channel --check to fail"; exit 1; fi
 # Not a repository: --check exits 2 (error), not 1 (update available).
 mkdir -p "$UPD/notrepo/scripts"
 cp scripts/update.py "$UPD/notrepo/scripts/update.py"

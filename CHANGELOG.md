@@ -32,6 +32,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   From a GitHub repository (its README), the JSON of a README, a URL, a command, or
   a file. Shows the whole command and the warnings first; tokens go to
   `secrets.env`, and a local server gets only its own. See `docs/SHOP.md`.
+- Two update channels: **stable** (releases only) and **latest** (every change, as before).
+  Choose in the Shop, under the title, or with `ocupdate --channel stable`.
 - The Shop says when a new version of open-coDEV is available: one notification, an item in
   the status bar, a number on the Shop icon, and in the Shop the list of the changes
   with a blue **Update** button (otherwise it says **Check for updates**). It looks at

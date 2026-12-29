@@ -66,6 +66,21 @@ h1 {
   background: var(--vscode-toolbar-hoverBackground);
 }
 
+.link-button {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  color: var(--vscode-textLink-foreground);
+  background: transparent;
+  font: inherit;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+
+.link-button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
 .text-button {
   flex: none;
   height: 28px;

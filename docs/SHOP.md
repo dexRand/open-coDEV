@@ -43,6 +43,8 @@ item in the status bar, and a number on the Shop icon (once the Shop has been op
 lists the changes under its header; so does the item when you point at it, and a click updates. Offline it stays silent. The setting
 `openCodev.checkForUpdates` turns it off.
 
+**Updates: latest** under the title chooses between every change and releases only (stable).
+
 When you click:
 
 - Up to date: a notice says so and nothing is installed.

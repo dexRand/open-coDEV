@@ -329,7 +329,13 @@ ocupdate --check       # report only; exit 1 if an update exists
 ocupdate --dry-run     # show pull/install commands
 ocupdate               # fetch + ff-only pull + rerun install.sh
 ocupdate -- --with-mcp context7   # override saved install flags
+ocupdate --channel stable         # only releases (or: latest, every change)
 ```
+
+There are two channels, and each is a branch: **stable** moves only when a release is
+published, **latest** (`main`) with every change. The skills are pinned in both. Changing
+channel installs that version, so going to stable can bring you back to an older one. You can
+also change it in the Shop, under the title.
 
 `ocupdate` refuses a dirty working tree unless `--force`, never pushes or
 force-resets, and reruns `install.sh` with the flags saved in
