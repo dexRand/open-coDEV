@@ -55,15 +55,6 @@
         }
       ]
     },
-    "menus": {
-      "view/title": [
-        {
-          "command": "openCodev.refresh",
-          "when": "view == openCodev.shop",
-          "group": "navigation"
-        }
-      ]
-    },
     "configuration": {
       "title": "open-coDEV Shop",
       "properties": {

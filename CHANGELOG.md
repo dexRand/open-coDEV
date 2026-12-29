@@ -42,6 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Shop: one refresh button. The one in the title bar did the same thing.
 - Updates are much faster: skills already at the pinned version and intact are not
   downloaded again, the editor starts once for all the extensions, and Windows shortcuts
   are written again only if something changed. **Install** and **Repair** in the Shop still

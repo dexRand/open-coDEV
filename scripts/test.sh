@@ -1227,6 +1227,7 @@ assert contributes["viewsContainers"]["activitybar"][0]["id"] == "openCodev"
 assert contributes["views"]["openCodev"][0]["type"] == "webview"
 commands = {item["command"] for item in contributes["commands"]}
 assert {"openCodev.openShop", "openCodev.refresh"} <= commands
+assert "view/title" not in contributes.get("menus", {}), "the Shop has its own refresh button"
 config = contributes["configuration"]["properties"]
 assert "openCodev.repoPath" in config
 with open("local-extension/open-codev-shop/extension.js", encoding="utf-8") as handle:
