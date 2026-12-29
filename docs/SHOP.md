@@ -33,7 +33,8 @@ Three tabs generated from the repository manifests:
 
 Search filters the current tab. The refresh button reloads the catalog.
 
-The header also has **Update open-coDEV**, which updates open-coDEV itself.
+The header also has a button for open-coDEV itself: **Check for updates**, that turns into a
+blue **Update** when there is a new version.
 
 You do not have to remember it. When the editor opens or its window gets the focus, and a day
 has passed since the last check, open-coDEV runs `git fetch` once. There is no timer: nothing
@@ -45,7 +46,8 @@ lists the changes under its header; so does the item when you point at it, and a
 When you click:
 
 - Up to date: a notice says so and nothing is installed.
-- Update available: a confirmation dialog shows the number of new commits and their
+- Update available: the changes appear in the Shop and the button becomes **Update**. Press
+  it: a confirmation dialog shows the number of new commits and their
   titles (at most 10). Cancel pulls and installs nothing. If the last install failed
   after the download, it says so and installs it again.
 - Local changes in tracked files: the check reports a dirty tree and the Shop asks
@@ -356,7 +358,7 @@ Shop coverage includes:
 After `./install.sh` and a full window reload:
 
 1. open **open-coDEV** in the activity bar → **Shop**
-   Press **Update open-coDEV**: up to date gives a notice, new commits ask for
+   Press **Check for updates**: up to date gives a notice, new commits turn it into **Update**, that asks for
    confirmation (cancel, then confirm), and after updating close and reopen all
    windows; local changes ask to commit or stash; a failure shows the error line
    or exit code with **Retry** and **Show output**

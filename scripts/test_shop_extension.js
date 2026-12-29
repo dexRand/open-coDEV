@@ -1321,7 +1321,7 @@ sys.exit(spec.get("code", 0))
 
     // Header markup: the button next to refresh with an accessible name.
     const html = provider.html(view.webview);
-    assert.match(html, /id="update-self"[^>]*aria-label="Update open-coDEV"[^>]*>Update open-coDEV</);
+    assert.match(html, /id="update-self"[^>]*>Check for updates</);
     assert.ok(
       html.indexOf('id="update-self"') < html.indexOf('id="refresh"'),
       "update button next to refresh"
@@ -1344,7 +1344,7 @@ sys.exit(spec.get("code", 0))
     assert.strictEqual(updateNode.disabled, true, "button disabled while running");
     assert.deepStrictEqual(
       nodes.posted.filter((message) => message.type === "updateSelf"),
-      [{ type: "updateSelf" }]
+      [{ type: "updateSelf", checkOnly: true }]
     );
     updateNode.listeners.click();
     assert.strictEqual(
@@ -2062,7 +2062,7 @@ async function testUpdateNotice() {
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
   const checks = () =>
-    fs.existsSync(callsFile) ? fs.readFileSync(callsFile, "utf8").trim().split("\n").length : 0;
+    fs.existsSync(callsFile) ? fs.readFileSync(callsFile, "utf8").split("\n").length - 1 : 0;
   const state = () => JSON.parse(fs.readFileSync(stateFile, "utf8"));
   const dayLater = () =>
     fs.writeFileSync(
@@ -2162,9 +2162,14 @@ os.execv(sys.executable, [sys.executable, real, *sys.argv[1:]])
       "languages"
     );
     const texts = () => page.nodes.content.all().map((node) => node.textContent);
-    assert.strictEqual(page.nodes["update-self"].textContent, "Update open-coDEV");
+    assert.strictEqual(page.nodes["update-self"].textContent, "Check for updates");
     page.listeners.message({ data: sent.find((message) => message.type === "update") });
-    assert.strictEqual(page.nodes["update-self"].textContent, "Update open-coDEV (2)");
+    assert.strictEqual(page.nodes["update-self"].textContent, "Update (2)");
+    assert.strictEqual(page.nodes["update-self"].className, "text-button primary");
+    page.nodes["update-self"].listeners.click();
+    assert.deepStrictEqual(page.posted.at(-1), { type: "updateSelf", checkOnly: false });
+    assert.strictEqual(page.nodes["update-self"].textContent, "Working…");
+    page.listeners.message({ data: { type: "actionCancelled", self: true } });
     for (const text of ["Update available", "2 new commits", "new thing", "other thing"]) {
       assert.ok(texts().includes(text), text);
     }
@@ -2173,7 +2178,7 @@ os.execv(sys.executable, [sys.executable, real, *sys.argv[1:]])
     assert.strictEqual(page.nodes.content.children, drawn, "the same update draws nothing again");
     page.listeners.message({ data: { type: "update", update: null } });
     assert.ok(!texts().includes("Update available"));
-    assert.strictEqual(page.nodes["update-self"].textContent, "Update open-coDEV");
+    assert.strictEqual(page.nodes["update-self"].textContent, "Check for updates");
 
     // Offline: silent, and what was found stays.
     fs.renameSync(remote, remote + ".away");
@@ -2244,6 +2249,36 @@ os.execv(sys.executable, [sys.executable, real, *sys.argv[1:]])
     provider.resolveWebviewView(closing);
     closed();
     assert.strictEqual(provider.view, undefined);
+
+    // A click during the daily check waits for it: two git fetch can collide.
+    dayLater();
+    const seen = checks();
+    onWindowState({ focused: true });
+    assert.strictEqual(provider.checkingSelf, true);
+    const clicked = provider.updateSelf(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(checks() <= seen + 1, "one check at a time");
+    await clicked;
+    assert.strictEqual(checks(), seen + 2);
+
+    // "Check for updates" only finds; the dialog waits for "Update".
+    publish("seventh thing");
+    ui.dialogs.length = 0;
+    await provider.updateSelf(true);
+    assert.strictEqual(ui.dialogs.length, 0, "no dialog after a check");
+    assert.strictEqual(updateItem.visible, true);
+    ui.answer = () => undefined;
+    await provider.updateSelf();
+    assert.strictEqual(ui.dialogs.length, 1, "Update asks for confirmation");
+    git(work, "pull");
+    fs.writeFileSync(commitFile, git(work, "rev-parse", "HEAD") + "\n");
+    ui.dialogs.length = 0;
+    fs.writeFileSync(commitFile, "older\n");
+    settings.checkForUpdates = false;
+    await provider.updateSelf(true);
+    assert.strictEqual(ui.dialogs.length, 1, "without notices the dialog is the only answer");
+    delete settings.checkForUpdates;
+    fs.writeFileSync(commitFile, git(work, "rev-parse", "HEAD") + "\n");
 
     // Commits of your own, not installed, are not news.
     git(work, "config", "user.email", "test@example.com");
